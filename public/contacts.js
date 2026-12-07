@@ -40,6 +40,7 @@ export async function renderContacts(el, initialType) {
 
     <div class="row wrap">
       <input class="input grow" id="ct-q" type="search" placeholder="ابحث باسم الشركة، المالك، الجوال، أو الوسيط…" value="${esc(searchTerm)}">
+      <button type="button" class="btn sm" id="ct-smart-import">${icon('spark', 'sm')} استيراد من صورة / نص</button>
       ${isAdmin ? `<select class="input" id="ct-owner" style="width:auto;min-width:160px">
         <option value="">كل الموظفين</option>
         ${usersData.rows.filter((u) => u.role === 'employee').map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
@@ -134,6 +135,62 @@ export async function renderContacts(el, initialType) {
   $('#ct-q', el).oninput = (e) => { searchTerm = e.target.value; paint(); };
   if ($('#ct-owner', el)) $('#ct-owner', el).onchange = (e) => { ownerFilter = e.target.value; paint(); };
   $('#ct-fab', el).onclick = () => openContactForm({ type: currentFilter === 'all' ? 'company' : currentFilter }, () => renderContacts(el));
+  $('#ct-smart-import', el).onclick = () => {
+    const defType = ['client', 'broker', 'company'].includes(currentFilter) ? currentFilter : 'client';
+    sheet({
+      title: 'استيراد أرقام عملاء / وسطاء (من صورة أو نص)',
+      body: `<div class="stack" style="gap:12px">
+        <p class="small muted">ارفع صورة تحتوي على أسماء وأرقام عملاء أو وسطاء ليقرأها <b>المرشد الذكي</b> ويسجّلها تلقائياً ويبدأ متابعة تواصلك معهم، أو الصق القائمة مباشرة بالأسفل:</p>
+        <div class="field"><label>القائمة المستهدفة</label>
+          <select class="input" id="si-type">
+            <option value="client" ${defType === 'client' ? 'selected' : ''}>عملائي</option>
+            <option value="broker" ${defType === 'broker' ? 'selected' : ''}>وسطائي</option>
+            <option value="company" ${defType === 'company' ? 'selected' : ''}>المنشآت (لفحص الأهلية)</option>
+          </select>
+        </div>
+        <label class="btn lg block" style="cursor:pointer" id="si-img-btn">${icon('spark', 'sm')} 📷 إرسال صورة بها أرقام (استخراج آلي)
+          <input type="file" id="si-img-in" class="hidden" accept="image/*">
+        </label>
+        <div id="si-msg" class="xs muted"></div>
+        <hr class="divider">
+        <form class="stack" id="si-txt-form" style="gap:8px">
+          <div class="field"><label>أو الصق الأسماء والأرقام هنا (كل سطر عميل/وسيط)</label>
+            <textarea class="input" id="si-txt" style="min-height:110px" placeholder="خالد العتيبي 0551234567&#10;مؤسسة النخيل 0509876543"></textarea>
+          </div>
+          <button class="btn outline block" type="submit">${icon('check', 'sm')} تسجيل القائمة الآن</button>
+        </form>
+      </div>`,
+      onMount: (sEl, close) => {
+        $('#si-img-in', sEl).onchange = (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const msg = $('#si-msg', sEl);
+          msg.textContent = 'جارٍ قراءة الصورة واستخراج الأرقام بالمرشد الذكي…';
+          const rd = new FileReader();
+          rd.onload = async () => {
+            try {
+              const r = await api('/contacts/import-smart', { method: 'POST', body: { image_data: rd.result, type: $('#si-type', sEl).value } });
+              if (!r.ok) { msg.textContent = r.message || 'تعذر القراءة'; msg.style.color = 'var(--warn)'; return; }
+              toast(`تم استيراد ${r.addedCount} جهة بنجاح! سيبدأ المرشد متابعتها تلقائياً 🎉`);
+              close(); renderContacts(el);
+            } catch (err) { fail(err); msg.textContent = ''; }
+          };
+          rd.readAsDataURL(f);
+        };
+        $('#si-txt-form', sEl).onsubmit = async (e) => {
+          e.preventDefault();
+          const txt = $('#si-txt', sEl).value.trim();
+          if (!txt) return;
+          try {
+            const r = await api('/contacts/import-smart', { method: 'POST', body: { text: txt, type: $('#si-type', sEl).value } });
+            if (!r.ok) return toast(r.message || 'لم يتم العثور على أرقام', 'err');
+            toast(`تم تسجيل ${r.addedCount} جهة بنجاح! سيبدأ المرشد متابعتها تلقائياً ✓`);
+            close(); renderContacts(el);
+          } catch (err) { fail(err); }
+        };
+      },
+    });
+  };
   paint();
 }
 
@@ -205,7 +262,7 @@ export async function renderContactPage(el, id) {
       <div class="card-h"><h3>${icon('activity')} سجل التواصل (${d.interactions.length})</h3></div>
       ${d.interactions.length ? `<div class="timeline">${d.interactions.map((i) => `
         <div class="tl">
-          <div class="h">${INTER[i.type] || i.type}${i.outcome ? ` · <span class="badge">${OUTCOMES[i.outcome] || i.outcome}</span>` : ''}</div>
+          <div class="h">${INTER[i.type] || i.type}${i.outcome ? ` · <span class="badge">${OUTCOMES[i.outcome] || i.outcome}</span>` : ''}${i.proof_file ? ` <a class="badge ok" href="/api/interactions/${i.id}/proof" target="_blank" rel="noopener">موثّق بصورة 📷</a>` : ''}</div>
           <div class="m">${fmtDT(i.created_at)} · ${esc(i.user_name)}</div>
           ${i.notes ? `<div class="n">${esc(i.notes)}</div>` : ''}
         </div>`).join('')}</div>` : empty('phone', 'لا يوجد سجل تواصل بعد', 'اضغط "تسجيل تواصل" بعد أول مكالمة أو رسالة')}
@@ -238,6 +295,9 @@ const INCOMPLETE_PRESETS = [
 export function openLogSheet(contact, onDone) {
   let type = 'call';
   let outcome = 'answered';
+  let proofData = null;
+  let proofName = null;
+  const needProof = !!state.settings?.require_contact_proof && state.me?.role !== 'admin';
   const statuses = STATUSES[contact.type] || STATUSES.other;
   sheet({
     title: `تسجيل تواصل — ${esc(contact.name)}`,
@@ -247,6 +307,12 @@ export function openLogSheet(contact, onDone) {
       </div>
       <div class="field"><label>النتيجة</label>
         <div class="chips" id="lg-out">${Object.entries(OUTCOMES).map(([k, v]) => `<button type="button" class="chip ${k === outcome ? 'on' : ''}" data-k="${k}">${v}</button>`).join('')}</div>
+      </div>
+      <div class="field" id="lg-proof-wrap">
+        <label>إثبات التواصل — صوّر شاشة المكالمة أو محادثة الواتساب وأرفقها ${needProof ? '*' : '(اختياري)'}</label>
+        <label class="btn outline block" style="cursor:pointer" id="lg-proof-lbl">${icon('file', 'sm')} <span id="lg-proof-txt">إرفاق لقطة شاشة إثبات التواصل</span>
+          <input type="file" id="lg-proof-in" class="hidden" accept="image/*">
+        </label>
       </div>
       <div class="form-grid two">
         <div class="field"><label>تحديث الحالة (اختياري)</label>
@@ -276,6 +342,18 @@ export function openLogSheet(contact, onDone) {
         const show = outcome === 'not_interested' || ['rejected', 'lost', 'docs'].includes(stVal);
         $('#lg-reason-wrap', sEl).classList.toggle('hidden', !show);
       };
+      $('#lg-proof-in', sEl).onchange = (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        if (f.size > 6 * 1024 * 1024) return toast('حجم الصورة أكبر من 6 ميجابايت', 'err');
+        const rd = new FileReader();
+        rd.onload = () => {
+          proofData = rd.result;
+          proofName = f.name;
+          $('#lg-proof-txt', sEl).textContent = `✓ تم إرفاق: ${f.name}`;
+        };
+        rd.readAsDataURL(f);
+      };
       $('#lg-status', sEl).onchange = syncReasonVis;
       $$('#lg-types .chip', sEl).forEach((b) => { b.onclick = () => { type = b.dataset.k; $$('#lg-types .chip', sEl).forEach((x) => x.classList.toggle('on', x === b)); }; });
       $$('#lg-out .chip', sEl).forEach((b) => { b.onclick = () => { outcome = b.dataset.k; $$('#lg-out .chip', sEl).forEach((x) => x.classList.toggle('on', x === b)); syncReasonVis(); }; });
@@ -284,11 +362,14 @@ export function openLogSheet(contact, onDone) {
       syncReasonVis();
       $('#lg-form', sEl).onsubmit = async (e) => {
         e.preventDefault();
+        if (needProof && (type === 'call' || type === 'whatsapp') && !proofData) {
+          return toast('يرجى تصوير شاشة المكالمة أو الواتساب وإرفاقها أولاً لإثبات التواصل', 'err');
+        }
         try {
-          const body = { type, outcome, status: $('#lg-status', sEl).value || undefined, next_followup: $('#lg-nf', sEl).value || undefined, notes: $('#lg-notes', sEl).value };
+          const body = { type, outcome, status: $('#lg-status', sEl).value || undefined, next_followup: $('#lg-nf', sEl).value || undefined, notes: $('#lg-notes', sEl).value, proof_data: proofData || undefined, proof_name: proofName || undefined };
           if (!$('#lg-reason-wrap', sEl).classList.contains('hidden')) body.incomplete_reason = $('#lg-reason', sEl).value;
           await api(`/contacts/${contact.id}/interactions`, { method: 'POST', body });
-          toast('تم تسجيل التواصل بنجاح');
+          toast('تم تسجيل التواصل وتوثيقه بنجاح ✓');
           close(); onDone?.();
         } catch (err) { fail(err); }
       };

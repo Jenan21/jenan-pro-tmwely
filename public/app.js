@@ -379,9 +379,100 @@ function renderShell() {
       </header>
       <main class="main" id="view"></main>
     </div>
+    <button type="button" class="robot-orb" id="robot-orb" title="المرشد الآلي الذكي">
+      <span class="orb-dot"></span>
+      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
+        <circle cx="32" cy="5" r="4" fill="#86efac"/>
+        <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
+        <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
+        <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
+        <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
+        <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
+    </button>
   </div>`;
   $('#avatar-btn').onclick = () => go('#/more');
   $('#top-install').onclick = async () => { if (!deferredInstall) return go('#/install'); deferredInstall.prompt(); await deferredInstall.userChoice; };
+  $('#robot-orb').onclick = async () => {
+    try {
+      const data = isAdmin ? await api('/admin/overview') : await api('/assistant');
+      const br = isAdmin ? data.adminBriefing : data.briefing;
+      const msgs = br?.messages || [];
+      const admSettings = isAdmin ? (await api('/admin/settings')).settings : null;
+      sheet({
+        title: isAdmin ? `المساعد الذكي للمدير · ${br?.timeNow || ''}` : `المرشد الآلي المباشر · ${br?.timeNow || ''}`,
+        body: `<div class="stack" style="gap:10px">
+          ${isAdmin ? `<div class="toggle-row" style="background:var(--aqua-50);padding:10px 12px;border-radius:14px">
+            <div><div class="t">صلاحية المرشد لقبول الموظفين الجدد تلقائياً</div><div class="d">يقبل المرشد أي طلب تسجيل موظف جديد فوراً بدون انتظار</div></div>
+            <label class="switch"><input type="checkbox" id="orb-auto-app" ${admSettings?.auto_approve_employees ? 'checked' : ''}><span></span></label>
+          </div>` : ''}
+          ${msgs.length ? msgs.map((m) => `
+            <div class="alert-item ${m.tone || 'info'}">
+              <div class="ai">${icon(m.icon || 'spark', 'sm')}</div>
+              <div class="tx">
+                <div>${esc(m.text)}</div>
+                <div class="acts">
+                  ${m.approveUserId ? `<button type="button" class="btn ok sm" data-orb-app="${m.approveUserId}">${icon('check', 'sm')} قبول فوري</button><button type="button" class="btn danger sm" data-orb-rej="${m.approveUserId}">${icon('x', 'sm')} رفض</button>` : ''}
+                  ${m.action ? `<button type="button" class="btn sm" data-orb-go="${m.action.href}">${esc(m.action.label)}</button>` : ''}
+                </div>
+              </div>
+            </div>`).join('') : '<p class="small muted">كل شيء منظم حالياً — لا توجد تنبيهات جديدة.</p>'}
+          <hr class="divider">
+          <div style="font-weight:700;font-size:.88rem;color:var(--navy-900)">${icon('spark', 'sm')} تحدث مع المرشد الذكي مباشرة (AI)</div>
+          <div id="orb-chat-log" class="stack" style="gap:6px;max-height:220px;overflow-y:auto"></div>
+          <form class="row" id="orb-chat-form" style="gap:8px">
+            <input class="input grow" id="orb-chat-in" placeholder="اسأله أي شيء عن الفريق، المعاملات، التسويق، أو صياغة خطاب…" required>
+            <button class="btn" type="submit" id="orb-chat-btn">${icon('send', 'sm')}</button>
+          </form>
+        </div>`,
+        onMount: (sEl, close) => {
+          const sw = $('#orb-auto-app', sEl);
+          if (sw) {
+            sw.onchange = async () => {
+              try {
+                await api('/admin/settings', { method: 'PUT', body: { auto_approve_employees: sw.checked } });
+                toast(sw.checked ? 'تم تفعيل القبول التلقائي عبر المرشد الذكي ✓' : 'تم إيقاف القبول التلقائي');
+              } catch (err) { fail(err); }
+            };
+          }
+          sEl.querySelectorAll('[data-orb-app]').forEach((b) => {
+            b.onclick = async () => {
+              try { await api(`/admin/users/${b.dataset.orbApp}/approve`, { method: 'POST' }); toast('تم قبول الموظف وتفعيل حسابه فوراً ✓'); close(); route(); } catch (err) { fail(err); }
+            };
+          });
+          sEl.querySelectorAll('[data-orb-rej]').forEach((b) => {
+            b.onclick = async () => {
+              try { await api(`/admin/users/${b.dataset.orbRej}/reject`, { method: 'POST' }); toast('تم رفض الطلب'); close(); route(); } catch (err) { fail(err); }
+            };
+          });
+          sEl.querySelectorAll('[data-orb-go]').forEach((b) => { b.onclick = () => { close(); go(b.dataset.orbGo); }; });
+          $('#orb-chat-form', sEl).onsubmit = async (e) => {
+            e.preventDefault();
+            const inp = $('#orb-chat-in', sEl);
+            const btn = $('#orb-chat-btn', sEl);
+            const log = $('#orb-chat-log', sEl);
+            const qText = inp.value.trim();
+            if (!qText) return;
+            inp.value = ''; btn.disabled = true;
+            log.insertAdjacentHTML('beforeend', `<div class="card flat small" style="background:var(--navy-900);color:#fff;align-self:flex-start">${esc(qText)}</div>`);
+            const waitId = 'w-' + Date.now();
+            log.insertAdjacentHTML('beforeend', `<div class="xs muted" id="${waitId}">يفكر المرشد الذكي…</div>`);
+            log.scrollTop = log.scrollHeight;
+            try {
+              const r = await api('/ai/chat', { method: 'POST', body: { message: qText } });
+              sEl.querySelector('#' + waitId)?.remove();
+              log.insertAdjacentHTML('beforeend', `<div class="card flat small" style="background:var(--aqua-50);white-space:pre-wrap;line-height:1.7">${r.aiPowered ? '<span class="badge aqua" style="margin-bottom:4px">Gemini AI</span><br>' : ''}${esc(r.reply)}</div>`);
+              log.scrollTop = log.scrollHeight;
+            } catch (err) {
+              sEl.querySelector('#' + waitId)?.remove();
+              fail(err);
+            } finally { btn.disabled = false; }
+          };
+        },
+      });
+    } catch (e) { fail(e); }
+  };
   window.onhashchange = route;
   if (!isAdmin) startAnnouncements();
   refreshNavBadges();
