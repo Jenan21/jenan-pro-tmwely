@@ -189,18 +189,18 @@ export const telLink = (p) => `tel:${String(p || '').replace(/[^\d+]/g, '')}`;
 export const waLink = (p, text = '') => `https://wa.me/${intlPhone(p)}${text ? '?text=' + encodeURIComponent(text) : ''}`;
 
 // ===== الموقع الجغرافي (مع دعم شبكة المكتب المحلية بدون دومين) =====
-export function getLocation() {
+export function getLocation({ requireCoords = false } = {}) {
   return new Promise((resolve, reject) => {
     const wifiAllowed = state.settings?.allow_local_wifi_checkin !== false;
-    if (!state.settings?.offices_configured) {
+    if (!requireCoords && !state.settings?.offices_configured) {
       return resolve({ wifi_local: true, accuracy: 0 });
     }
     if (!window.isSecureContext) {
-      if (wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
+      if (!requireCoords && wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
       return reject(new Error('تحديد الموقع يتطلب فتح التطبيق عبر رابط آمن (https)'));
     }
     if (!('geolocation' in navigator)) {
-      if (wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
+      if (!requireCoords && wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
       return reject(new Error('جهازك لا يدعم تحديد الموقع'));
     }
     navigator.geolocation.getCurrentPosition(
