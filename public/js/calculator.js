@@ -151,11 +151,12 @@ export async function renderCalculator(el, preAmount) {
         <button type="button" data-v="from_installment">من القسط المطلوب ← المبلغ الصافي</button>
       </div>
 
-      <div>
-        <div class="xs muted" style="margin-bottom:6px">قوالب سريعة لجهات جنان برو الحية (تتحدث تلقائياً مع تعديلات المدير):</div>
-        <div class="chips" id="c-presets">
-          ${PRESETS.map((p, i) => `<button type="button" class="chip" data-preset="${i}">${esc(p.name)} (${p.rate}%)</button>`).join('')}
-        </div>
+      <div class="field">
+        <label>الجهة التمويلية (اختياري — تُضبط النسبة والمدة والرسوم تلقائياً)</label>
+        <select class="input" id="c-preset-sel">
+          <option value="">حساب مخصص (إدخال يدوي)</option>
+          ${PRESETS.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('')}
+        </select>
       </div>
 
       <div class="form-grid two">
@@ -401,10 +402,10 @@ export async function renderCalculator(el, preAmount) {
     renderResult();
   });
 
-  $$('[data-preset]', el).forEach((b) => b.onclick = () => {
-    const p = PRESETS[Number(b.dataset.preset)];
-    $$('[data-preset]', el).forEach((x) => x.classList.remove('on'));
-    b.classList.add('on');
+  $('#c-preset-sel', el).onchange = (e) => {
+    if (e.target.value === '') { st.presetName = ''; renderResult(); return; }
+    const p = PRESETS[Number(e.target.value)];
+    if (!p) return;
     st.presetName = p.name;
     st.annualRate = p.rate;
     st.months = p.months;
@@ -413,7 +414,7 @@ export async function renderCalculator(el, preAmount) {
     $('#c-months', el).value = p.months;
     $('#c-fee', el).value = p.fee;
     renderResult();
-  });
+  };
 
   const bindNum = (id, key) => {
     $(id, el).oninput = (e) => { st[key] = Number(e.target.value) || 0; renderResult(); };

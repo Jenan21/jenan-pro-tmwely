@@ -360,10 +360,19 @@ const NAV_ADMIN = [
 function isStandalone() {
   return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
 }
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  localStorage.setItem('jenan_theme', t);
+  const b = document.getElementById('theme-toggle');
+  if (b) b.textContent = t === 'dark' ? '☀️' : '🌙';
+}
+applyTheme(localStorage.getItem('jenan_theme') || 'light');
+
 function renderShell() {
   const isAdmin = state.me.role === 'admin';
   const nav = isAdmin ? NAV_ADMIN : NAV_EMP;
   const showInstallBtn = !isStandalone();
+  const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
   root.innerHTML = `
   <div class="app">
     <nav class="bottomnav" id="nav">
@@ -374,6 +383,7 @@ function renderShell() {
       <header class="topbar">
         <img class="brand" src="${LOGO_SRC}" alt="جنان برو">
         <div class="title"><h1 id="page-title">جنان برو</h1><div class="sub" id="page-sub"></div></div>
+        <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
         <button class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق">${icon('download', 'sm')} تثبيت</button>
         <button class="avatar" id="avatar-btn" title="${esc(state.me.full_name)}">${esc(state.me.full_name.trim()[0] || '؟')}</button>
       </header>
@@ -392,6 +402,7 @@ function renderShell() {
       </svg>
     </button>
   </div>`;
+  $('#theme-toggle').onclick = () => applyTheme((document.documentElement.getAttribute('data-theme') || 'light') === 'dark' ? 'light' : 'dark');
   $('#avatar-btn').onclick = () => go('#/more');
   $('#top-install').onclick = async () => { if (!deferredInstall) return go('#/install'); deferredInstall.prompt(); await deferredInstall.userChoice; };
   $('#robot-orb').onclick = async () => {
