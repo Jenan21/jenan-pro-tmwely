@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const express = require('express');
-const { q, hashPassword, verifyPassword, getSettings, saveSettings, logActivity } = require('./db');
+const { q, hashPassword, verifyPassword, getSettings, saveSettings, logActivity, syncFromCloud, syncToCloud, isCloudDbEnabled } = require('./db');
 const F = require('./financing');
 const A = require('./assistant');
 const Deals = require('./deals');
@@ -18,6 +18,19 @@ app.set('trust proxy', true);
 app.use(express.json({ limit: '200kb' }));
 // حماية الخصوصية: التطبيق خاص بفريق جنان برو فقط ولا يُفهرس في محركات البحث
 app.use((req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive'); next(); });
+// المزامنة السحابية الدائمة (Neon Postgres / Supabase)
+app.use('/api', async (req, res, next) => {
+  if (!isCloudDbEnabled) return next();
+  try { await syncFromCloud(); } catch { /* ignore */ }
+  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+    const origJson = res.json.bind(res);
+    res.json = (body) => {
+      syncToCloud().finally(() => origJson(body));
+      return res;
+    };
+  }
+  next();
+});
 
 // ---------- أدوات ----------
 const nowIso = () => new Date().toISOString();
@@ -39,17 +52,41 @@ const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); i
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const publicUser = (u) => u && ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, phone: u.phone, active: !!u.active, approval_status: u.approval_status || 'approved', onboarded: !!u.onboarded, must_change_password: !!u.must_change_password, created_at: u.created_at, last_login_at: u.last_login_at });
 
+const SESSION_SECRET = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || 'jenan-pro-secret-key-2026';
+function signSession(userId, expMs) {
+  const payload = `${userId}.${expMs}`;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex').slice(0, 32);
+  return `${payload}.${sig}`;
+}
+function verifySignedSession(val) {
+  const parts = String(val || '').split('.');
+  if (parts.length !== 3) return null;
+  const [uid, exp, sig] = parts;
+  if (Number(exp) < Date.now()) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`${uid}.${exp}`).digest('hex').slice(0, 32);
+  if (sig !== expected) return null;
+  return Number(uid) || null;
+}
+
 // ---------- المصادقة ----------
 app.use((req, res, next) => {
-  const token = parseCookies(req)[COOKIE];
+  const cookies = parseCookies(req);
+  const token = cookies[COOKIE];
   if (token) {
     const row = q.get('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1', sha(token), nowIso());
     if (row) req.user = row;
   }
+  if (!req.user && cookies.jsig) {
+    const uid = verifySignedSession(cookies.jsig);
+    if (uid) {
+      const row = q.get('SELECT * FROM users WHERE id = ? AND active = 1', uid);
+      if (row) req.user = row;
+    }
+  }
   next();
 });
 const auth = (req, res, next) => (req.user ? next() : bad(res, 'يرجى تسجيل الدخول', 401));
-const admin = (req, res, next) => (req.user && req.user.role === 'admin' ? next() : bad(res, 'هذه الصفحة للمدير فقط', 403));
+const admin = (req, res, next) => (!req.user ? bad(res, 'يرجى تسجيل الدخول', 401) : req.user.role === 'admin' ? next() : bad(res, 'هذه الصفحة للمدير فقط', 403));
 
 const loginAttempts = new Map();
 app.post('/api/login', wrap((req, res) => {
@@ -68,12 +105,17 @@ app.post('/api/login', wrap((req, res) => {
   loginAttempts.delete(key);
   const token = crypto.randomBytes(32).toString('hex');
   const days = remember ? SESSION_DAYS : 1;
-  const exp = new Date(Date.now() + days * 86400000).toISOString();
+  const expMs = Date.now() + days * 86400000;
+  const exp = new Date(expMs).toISOString();
   q.run('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?, ?, ?)', sha(token), u.id, exp);
   q.run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
   logActivity(u.id, 'login', 'تسجيل دخول');
   const maxAge = remember ? `; Max-Age=${SESSION_DAYS * 86400}` : '';
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}${req.secure ? '; Secure' : ''}`);
+  const sec = req.secure ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [
+    `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}${sec}`,
+    `jsig=${signSession(u.id, expMs)}; Path=/; HttpOnly; SameSite=Lax${maxAge}${sec}`,
+  ]);
   res.json({ user: publicUser(u) });
 }));
 app.post('/api/register', wrap((req, res) => {
@@ -704,7 +746,8 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const pendingResets = q.get("SELECT COUNT(*) n FROM password_reset_requests WHERE status = 'pending'").n;
   const establishmentsCount = q.get('SELECT COUNT(*) n FROM establishments').n;
   const recentEstablishments = q.all(`SELECT e.*, u.full_name AS registered_by_name FROM establishments e LEFT JOIN users u ON u.id = e.registered_by ORDER BY e.created_at DESC LIMIT 8`);
-  res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments });
+  const adminBriefing = A.computeAdminBriefing(s);
+  res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
 }));
 app.get('/api/admin/requests', admin, (req, res) => {
   const registrations = q.all("SELECT * FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC").map(publicUser);
@@ -1292,6 +1335,25 @@ if (!process.env.VERCEL) {
   setInterval(() => { try { Deals.processDealTimers(pushAnnouncement); } catch (e) { console.error(e); } }, 60 * 1000);
   setTimeout(() => { try { Deals.processDealTimers(pushAnnouncement); } catch (e) { console.error(e); } }, 2000);
 }
+
+// ---------- مولّد الخطابات الذكي ----------
+app.get('/api/letters/templates', auth, (req, res) => {
+  res.json({ rows: q.all('SELECT * FROM letter_templates ORDER BY id DESC') });
+});
+app.post('/api/letters/templates', auth, wrap((req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const body = String(b.body || '').trim();
+  const category = String(b.category || 'خطاب عام').trim();
+  if (!title || !body) return bad(res, 'عنوان الخطاب ونص القالب مطلوبان');
+  const r = q.run('INSERT INTO letter_templates(title, category, body, created_by) VALUES(?, ?, ?, ?)', title, category, body, req.user.id);
+  logActivity(req.user.id, 'letter_template', `حفظ قالب خطاب جديد: ${title}`);
+  res.json({ template: q.get('SELECT * FROM letter_templates WHERE id = ?', r.lastInsertRowid) });
+}));
+app.delete('/api/letters/templates/:id', admin, (req, res) => {
+  q.run('DELETE FROM letter_templates WHERE id = ?', Number(req.params.id));
+  res.json({ ok: true });
+});
 
 // فحص صحة السيرفر وشارات الإشعارات الحية
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'jenan-pro', time: new Date().toISOString() }));

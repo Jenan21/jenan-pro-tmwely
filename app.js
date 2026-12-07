@@ -420,7 +420,7 @@ async function route() {
       || (h === '#/admin/deals' && parts[0] === 'deal')
       || (h !== '#/admin' && hash.startsWith(h + '/'))
       || (h === '#/admin' && /^#\/admin(\/emp.*)?$/.test(hash))
-      || (h === '#/more' && ['daily', 'calculator', 'guide', 'tips', 'attendance', 'announcements', 'password', 'install'].includes(parts[0]))
+      || (h === '#/more' && ['daily', 'calculator', 'letters', 'guide', 'tips', 'attendance', 'announcements', 'password', 'install'].includes(parts[0]))
       || (h === '#/more' && (isAdmin && parts[0] === 'recommend'))
       || (h === '#/more' && /^#\/admin\/(establishments|attendance|announcements|reports|activity|settings)/.test(hash)));
   });
@@ -437,6 +437,7 @@ async function route() {
       case 'contact': mod = 'contacts'; fn = 'renderContactPage'; arg = parts[1]; break;
       case 'recommend': mod = 'recommend'; fn = 'renderRecommend'; arg = parts[1]; break;
       case 'calculator': mod = 'calculator'; fn = 'renderCalculator'; arg = parts[1]; break;
+      case 'letters': mod = 'more'; fn = 'renderLetters'; break;
       case 'daily': mod = 'daily'; fn = 'renderDaily'; break;
       case 'more': mod = 'more'; fn = 'renderMore'; break;
       case 'guide': mod = 'more'; fn = 'renderGuide'; break;

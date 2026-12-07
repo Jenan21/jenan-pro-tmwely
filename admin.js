@@ -9,7 +9,40 @@ export async function renderOverview(el) {
   const load = async () => {
     const d = await api(`/admin/overview?date=${date}`);
     const t = d.totals;
+    const br = d.adminBriefing;
+    const ADMIN_ROBOT = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
+      <circle cx="32" cy="5" r="4" fill="#86efac"/>
+      <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
+      <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
+      <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
+      <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
+      <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
+      <rect x="4" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
+      <rect x="55" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
+    </svg>`;
     el.innerHTML = `<div class="stack">
+      ${br ? `<section class="robot-card">
+        <div class="robot-head">
+          <div class="robot-avatar">${ADMIN_ROBOT}</div>
+          <div class="grow" style="min-width:0">
+            <div class="robot-status"><i></i><span>المساعد الذكي للمدير · ${esc(br.timeNow)}</span></div>
+            <h1 style="color:#fff;font-size:1.22rem;margin-top:2px">${esc(br.greet)} يا مدير — إليك آخر ما يحصل في الفريق</h1>
+            <div class="xs" style="color:var(--silver-300)">متابعة لحظية للمنشآت الجديدة، المعاملات العشوائية، وتجاوزات المهل</div>
+          </div>
+        </div>
+        <div class="robot-feed">
+          ${(br.messages || []).map((m, i) => `
+            <div class="robot-msg ${m.tone || 'info'}" style="animation-delay:${i * 0.05}s">
+              <div class="rm-ic">${icon(m.icon || 'spark', 'sm')}</div>
+              <div class="grow">
+                <div>${esc(m.text)}</div>
+                ${m.action ? `<div style="margin-top:6px"><a class="btn sm" href="${m.action.href}" style="background:rgba(255,255,255,.16);box-shadow:none">${esc(m.action.label)}</a></div>` : ''}
+              </div>
+            </div>`).join('')}
+        </div>
+      </section>` : ''}
+
       ${d.pendingApprovals ? `<div class="banner" style="background:var(--danger-50);color:var(--danger)">${icon('users', 'sm')}<span class="grow">يوجد <b>${d.pendingApprovals}</b> طلب تسجيل موظف جديد بانتظار موافقتك.</span><a class="btn danger sm" href="#/admin/users">مراجعة الآن</a></div>` : ''}
       ${d.pendingResets ? `<div class="banner">${icon('key', 'sm')}<span class="grow">يوجد <b>${d.pendingResets}</b> طلب استعادة كلمة مرور بانتظارك.</span><a class="btn sm" href="#/admin/users">تعيين كلمة مرور</a></div>` : ''}
       ${d.adminMustChange ? `<div class="banner">${icon('key', 'sm')}<span class="grow">كلمة مرور المدير ما زالت الافتراضية — يُنصح بتغييرها الآن.</span><a class="btn sm" href="#/password">تغيير</a></div>` : ''}
@@ -497,7 +530,8 @@ export async function renderSettings(el) {
   $('#st-cap', el).onclick = async () => {
     try {
       toast('جارٍ التقاط موقعك…');
-      const loc = await getLocation();
+      const loc = await getLocation({ requireCoords: true });
+      if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) throw new Error('تعذر قراءة إحداثيات GPS — جرب الإدخال اليدوي');
       offices.push({ name: `المقر الرئيسي ${offices.length ? offices.length + 1 : ''}`.trim(), lat: loc.lat, lng: loc.lng, radius: 150 });
       paintOffices();
       toast('تم التقاط الموقع — اضغط "حفظ الإعدادات" لتفعيله');
