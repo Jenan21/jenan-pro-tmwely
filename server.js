@@ -4,12 +4,13 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const express = require('express');
-const { q, hashPassword, verifyPassword, getSettings, saveSettings, logActivity } = require('./db');
+const { q, hashPassword, verifyPassword, getSettings, saveSettings, logActivity, syncFromCloud, syncToCloud, isCloudDbEnabled } = require('./db');
 const F = require('./financing');
 const A = require('./assistant');
 const Deals = require('./deals');
 
-const UPLOAD_DIR = path.join(process.env.DATA_DIR || path.join(__dirname, 'data'), 'uploads');
+const BASE_DATA_DIR = process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/jenan-data' : path.join(__dirname, 'data'));
+const UPLOAD_DIR = path.join(BASE_DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 const app = express();
@@ -17,6 +18,19 @@ app.set('trust proxy', true);
 app.use(express.json({ limit: '200kb' }));
 // حماية الخصوصية: التطبيق خاص بفريق جنان برو فقط ولا يُفهرس في محركات البحث
 app.use((req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive'); next(); });
+// المزامنة السحابية الدائمة (Neon Postgres / Supabase)
+app.use('/api', async (req, res, next) => {
+  if (!isCloudDbEnabled) return next();
+  try { await syncFromCloud(); } catch { /* ignore */ }
+  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+    const origJson = res.json.bind(res);
+    res.json = (body) => {
+      syncToCloud().finally(() => origJson(body));
+      return res;
+    };
+  }
+  next();
+});
 
 // ---------- أدوات ----------
 const nowIso = () => new Date().toISOString();
@@ -38,17 +52,41 @@ const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); i
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const publicUser = (u) => u && ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, phone: u.phone, active: !!u.active, approval_status: u.approval_status || 'approved', onboarded: !!u.onboarded, must_change_password: !!u.must_change_password, created_at: u.created_at, last_login_at: u.last_login_at });
 
+const SESSION_SECRET = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || 'jenan-pro-secret-key-2026';
+function signSession(userId, expMs) {
+  const payload = `${userId}.${expMs}`;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex').slice(0, 32);
+  return `${payload}.${sig}`;
+}
+function verifySignedSession(val) {
+  const parts = String(val || '').split('.');
+  if (parts.length !== 3) return null;
+  const [uid, exp, sig] = parts;
+  if (Number(exp) < Date.now()) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`${uid}.${exp}`).digest('hex').slice(0, 32);
+  if (sig !== expected) return null;
+  return Number(uid) || null;
+}
+
 // ---------- المصادقة ----------
 app.use((req, res, next) => {
-  const token = parseCookies(req)[COOKIE];
+  const cookies = parseCookies(req);
+  const token = cookies[COOKIE];
   if (token) {
     const row = q.get('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1', sha(token), nowIso());
     if (row) req.user = row;
   }
+  if (!req.user && cookies.jsig) {
+    const uid = verifySignedSession(cookies.jsig);
+    if (uid) {
+      const row = q.get('SELECT * FROM users WHERE id = ? AND active = 1', uid);
+      if (row) req.user = row;
+    }
+  }
   next();
 });
 const auth = (req, res, next) => (req.user ? next() : bad(res, 'يرجى تسجيل الدخول', 401));
-const admin = (req, res, next) => (req.user && req.user.role === 'admin' ? next() : bad(res, 'هذه الصفحة للمدير فقط', 403));
+const admin = (req, res, next) => (!req.user ? bad(res, 'يرجى تسجيل الدخول', 401) : req.user.role === 'admin' ? next() : bad(res, 'هذه الصفحة للمدير فقط', 403));
 
 const loginAttempts = new Map();
 app.post('/api/login', wrap((req, res) => {
@@ -67,12 +105,17 @@ app.post('/api/login', wrap((req, res) => {
   loginAttempts.delete(key);
   const token = crypto.randomBytes(32).toString('hex');
   const days = remember ? SESSION_DAYS : 1;
-  const exp = new Date(Date.now() + days * 86400000).toISOString();
+  const expMs = Date.now() + days * 86400000;
+  const exp = new Date(expMs).toISOString();
   q.run('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?, ?, ?)', sha(token), u.id, exp);
   q.run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
   logActivity(u.id, 'login', 'تسجيل دخول');
   const maxAge = remember ? `; Max-Age=${SESSION_DAYS * 86400}` : '';
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}${req.secure ? '; Secure' : ''}`);
+  const sec = req.secure ? '; Secure' : '';
+  res.setHeader('Set-Cookie', [
+    `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax${maxAge}${sec}`,
+    `jsig=${signSession(u.id, expMs)}; Path=/; HttpOnly; SameSite=Lax${maxAge}${sec}`,
+  ]);
   res.json({ user: publicUser(u) });
 }));
 app.post('/api/register', wrap((req, res) => {
@@ -84,10 +127,20 @@ app.post('/api/register', wrap((req, res) => {
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) return bad(res, 'اسم المستخدم: 3 أحرف إنجليزية/أرقام على الأقل بدون مسافات');
   if (!b.password || String(b.password).length < 6) return bad(res, 'كلمة المرور يجب ألا تقل عن 6 أحرف');
   if (q.get('SELECT id FROM users WHERE username = ?', username)) return bad(res, 'اسم المستخدم مسجل مسبقاً، اختر اسماً آخر');
-  const r = q.run("INSERT INTO users(username, password_hash, full_name, role, phone, active, approval_status, onboarded) VALUES(?, ?, ?, 'employee', ?, 0, 'pending', 0)",
-    username, hashPassword(b.password), fullName, phone);
-  logActivity(r.lastInsertRowid, 'register_request', `طلب تسجيل موظف جديد: ${fullName}`);
-  res.json({ ok: true, message: 'تم إرسال طلب التسجيل للمدير بنجاح. ستتمكن من الدخول فور موافقة المدير على حسابك.' });
+  const s = getSettings();
+  const autoApprove = !!s.auto_approve_employees;
+  const r = q.run(
+    "INSERT INTO users(username, password_hash, full_name, role, phone, active, approval_status, onboarded) VALUES(?, ?, ?, 'employee', ?, ?, ?, 0)",
+    username, hashPassword(b.password), fullName, phone, autoApprove ? 1 : 0, autoApprove ? 'approved' : 'pending',
+  );
+  logActivity(r.lastInsertRowid, autoApprove ? 'user_approve' : 'register_request', autoApprove ? `قبول تلقائي عبر المرشد الذكي: ${fullName}` : `طلب تسجيل موظف جديد: ${fullName}`);
+  res.json({
+    ok: true,
+    autoApproved: autoApprove,
+    message: autoApprove
+      ? 'تم قبول حسابك فوراً عبر المرشد الذكي! يمكنك تسجيل الدخول الآن.'
+      : 'تم إرسال طلب التسجيل للمدير بنجاح. ستتمكن من الدخول فور موافقة المدير على حسابك.',
+  });
 }));
 app.post('/api/forgot-password', wrap((req, res) => {
   const b = req.body || {};
@@ -115,7 +168,7 @@ app.get('/api/me', auth, wrap((req, res) => {
   const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', req.user.id, today());
   res.json({
     user: publicUser(req.user), attendance: att || null, today: today(),
-    settings: { company_name: s.company_name, require_checkin: s.require_checkin, allow_local_wifi_checkin: s.allow_local_wifi_checkin !== false, offices_configured: (s.offices || []).length > 0, work_start: s.work_start, work_end: s.work_end, grace_minutes: Number(s.grace_minutes) || 0, daily_call_target: s.daily_call_target },
+    settings: { company_name: s.company_name, require_checkin: s.require_checkin, allow_local_wifi_checkin: s.allow_local_wifi_checkin !== false, require_contact_proof: !!s.require_contact_proof, offices_configured: (s.offices || []).length > 0, work_start: s.work_start, work_end: s.work_end, grace_minutes: Number(s.grace_minutes) || 0, daily_call_target: s.daily_call_target },
   });
 }));
 app.post('/api/me/onboarded', auth, (req, res) => { q.run('UPDATE users SET onboarded = 1 WHERE id = ?', req.user.id); res.json({ ok: true }); });
@@ -406,14 +459,28 @@ app.delete('/api/contacts/:id', auth, wrap((req, res) => {
 
 const INTER_LABEL = { call: 'اتصال', whatsapp: 'واتساب', meeting: 'اجتماع/زيارة', offer: 'إرسال عرض', docs: 'استلام مستندات', other: 'تواصل' };
 const OUTCOME_LABEL = { answered: 'تم الرد', no_answer: 'لم يرد', interested: 'مهتم', not_interested: 'غير مهتم', callback: 'طلب معاودة الاتصال', deal: 'إغلاق صفقة', referral: 'أحال عميلاً' };
-app.post('/api/contacts/:id/interactions', auth, wrap((req, res) => {
+app.post('/api/contacts/:id/interactions', auth, express.json({ limit: '8mb' }), wrap((req, res) => {
   const c = q.get('SELECT * FROM contacts WHERE id = ?', Number(req.params.id));
   if (!canAccessContact(req, c)) return bad(res, 'غير موجود', 404);
   const b = req.body || {};
+  const s = getSettings();
   const type = INTER_LABEL[b.type] ? b.type : 'call';
   const outcome = OUTCOME_LABEL[b.outcome] ? b.outcome : null;
+  let proofFile = null;
+  if (b.proof_data) {
+    const b64 = String(b.proof_data).includes(',') ? String(b.proof_data).split(',')[1] : String(b.proof_data);
+    const buf = Buffer.from(b64, 'base64');
+    if (buf.length > 6 * 1024 * 1024) return bad(res, 'حجم صورة الإثبات يجب ألا يتجاوز 6 ميجابايت');
+    const ext = path.extname(String(b.proof_name || 'proof.png')).toLowerCase();
+    const safeExt = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? ext : '.png';
+    proofFile = `proof_${c.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${safeExt}`;
+    fs.writeFileSync(path.join(UPLOAD_DIR, proofFile), buf);
+  } else if (s.require_contact_proof && req.user.role !== 'admin' && (type === 'call' || type === 'whatsapp')) {
+    return bad(res, 'يرجى تصوير شاشة المكالمة أو محادثة الواتساب وإرفاقها هنا لإثبات التواصل');
+  }
   const at = nowIso();
-  q.run('INSERT INTO interactions(contact_id, user_id, type, outcome, notes, created_at) VALUES(?, ?, ?, ?, ?, ?)', c.id, req.user.id, type, outcome, String(b.notes || '').trim() || null, at);
+  q.run('INSERT INTO interactions(contact_id, user_id, type, outcome, notes, proof_file, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)',
+    c.id, req.user.id, type, outcome, String(b.notes || '').trim() || null, proofFile, at);
   // تحديث آخر تواصل + الحالة تلقائياً
   let status = b.status || c.status;
   if (!b.status && c.type === 'client') {
@@ -438,8 +505,97 @@ app.post('/api/contacts/:id/interactions', auth, wrap((req, res) => {
   }
   // إنجاز مهام اليوم المرتبطة بجهة الاتصال
   q.run('UPDATE tasks SET done = 1, done_at = ? WHERE user_id = ? AND contact_id = ? AND date = ? AND done = 0', at, req.user.id, c.id, today());
-  logActivity(req.user.id, 'interaction', `${INTER_LABEL[type]}${outcome ? ' (' + OUTCOME_LABEL[outcome] + ')' : ''} — ${c.name}`);
+  logActivity(req.user.id, 'interaction', `${INTER_LABEL[type]}${outcome ? ' (' + OUTCOME_LABEL[outcome] + ')' : ''}${proofFile ? ' [موثّق بصورة ✓]' : ''} — ${c.name}`);
   res.json({ ok: true, contact: q.get(`${CONTACT_SELECT} WHERE c.id = ?`, c.id) });
+}));
+app.get('/api/interactions/:id/proof', auth, wrap((req, res) => {
+  const row = q.get('SELECT i.*, c.owner_id FROM interactions i JOIN contacts c ON c.id = i.contact_id WHERE i.id = ?', Number(req.params.id));
+  if (!row || !row.proof_file) return bad(res, 'غير موجود', 404);
+  if (req.user.role !== 'admin' && row.owner_id !== req.user.id) return bad(res, 'غير مصرح', 403);
+  const full = path.join(UPLOAD_DIR, path.basename(row.proof_file));
+  if (!fs.existsSync(full)) return bad(res, 'الصورة غير موجودة على القرص', 404);
+  const ext = path.extname(full).toLowerCase();
+  res.setHeader('Content-Type', ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png');
+  fs.createReadStream(full).pipe(res);
+}));
+
+// ---------- استيراد العملاء والوسطاء من صورة (Gemini Vision) أو نص سريع ----------
+app.post('/api/contacts/import-smart', auth, express.json({ limit: '10mb' }), wrap(async (req, res) => {
+  const b = req.body || {};
+  const type = ['client', 'broker', 'company'].includes(b.type) ? b.type : 'client';
+  const ownerId = req.user.role === 'admin' && b.owner_id ? Number(b.owner_id) : req.user.id;
+  let items = [];
+
+  if (b.image_data) {
+    const apiKey = process.env.GEMINI_API_KEY || '';
+    if (!apiKey) {
+      return res.json({ ok: false, needsManual: true, message: 'لاستخراج الأرقام تلقائياً من الصور أضف GEMINI_API_KEY في إعدادات Vercel — أو الصق الأسماء والأرقام بالأسفل وسيسجلها المرشد فوراً.' });
+    }
+    try {
+      const m = /^data:([^;]+);base64,(.+)$/.exec(String(b.image_data));
+      const mimeType = m ? m[1] : 'image/jpeg';
+      const b64 = m ? m[2] : String(b.image_data);
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: 'استخرج جميع الأسماء وأرقام الجوال وأسماء المنشآت/الشركات الظاهرة في هذه الصورة. أعد النتيجة كـ JSON Array فقط بدون أي شرح، بهذا الشكل: [{"name":"الاسم","phone":"05xxxxxxxx","company":"اسم المنشأة إن وجد"}]' },
+              { inline_data: { mime_type: mimeType, data: b64 } },
+            ],
+          }],
+        }),
+      });
+      const data = await r.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const jsonMatch = rawText.match(/\[[\s\S]*\]/);
+      if (jsonMatch) items = JSON.parse(jsonMatch[0]);
+    } catch (err) {
+      console.error('Vision extract error:', err.message);
+      return res.json({ ok: false, needsManual: true, message: 'تعذر قراءة الصورة تلقائياً — يمكنك لصق الأسماء والأرقام بالأسفل لتسجيلها فوراً.' });
+    }
+  } else if (b.text) {
+    const lines = String(b.text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const phoneM = line.match(/(?:\+?966|00966|0)?5\d{8}/);
+      const phone = phoneM ? phoneM[0].replace(/^(?:\+?966|00966)/, '0') : null;
+      const name = line.replace(/(?:\+?966|00966|0)?5\d{8}/g, '').replace(/[-–—:,|]/g, ' ').trim() || phone;
+      if (name || phone) items.push({ name, phone, company: type === 'company' ? name : null });
+    }
+  }
+
+  if (!Array.isArray(items) || !items.length) {
+    return res.json({ ok: false, needsManual: true, message: 'لم يتم العثور على أسماء أو أرقام واضحة — جرّب صورة أوضح أو الصق القائمة نصياً.' });
+  }
+
+  const added = [];
+  const skipped = [];
+  const statusVal = type === 'broker' ? 'active' : 'new';
+  for (const it of items.slice(0, 60)) {
+    const name = String(it.name || it.company || it.phone || '').trim();
+    const phone = String(it.phone || '').replace(/[^\d+]/g, '').trim() || null;
+    const company = String(it.company || '').trim() || null;
+    if (!name && !phone) continue;
+    if (phone && q.get('SELECT id FROM contacts WHERE phone = ? AND archived = 0', phone)) {
+      skipped.push(name || phone);
+      continue;
+    }
+    const r = q.run(
+      'INSERT INTO contacts(owner_id, type, name, phone, company, status, created_by) VALUES(?, ?, ?, ?, ?, ?, ?)',
+      ownerId, type, name || phone, phone, company, statusVal, req.user.id,
+    );
+    if (type === 'client' || type === 'company' || company) {
+      recordEstablishment({ name: company || name, owner_name: company ? name : null, phone, source: 'contact', contact_id: r.lastInsertRowid, registered_by: ownerId });
+    }
+    added.push({ id: r.lastInsertRowid, name: name || phone, phone });
+  }
+  if (added.length) {
+    logActivity(req.user.id, 'contact_import', `استيراد ذكي (${added.length}) ${type === 'broker' ? 'وسطاء' : type === 'company' ? 'منشآت' : 'عملاء'}`);
+  }
+  res.json({ ok: true, addedCount: added.length, skippedCount: skipped.length, added });
 }));
 
 // ---------- المهام اليومية ----------
@@ -537,6 +693,63 @@ app.post('/api/assistant/ask', auth, wrap((req, res) => {
   const s = getSettings();
   const answer = A.askMentor(req.body?.question || '', req.user.id, s);
   res.json({ answer });
+}));
+
+// ---------- محادثة الذكاء الاصطناعي الحقيقية (Gemini AI) بسياق بيانات الشركة الحي ----------
+app.post('/api/ai/chat', auth, wrap(async (req, res) => {
+  const s = getSettings();
+  const message = String(req.body?.message || '').trim();
+  if (!message) return bad(res, 'اكتب سؤالك أو طلبك للمرشد الذكي');
+  const d = today();
+  const timeNow = new Intl.DateTimeFormat('ar-SA', { timeZone: s.timezone || 'Asia/Riyadh', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date());
+  const isAdmin = req.user.role === 'admin';
+
+  // بناء سياق حي دقيق من قاعدة البيانات
+  let context = '';
+  if (isAdmin) {
+    const br = A.computeAdminBriefing(s);
+    const emps = q.all("SELECT id, full_name, active, approval_status FROM users WHERE role = 'employee'");
+    const deals = q.all("SELECT d.company, d.client_name, d.status, d.sla_days, u.full_name AS emp FROM deals d JOIN users u ON u.id = d.assigned_to ORDER BY d.created_at DESC LIMIT 10");
+    const ests = q.all('SELECT name, phone, incomplete_reason FROM establishments ORDER BY created_at DESC LIMIT 10');
+    context = `أنت المساعد التنفيذي الذكي لمدير شركة "جنان برو" للحلول التمويلية. الوقت الحالي بتوقيت الرياض: ${timeNow} (${d}).
+الموظفون (${emps.length}): ${emps.map((e) => `${e.full_name} [${e.approval_status}]`).join('، ') || 'لا يوجد'}.
+المعاملات الأخيرة: ${deals.map((x) => `${x.company || x.client_name} (${x.status} - ${x.emp})`).join(' | ') || 'لا يوجد'}.
+المنشآت المسجلة: ${ests.map((x) => `${x.name}${x.incomplete_reason ? ' [' + x.incomplete_reason + ']' : ''}`).join('، ') || 'لا يوجد'}.
+ملخص التنبيهات الحالية: ${br.messages.map((m) => m.text).join(' // ')}.`;
+  } else {
+    const br = A.computeRobotBriefing(req.user.id, req.user.full_name, s);
+    const ev = A.computeEvaluation(req.user.id, d, s);
+    const myContacts = q.all("SELECT name, type, company, status, last_contact_at FROM contacts WHERE owner_id = ? AND archived = 0 ORDER BY COALESCE(last_contact_at, created_at) ASC LIMIT 15", req.user.id);
+    const fmtC = (c) => `${c.type === 'broker' ? 'وسيط' : 'عميل'}: ${c.company || c.name} (آخر تواصل: ${c.last_contact_at ? new Date(c.last_contact_at).toLocaleString('ar-SA', { timeZone: s.timezone || 'Asia/Riyadh' }) : 'لم يُتواصل بعد'})`;
+    context = `أنت المرشد الذكي والمشرف والمدرب الشخصي للموظف "${req.user.full_name}" في شركة "جنان برو" للتمويل. الوقت الحالي بتوقيت الرياض: ${timeNow} (${d}).
+تقييم الموظف اليوم: ${ev.score}/100 (${ev.grade}). نقاط التحسين: ${ev.improvements.join('، ')}.
+قائمة عملاء ووسطاء الموظف وآخر تواصل معهم: ${myContacts.map(fmtC).join(' | ') || 'لا يوجد'}.
+حالته ومعاملاته الحالية: ${br.messages.map((m) => m.text).join(' // ')}.`;
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY || '';
+  if (apiKey) {
+    try {
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: `${context}\n\nأجب بالعربية السعودية المهنية باختصار وذكاء ومبادرة عملية.\nسؤال/طلب المستخدم: ${message}` }] }],
+        }),
+      });
+      const data = await r.json();
+      const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (reply) return res.json({ reply, aiPowered: true });
+    } catch (err) {
+      console.error('Gemini API error:', err.message);
+    }
+  }
+
+  // رد ذكي محلي فوري عند عدم ضبط GEMINI_API_KEY
+  const fallback = A.askMentor(message, req.user.id, s);
+  const reply = `${fallback.advice}\n\nالخطوات العملية:\n${(fallback.steps || []).map((x, i) => `${i + 1}. ${x}`).join('\n')}${fallback.script ? `\n\nنص مقترح:\n${fallback.script}` : ''}`;
+  res.json({ reply, aiPowered: false });
 }));
 app.get('/api/tips', auth, (req, res) => res.json({ tips: A.TIPS, ideas: A.IDEAS, adTemplates: A.AD_TEMPLATES }));
 
@@ -703,7 +916,8 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const pendingResets = q.get("SELECT COUNT(*) n FROM password_reset_requests WHERE status = 'pending'").n;
   const establishmentsCount = q.get('SELECT COUNT(*) n FROM establishments').n;
   const recentEstablishments = q.all(`SELECT e.*, u.full_name AS registered_by_name FROM establishments e LEFT JOIN users u ON u.id = e.registered_by ORDER BY e.created_at DESC LIMIT 8`);
-  res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments });
+  const adminBriefing = A.computeAdminBriefing(s);
+  res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
 }));
 app.get('/api/admin/requests', admin, (req, res) => {
   const registrations = q.all("SELECT * FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC").map(publicUser);
@@ -831,7 +1045,13 @@ app.put('/api/admin/settings', admin, wrap((req, res) => {
   const b = req.body || {};
   const patch = {};
   if (Array.isArray(b.offices)) {
-    patch.offices = b.offices.map((o) => ({ name: String(o.name || 'المكتب').trim(), lat: Number(o.lat), lng: Number(o.lng), radius: Math.max(30, Math.min(5000, Number(o.radius) || 150)) }))
+    patch.offices = b.offices.map((o) => ({
+      name: String(o.name || 'المكتب').trim(),
+      address: String(o.address || '').trim(),
+      lat: Number(o.lat),
+      lng: Number(o.lng),
+      radius: Math.max(30, Math.min(5000, Number(o.radius) || 150)),
+    }))
       .filter((o) => Number.isFinite(o.lat) && Number.isFinite(o.lng));
   }
   for (const k of ['broker_followup_days', 'client_followup_days', 'offer_followup_days', 'partner_followup_days', 'daily_call_target', 'daily_new_contacts_target']) {
@@ -843,8 +1063,26 @@ app.put('/api/admin/settings', admin, wrap((req, res) => {
   for (const k of ['company_name', 'work_start', 'work_end']) if (b[k]) patch[k] = String(b[k]);
   if (b.require_checkin !== undefined) patch.require_checkin = !!b.require_checkin;
   if (b.allow_local_wifi_checkin !== undefined) patch.allow_local_wifi_checkin = !!b.allow_local_wifi_checkin;
+  if (b.auto_approve_employees !== undefined) patch.auto_approve_employees = !!b.auto_approve_employees;
+  if (b.require_contact_proof !== undefined) patch.require_contact_proof = !!b.require_contact_proof;
   logActivity(req.user.id, 'settings', 'تحديث الإعدادات');
   res.json({ settings: saveSettings(patch) });
+}));
+app.get('/api/geocode/reverse', auth, wrap(async (req, res) => {
+  const lat = Number(req.query.lat), lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return bad(res, 'إحداثيات غير صالحة');
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ar`, {
+      headers: { 'User-Agent': 'JenanProApp/1.0' },
+    });
+    const j = await r.json();
+    const a = j.address || {};
+    const parts = [a.road || a.pedestrian, a.suburb || a.neighbourhood || a.quarter || a.city_district, a.city || a.town || a.state].filter(Boolean);
+    const address = parts.length ? parts.join('، ') : (j.display_name || '');
+    return res.json({ address, street: a.road || '', district: a.suburb || a.neighbourhood || a.quarter || '', city: a.city || a.town || '' });
+  } catch {
+    return res.json({ address: '' });
+  }
 }));
 
 // ---------- التعاميم والبث الفوري (SSE) ----------
@@ -1287,8 +1525,29 @@ app.delete('/api/admin/deals/:id', admin, (req, res) => {
 });
 
 // فحص تلقائي لمهل المعاملات كل دقيقة (تنبيه الـ 5 أيام + السحب التلقائي بعد 10 أو 7 أيام)
-setInterval(() => { try { Deals.processDealTimers(pushAnnouncement); } catch (e) { console.error(e); } }, 60 * 1000).unref();
-setTimeout(() => { try { Deals.processDealTimers(pushAnnouncement); } catch (e) { console.error(e); } }, 2000).unref();
+if (!process.env.VERCEL) {
+  setInterval(() => { try { Deals.processDealTimers(pushAnnouncement); } catch (e) { console.error(e); } }, 60 * 1000);
+  setTimeout(() => { try { Deals.processDealTimers(pushAnnouncement); } catch (e) { console.error(e); } }, 2000);
+}
+
+// ---------- مولّد الخطابات الذكي ----------
+app.get('/api/letters/templates', auth, (req, res) => {
+  res.json({ rows: q.all('SELECT * FROM letter_templates ORDER BY id DESC') });
+});
+app.post('/api/letters/templates', auth, wrap((req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const body = String(b.body || '').trim();
+  const category = String(b.category || 'خطاب عام').trim();
+  if (!title || !body) return bad(res, 'عنوان الخطاب ونص القالب مطلوبان');
+  const r = q.run('INSERT INTO letter_templates(title, category, body, created_by) VALUES(?, ?, ?, ?)', title, category, body, req.user.id);
+  logActivity(req.user.id, 'letter_template', `حفظ قالب خطاب جديد: ${title}`);
+  res.json({ template: q.get('SELECT * FROM letter_templates WHERE id = ?', r.lastInsertRowid) });
+}));
+app.delete('/api/letters/templates/:id', admin, (req, res) => {
+  q.run('DELETE FROM letter_templates WHERE id = ?', Number(req.params.id));
+  res.json({ ok: true });
+});
 
 // فحص صحة السيرفر وشارات الإشعارات الحية
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'jenan-pro', time: new Date().toISOString() }));
@@ -1374,8 +1633,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
 app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: 'حدث خطأ غير متوقع' }); });
 
-if (!process.env.VERCEL && require.main === module) {
-  const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 3000;
+if (!process.env.VERCEL) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`\n✔ جنان برو — يعمل محلياً على هذا الجهاز: http://localhost:${PORT}`);
     const lan = getLanUrls(PORT);

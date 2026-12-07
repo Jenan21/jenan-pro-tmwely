@@ -1,11 +1,7 @@
 {
   "version": 2,
-  "functions": {
-    "api/index.js": {
-      "includeFiles": "{server.js,db.js,deals.js,financing.js,assistant.js,public/**}"
-    }
-  },
   "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/(.*)", "destination": "/api/index.js" }
   ]
 }

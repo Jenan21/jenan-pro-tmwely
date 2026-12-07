@@ -142,11 +142,13 @@ function computeAlerts(userId, s = getSettings()) {
     }
     const threshold = c.type === 'broker' ? s.broker_followup_days : c.type === 'client' ? s.client_followup_days : s.partner_followup_days;
     if (days >= threshold) {
+      const lastDt = c.last_contact_at ? new Date(c.last_contact_at).toLocaleString('ar-SA', { timeZone: tz, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'لم يُسجّل تواصل';
+      const proofHint = s.require_contact_proof ? ' — وبمجرد تواصلك معه هاتفياً أو واتساب صوّر الشاشة وأرفقها هنا لإثبات التواصل.' : '';
       const msg = c.type === 'broker'
-        ? `لقد مرّ ${daysText(days)} ولم تتصل على الوسيط ${c.name} تسلّم عليه وتسأله عن المعاملات الجديدة`
+        ? `لقد مرّ ${daysText(days)} ولم تتصل على الوسيط ${c.name} (آخر تواصل: ${lastDt}) تسلّم عليه وتسأله عن المعاملات الجديدة${proofHint}`
         : c.type === 'client'
-          ? `لقد مرّ ${daysText(days)} ولم تتواصل مع العميل ${c.name} — تواصل معه الآن قبل أن يبرد الطلب`
-          : `لقد مرّ ${daysText(days)} ولم تتواصل مع ${who}`;
+          ? `لقد مرّ ${daysText(days)} ولم تتواصل مع العميل ${c.name} (آخر تواصل: ${lastDt}) — تواصل معه الآن قبل أن يبرد الطلب${proofHint}`
+          : `لقد مرّ ${daysText(days)} ولم تتواصل مع ${who} (آخر تواصل: ${lastDt})${proofHint}`;
       push(days >= threshold * 2 ? 'danger' : 'warn', msg, { ...base, kind: 'stale', priority: days >= threshold * 2 ? 1 : 2 });
     }
   }
@@ -404,7 +406,7 @@ function computeRobotBriefing(userId, userName, s = getSettings()) {
   const today = tzDate(new Date(), tz);
   const hour = tzHour(new Date(), tz);
   const timeNow = formatTimeNowAr(tz);
-  const greet = hour < 12 ? 'صباح الخير' : hour < 17 ? 'مساء النور' : 'مساء الخير';
+  const greet = (hour >= 5 && hour < 12) ? 'صباح الخير' : (hour >= 12 && hour < 17) ? 'مساء النور' : 'مساء الخير';
   const first = String(userName || '').trim().split(/\s+/)[0] || 'بطل';
 
   const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', userId, today);
@@ -623,8 +625,147 @@ function askMentor(question = '', userId, s = getSettings()) {
   };
 }
 
+/** المساعد الذكي للمدير — ملخص حي فوري لكل ما يحدث في الفريق والمعاملات والمنشآت */
+function computeAdminBriefing(s = getSettings()) {
+  const tz = s.timezone || 'Asia/Riyadh';
+  const today = tzDate(new Date(), tz);
+  const hour = tzHour(new Date(), tz);
+  const timeNow = formatTimeNowAr(tz);
+  const greet = (hour >= 5 && hour < 12) ? 'صباح الخير' : (hour >= 12 && hour < 17) ? 'مساء النور' : 'مساء الخير';
+  const messages = [];
+
+  // 1. معاملات تجاوزت أو اقتربت من انتهاء المهلة
+  const activeDeals = q.all(`
+    SELECT d.*, u.full_name AS assigned_name
+    FROM deals d JOIN users u ON u.id = d.assigned_to
+    WHERE d.status IN ('pending_accept', 'in_progress')
+    ORDER BY COALESCE(d.deadline_at, d.created_at) ASC LIMIT 12
+  `);
+  for (const dl of activeDeals) {
+    const label = dl.company || dl.client_name || dl.phone;
+    if (dl.status === 'in_progress' && dl.deadline_at) {
+      const daysLeft = Math.ceil((new Date(dl.deadline_at) - Date.now()) / 86400000);
+      const elapsed = Math.max(0, (dl.sla_days || 10) - daysLeft);
+      if (daysLeft <= 0) {
+        messages.push({
+          tone: 'danger', icon: 'alert',
+          text: `${dl.assigned_name} تجاوز مهلة ${dl.sla_days || 10} أيام ولم يكمل معاملة "${label}" — تحتاج متابعة أو سحب وتحويل فوري.`,
+          action: { label: 'افتح المعاملة', href: `#/deal/${dl.id}` },
+        });
+      } else if (daysLeft <= 3 || elapsed >= 7) {
+        messages.push({
+          tone: 'warn', icon: 'clock',
+          text: `${dl.assigned_name} مضى له ${daysText(elapsed)} على معاملة "${label}" ولم يكملها بعد (متبقي ${daysText(daysLeft)}).`,
+          action: { label: 'متابعة المعاملة', href: `#/deal/${dl.id}` },
+        });
+      }
+    }
+  }
+
+  // 2. آخر المعاملات العشوائية التي تم توزيعها وإلى من ذهبت
+  const recentDeals = q.all(`
+    SELECT d.id, d.company, d.client_name, d.phone, d.status, u.full_name AS assigned_name
+    FROM deals d JOIN users u ON u.id = d.assigned_to
+    ORDER BY d.created_at DESC LIMIT 3
+  `);
+  for (const dl of recentDeals) {
+    const label = dl.company || dl.client_name || dl.phone;
+    const stTxt = dl.status === 'pending_accept' ? 'وبانتظار استلامه لها' : dl.status === 'completed' ? 'وقد أكمل تقديمها ✓' : 'وهو يعمل على تجهيزها الآن';
+    messages.push({
+      tone: dl.status === 'completed' ? 'ok' : 'info', icon: 'spark',
+      text: `المعاملة العشوائية "${label}" ذهبت إلى ${dl.assigned_name} (${stTxt}).`,
+      action: { label: 'التفاصيل', href: `#/deal/${dl.id}` },
+    });
+  }
+
+  // 3. أحدث المنشآت التي أضافها الموظفون وما زالوا يستكملون بياناتها
+  const recentEsts = q.all(`
+    SELECT e.name, e.created_at, e.incomplete_reason, u.full_name AS emp_name
+    FROM establishments e JOIN users u ON u.id = e.registered_by
+    WHERE u.role = 'employee'
+    ORDER BY e.created_at DESC LIMIT 3
+  `);
+  for (const e of recentEsts) {
+    messages.push({
+      tone: 'info', icon: 'briefcase',
+      text: `${e.emp_name} أضاف منشأة "${e.name}"${e.incomplete_reason ? ` (ملاحظة: ${e.incomplete_reason})` : ' وما زال يستكمل بياناتها ومتابعتها'}.`,
+      action: { label: 'قسم المنشآت', href: '#/admin/establishments' },
+    });
+  }
+
+  // 4. الحضور والتأخير اليوم وطلبات الموافقة
+  const lateRows = q.all(`
+    SELECT u.full_name, a.late_minutes FROM attendance a JOIN users u ON u.id = a.user_id
+    WHERE a.date = ? AND a.late_minutes > 0 ORDER BY a.late_minutes DESC LIMIT 3
+  `, today);
+  if (lateRows.length) {
+    messages.push({
+      tone: 'warn', icon: 'clock',
+      text: `تأخير عن الدوام اليوم: ${lateRows.map((r) => `${r.full_name} (${formatMinsAr(r.late_minutes)})`).join('، ')}.`,
+      action: { label: 'سجل الحضور', href: '#/admin/attendance' },
+    });
+  }
+
+  const pendingUsers = q.all("SELECT id, full_name, username, phone FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC LIMIT 5");
+  for (const pu of pendingUsers) {
+    messages.push({
+      tone: 'danger', icon: 'users',
+      text: `طلب تسجيل موظف جديد: "${pu.full_name}" (@${pu.username}${pu.phone ? ' · ' + pu.phone : ''}) — هل أقبله لك الآن؟`,
+      approveUserId: pu.id,
+      action: { label: 'إدارة الموظفين', href: '#/admin/users' },
+    });
+  }
+
+  // 5. اقتراحات ذكية للمدير لعرض التمويل على المنشآت أو استكمال بياناتها للترشيح
+  const unrecommended = q.get(`
+    SELECT c.id, c.name, c.company, c.status
+    FROM contacts c
+    WHERE c.archived = 0 AND c.type IN ('client', 'company') AND c.status NOT IN ('funded', 'rejected', 'lost')
+      AND NOT EXISTS (SELECT 1 FROM recommendations r WHERE r.contact_id = c.id)
+    ORDER BY c.created_at DESC LIMIT 1
+  `);
+  if (unrecommended) {
+    const estName = unrecommended.company || unrecommended.name;
+    messages.push({
+      tone: 'info', icon: 'bulb',
+      text: `اقتراحي لك: لماذا لا نفحص أهلية منشأة "${estName}" ونعرض عليها أفضل جهة تمويلية تنطبق عليها؟ زوّدني ببياناتها (العمر، نقاط البيع، الإقرارات) لأرشّح لك العرض الأنسب فوراً!`,
+      action: { label: 'فحص وترشيح الآن', href: `#/recommend/${unrecommended.id}` },
+    });
+  } else {
+    const latestRec = q.get(`
+      SELECT r.id, r.establishment, r.summary, r.contact_id
+      FROM recommendations r
+      WHERE r.eligible_count > 0
+      ORDER BY r.created_at DESC LIMIT 1
+    `);
+    if (latestRec) {
+      messages.push({
+        tone: 'ok', icon: 'bulb',
+        text: `فرصة جاهزة: منشأة "${latestRec.establishment || 'عميل'}" ينطبق عليها (${latestRec.summary}) — لماذا لا توجّه الموظف لعرض هذا التمويل عليها اليوم وإغلاق الصفقة؟`,
+        action: latestRec.contact_id ? { label: 'ملف المنشأة', href: `#/contact/${latestRec.contact_id}` } : { label: 'أداة الترشيح', href: '#/recommend' },
+      });
+    } else {
+      messages.push({
+        tone: 'info', icon: 'bulb',
+        text: 'نصيحة مساعدك الذكي: كلما زوّدني فريقك ببيانات المنشآت (العمر، نقاط البيع، الإقرارات، المديونية) أستطيع ترشيح أفضل جهة تمويلية وتنبيهك بالفرص الذهبية تلقائياً!',
+        action: { label: 'جرّب أداة الترشيح', href: '#/recommend' },
+      });
+    }
+  }
+
+  if (!messages.length) {
+    messages.push({
+      tone: 'ok', icon: 'spark',
+      text: `الوضع هادئ ومنظم الآن (${timeNow}) — لا توجد معاملات متأخرة أو طلبات معلقة. يمكنك توزيع معاملة جديدة عشوائياً على الفريق.`,
+      action: { label: 'توزيع معاملة', href: '#/admin/deals' },
+    });
+  }
+
+  return { greet, timeNow, messages: messages.slice(0, 9) };
+}
+
 module.exports = {
-  computeAlerts, dayStats, computeEvaluation, generateDailyTasks, computeRobotBriefing,
+  computeAlerts, dayStats, computeEvaluation, generateDailyTasks, computeRobotBriefing, computeAdminBriefing,
   askMentor, COACH_QA, getDealMissingDocs, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES,
   tzDate, tzHour, addDays, dayStartIso, daysBetween,
 };

@@ -9,7 +9,40 @@ export async function renderOverview(el) {
   const load = async () => {
     const d = await api(`/admin/overview?date=${date}`);
     const t = d.totals;
+    const br = d.adminBriefing;
+    const ADMIN_ROBOT = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+      <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
+      <circle cx="32" cy="5" r="4" fill="#86efac"/>
+      <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
+      <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
+      <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
+      <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
+      <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
+      <rect x="4" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
+      <rect x="55" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
+    </svg>`;
     el.innerHTML = `<div class="stack">
+      ${br ? `<section class="robot-card">
+        <div class="robot-head">
+          <div class="robot-avatar">${ADMIN_ROBOT}</div>
+          <div class="grow" style="min-width:0">
+            <div class="robot-status"><i></i><span>المساعد الذكي للمدير · ${esc(br.timeNow)}</span></div>
+            <h1 style="color:#fff;font-size:1.22rem;margin-top:2px">${esc(br.greet)} يا مدير — إليك آخر ما يحصل في الفريق</h1>
+            <div class="xs" style="color:var(--silver-300)">متابعة لحظية للمنشآت الجديدة، المعاملات العشوائية، وتجاوزات المهل</div>
+          </div>
+        </div>
+        <div class="robot-feed">
+          ${(br.messages || []).map((m, i) => `
+            <div class="robot-msg ${m.tone || 'info'}" style="animation-delay:${i * 0.05}s">
+              <div class="rm-ic">${icon(m.icon || 'spark', 'sm')}</div>
+              <div class="grow">
+                <div>${esc(m.text)}</div>
+                ${m.action ? `<div style="margin-top:6px"><a class="btn sm" href="${m.action.href}" style="background:rgba(255,255,255,.16);box-shadow:none">${esc(m.action.label)}</a></div>` : ''}
+              </div>
+            </div>`).join('')}
+        </div>
+      </section>` : ''}
+
       ${d.pendingApprovals ? `<div class="banner" style="background:var(--danger-50);color:var(--danger)">${icon('users', 'sm')}<span class="grow">يوجد <b>${d.pendingApprovals}</b> طلب تسجيل موظف جديد بانتظار موافقتك.</span><a class="btn danger sm" href="#/admin/users">مراجعة الآن</a></div>` : ''}
       ${d.pendingResets ? `<div class="banner">${icon('key', 'sm')}<span class="grow">يوجد <b>${d.pendingResets}</b> طلب استعادة كلمة مرور بانتظارك.</span><a class="btn sm" href="#/admin/users">تعيين كلمة مرور</a></div>` : ''}
       ${d.adminMustChange ? `<div class="banner">${icon('key', 'sm')}<span class="grow">كلمة مرور المدير ما زالت الافتراضية — يُنصح بتغييرها الآن.</span><a class="btn sm" href="#/password">تغيير</a></div>` : ''}
@@ -29,15 +62,57 @@ export async function renderOverview(el) {
           <div class="kpi"><div class="l">معاملات تم تقديمها</div><div class="v num" style="color:#86efac">${t.dealsCompleted || 0}</div></div>
           <div class="kpi"><div class="l">المنشآت المسجلة</div><div class="v num">${d.establishmentsCount || 0}</div></div>
         </div>
-        <div class="row wrap" style="margin-top:14px">
-          <a class="btn chrome sm" href="#/admin/deals">${icon('spark', 'sm')} توزيع المعاملات وبيانها</a>
-          <a class="btn sm" href="#/admin/establishments" style="background:rgba(47,214,236,.18);border:1px solid rgba(47,214,236,.35);box-shadow:none">${icon('briefcase', 'sm')} المنشآت (${d.establishmentsCount || 0})</a>
-          <a class="btn sm" href="#/guide" style="background:rgba(255,255,255,.14);box-shadow:none">${icon('book', 'sm')} جهات التمويل</a>
-          <a class="btn sm" href="#/admin/announcements" style="background:rgba(255,255,255,.14);box-shadow:none">${icon('bell', 'sm')} إرسال تعميم</a>
-          <a class="btn sm" href="#/admin/users" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('plus', 'sm')} الموظفون</a>
-          <a class="btn sm" href="#/admin/attendance" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('pin', 'sm')} الحضور</a>
-          <a class="btn sm" href="#/admin/reports" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('file', 'sm')} التقارير</a>
-          <button type="button" class="btn ok sm" id="ad-dl-zip">${icon('download', 'sm')} تحميل الكود (ZIP)</button>
+      </section>
+
+      <section class="card stack" style="gap:12px">
+        <div class="card-h">
+          <h2>${icon('grid')} مركز الخدمات السريع (اضغط أي أيقونة لنافذة معاينة فورية)</h2>
+          <span class="badge aqua">تفاعلي</span>
+        </div>
+        <div class="hub-grid" id="ad-hub">
+          <button type="button" class="hub-tile ${(t.dealsPending || 0) > 0 ? 'pulse-alert' : (t.dealsCompleted || 0) > 0 ? 'pulse-ok' : ''}" data-hub="deals">
+            ${(t.dealsPending || 0) > 0 ? `<span class="hub-badge">${t.dealsPending}</span>` : (t.dealsCompleted || 0) > 0 ? `<span class="hub-badge ok">${t.dealsCompleted}</span>` : ''}
+            <div class="ic grad-aqua">${icon('spark')}</div>
+            <div class="ht">توزيع المعاملات</div>
+            <div class="hs">${(t.dealsInProgress || 0) + (t.dealsPending || 0)} جارية</div>
+          </button>
+          <button type="button" class="hub-tile ${(d.establishmentsCount || 0) > 0 ? 'pulse-ok' : ''}" data-hub="est">
+            ${(d.establishmentsCount || 0) > 0 ? `<span class="hub-badge ok">${d.establishmentsCount}</span>` : ''}
+            <div class="ic grad-emerald">${icon('briefcase')}</div>
+            <div class="ht">المنشآت المسجلة</div>
+            <div class="hs">${d.establishmentsCount || 0} منشأة</div>
+          </button>
+          <button type="button" class="hub-tile ${(d.pendingApprovals || 0) + (d.pendingResets || 0) > 0 ? 'pulse-alert' : ''}" data-hub="users">
+            ${(d.pendingApprovals || 0) + (d.pendingResets || 0) > 0 ? `<span class="hub-badge">${(d.pendingApprovals || 0) + (d.pendingResets || 0)}</span>` : ''}
+            <div class="ic grad-indigo">${icon('users')}</div>
+            <div class="ht">الموظفون والطلبات</div>
+            <div class="hs">${d.activeCount} نشط</div>
+          </button>
+          <button type="button" class="hub-tile" data-hub="ann">
+            <div class="ic grad-violet">${icon('bell')}</div>
+            <div class="ht">التعاميم الفورية</div>
+            <div class="hs">إرسال للفريق</div>
+          </button>
+          <button type="button" class="hub-tile" data-hub="letters">
+            <div class="ic grad-rose">${icon('file')}</div>
+            <div class="ht">مولّد الخطابات</div>
+            <div class="hs">خطابات PDF</div>
+          </button>
+          <button type="button" class="hub-tile" data-hub="rec">
+            <div class="ic grad-amber">${icon('compass')}</div>
+            <div class="ht">فحص الأهلية</div>
+            <div class="hs">ترشيح الجهة</div>
+          </button>
+          <button type="button" class="hub-tile" data-hub="calc">
+            <div class="ic grad-cyan">${icon('calc')}</div>
+            <div class="ht">حاسبة التمويل</div>
+            <div class="hs">القسط والفائدة</div>
+          </button>
+          <button type="button" class="hub-tile" data-hub="att">
+            <div class="ic grad-navy">${icon('pin')}</div>
+            <div class="ht">الحضور والانصراف</div>
+            <div class="hs">${t.present} حاضر اليوم</div>
+          </button>
         </div>
       </section>
 
@@ -92,8 +167,30 @@ export async function renderOverview(el) {
     </div>`;
 
     $('#ad-date', el).onchange = (e) => { date = e.target.value || localDate(0); load(); };
-    $('#ad-dl-zip', el).onclick = () => downloadFile('/api/admin/download-code', 'jenan-pro-tmwely.zip');
+    if ($('#ad-dl-zip', el)) $('#ad-dl-zip', el).onclick = () => downloadFile('/api/admin/download-code', 'jenan-pro-tmwely.zip');
     $$('[data-emp]', el).forEach((c) => { c.onclick = () => go(`#/admin/emp/${c.dataset.emp}`); });
+    $$('[data-hub]', el).forEach((btn) => {
+      btn.onclick = () => {
+        const k = btn.dataset.hub;
+        const map = {
+          deals: { title: 'توزيع المعاملات ومتابعتها', href: '#/admin/deals', body: `<div class="stack"><div class="kpis"><div class="kpi"><div class="l">بانتظار الاستلام</div><div class="v num">${t.dealsPending || 0}</div></div><div class="kpi"><div class="l">تحت التجهيز</div><div class="v num">${t.dealsInProgress || 0}</div></div><div class="kpi"><div class="l">تم تقديمها</div><div class="v num" style="color:var(--ok)">${t.dealsCompleted || 0}</div></div></div><p class="small muted">وزّع معاملة جديدة عشوائياً وعادلاً على الموظف الأقل عبئاً أو راجع تفاصيل جميع المعاملات ومهلها.</p><button class="btn lg block" id="hub-go">${icon('spark', 'sm')} فتح صفحة توزيع المعاملات</button></div>` },
+          est: { title: `المنشآت المسجلة (${d.establishmentsCount || 0})`, href: '#/admin/establishments', body: `<div class="stack">${(d.recentEstablishments || []).length ? d.recentEstablishments.slice(0, 5).map((e) => `<div class="card flat" style="background:var(--silver-50)"><div class="spread"><b>${esc(e.name)}</b><span class="xs muted">${esc(e.registered_by_name || '')}</span></div><div class="xs muted">${esc(e.phone || '—')} ${e.incomplete_reason ? '· ' + esc(e.incomplete_reason) : ''}</div></div>`).join('') : '<p class="small muted">لا توجد منشآت مسجلة بعد.</p>'}<button class="btn lg block" id="hub-go">${icon('briefcase', 'sm')} فتح سجل المنشآت الكامل</button></div>` },
+          users: { title: 'الموظفون وطلبات الموافقة', href: '#/admin/users', body: `<div class="stack"><div class="kpis"><div class="kpi"><div class="l">موظفون نشطون</div><div class="v num">${d.activeCount}</div></div><div class="kpi"><div class="l">طلبات تسجيل</div><div class="v num" style="color:var(--danger)">${d.pendingApprovals || 0}</div></div><div class="kpi"><div class="l">استعادة كلمة مرور</div><div class="v num">${d.pendingResets || 0}</div></div></div><button class="btn lg block" id="hub-go">${icon('users', 'sm')} إدارة الموظفين والطلبات</button></div>` },
+          ann: { title: 'التعاميم والرسائل الفورية', href: '#/admin/announcements', body: `<div class="stack"><p class="small muted">أرسل تعميماً عاجلاً يظهر فوراً على شاشة جميع الموظفين أو لموظف محدد مع تتبع من قرأه.</p><button class="btn lg block" id="hub-go">${icon('bell', 'sm')} فتح صفحة التعاميم</button></div>` },
+          letters: { title: 'مولّد الخطابات الذكي', href: '#/letters', body: `<div class="stack"><p class="small muted">جهّز خطابات عرض التمويل والمستندات حسب قالبك المعتمد مع النسخ والطباعة كـ PDF بشعار جنان برو.</p><button class="btn lg block" id="hub-go">${icon('file', 'sm')} فتح مولّد الخطابات</button></div>` },
+          rec: { title: 'فحص أهلية التمويل (الترشيح)', href: '#/recommend', body: `<div class="stack"><p class="small muted">أدخل بيانات أي منشأة ليرشّح لك النظام الجهات التمويلية المطابقة فوراً مع الفائدة والمدة والمستندات.</p><button class="btn lg block" id="hub-go">${icon('compass', 'sm')} فتح أداة الترشيح</button></div>` },
+          calc: { title: 'حاسبة التمويل الاحترافية', href: '#/calculator', body: `<div class="stack"><p class="small muted">احسب القسط الشهري والمبلغ الصافي وإجمالي الفائدة والرسوم بقوالب جهات التمويل الحية.</p><button class="btn lg block" id="hub-go">${icon('calc', 'sm')} فتح حاسبة التمويل</button></div>` },
+          att: { title: `الحضور والانصراف اليوم (${t.present} / ${d.activeCount})`, href: '#/admin/attendance', body: `<div class="stack">${d.employees.length ? d.employees.map((r) => `<div class="spread small" style="padding:6px 0;border-bottom:1px solid var(--silver-100)"><b>${esc(r.user.full_name)}</b>${r.attendance?.check_in_at ? `<span class="badge ok">حاضر ${fmtTime(r.attendance.check_in_at)}</span>` : '<span class="badge warn">لم يحضر</span>'}</div>`).join('') : '<p class="small muted">لا يوجد موظفون بعد.</p>'}<button class="btn lg block" id="hub-go">${icon('pin', 'sm')} فتح سجل الحضور الكامل</button></div>` },
+        };
+        const cfg = map[k];
+        if (!cfg) return;
+        sheet({
+          title: cfg.title,
+          body: cfg.body,
+          onMount: (sEl, close) => { $('#hub-go', sEl).onclick = () => { close(); go(cfg.href); }; },
+        });
+      };
+    });
   };
   await load();
 }
@@ -443,8 +540,11 @@ export async function renderSettings(el) {
   const paintOffices = () => {
     $('#st-offices', el).innerHTML = offices.length ? offices.map((o, i) => `
       <div class="item">
-        <div class="ic info">${icon('pin', 'sm')}</div>
-        <div class="body"><div class="t">${esc(o.name)}</div><div class="s num">${o.lat.toFixed(5)}, ${o.lng.toFixed(5)} · نطاق ${o.radius} متر</div></div>
+        <div class="ic grad-aqua">${icon('pin', 'sm')}</div>
+        <div class="body">
+          <div class="t">${esc(o.name)}</div>
+          <div class="s">${o.address ? `${esc(o.address)} · ` : ''}نطاق ${o.radius} متر</div>
+        </div>
         <button type="button" class="iconbtn" data-rm-of="${i}">${icon('trash', 'sm')}</button>
       </div>`).join('') : '<p class="small muted">لا توجد مواقع محددة بعد — اضغط "التقاط موقعي الحالي كمكتب" وأنت داخل مقر العمل.</p>';
     $$('[data-rm-of]', el).forEach((b) => { b.onclick = () => { offices.splice(Number(b.dataset.rmOf), 1); paintOffices(); }; });
@@ -465,6 +565,10 @@ export async function renderSettings(el) {
       <div class="toggle-row">
         <div><div class="t">السماح بالحضور عبر شبكة المكتب المحلية (Wi-Fi)</div><div class="d">للتشغيل المحلي بدون دومين — يثبت وجود الموظف داخل المكتب تلقائياً</div></div>
         <label class="switch"><input type="checkbox" id="st-wifi" ${s.allow_local_wifi_checkin !== false ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div><div class="t">إلزام الموظف بتصوير الشاشة لإثبات التواصل (مكالمة / واتساب)</div><div class="d">تحكم خاص بالمدير فقط — يطلب المرشد من الموظف إرفاق لقطة شاشة لتوثيق تواصله</div></div>
+        <label class="switch"><input type="checkbox" id="st-proof" ${s.require_contact_proof ? 'checked' : ''}><span></span></label>
       </div>
     </section>
 
@@ -496,11 +600,23 @@ export async function renderSettings(el) {
   paintOffices();
   $('#st-cap', el).onclick = async () => {
     try {
-      toast('جارٍ التقاط موقعك…');
-      const loc = await getLocation();
-      offices.push({ name: `المقر الرئيسي ${offices.length ? offices.length + 1 : ''}`.trim(), lat: loc.lat, lng: loc.lng, radius: 150 });
+      toast('جارٍ تحديد الحي والشارع لموقعك…');
+      const loc = await getLocation({ requireCoords: true });
+      if (!Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) throw new Error('تعذر قراءة موقع GPS — جرب الإدخال اليدوي');
+      let address = '';
+      try {
+        const geo = await api(`/geocode/reverse?lat=${loc.lat}&lng=${loc.lng}`);
+        address = geo.address || '';
+      } catch { /* ignore */ }
+      offices.push({
+        name: address ? `مقر العمل — ${address.split('،')[0]}` : `المقر الرئيسي ${offices.length ? offices.length + 1 : ''}`.trim(),
+        address: address || `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`,
+        lat: loc.lat,
+        lng: loc.lng,
+        radius: 150,
+      });
       paintOffices();
-      toast('تم التقاط الموقع — اضغط "حفظ الإعدادات" لتفعيله');
+      toast(address ? `تم تحديد الموقع: ${address} — اضغط "حفظ الإعدادات"` : 'تم التقاط الموقع — اضغط "حفظ الإعدادات" لتفعيله');
     } catch (e) { fail(e); }
   };
   $('#st-manual', el).onclick = () => {
@@ -532,6 +648,7 @@ export async function renderSettings(el) {
         body: {
           offices, require_checkin: $('#st-req', el).checked,
           allow_local_wifi_checkin: $('#st-wifi', el).checked,
+          require_contact_proof: $('#st-proof', el).checked,
           work_start: $('#st-start', el).value, work_end: $('#st-end', el).value, grace_minutes: $('#st-grace', el).value,
           broker_followup_days: $('#st-br', el).value, client_followup_days: $('#st-cl', el).value,
           offer_followup_days: $('#st-of', el).value, repeat_financing_days: $('#st-rep', el).value,
