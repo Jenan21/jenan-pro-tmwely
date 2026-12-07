@@ -142,11 +142,13 @@ function computeAlerts(userId, s = getSettings()) {
     }
     const threshold = c.type === 'broker' ? s.broker_followup_days : c.type === 'client' ? s.client_followup_days : s.partner_followup_days;
     if (days >= threshold) {
+      const lastDt = c.last_contact_at ? new Date(c.last_contact_at).toLocaleString('ar-SA', { timeZone: tz, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'لم يُسجّل تواصل';
+      const proofHint = s.require_contact_proof ? ' — وبمجرد تواصلك معه هاتفياً أو واتساب صوّر الشاشة وأرفقها هنا لإثبات التواصل.' : '';
       const msg = c.type === 'broker'
-        ? `لقد مرّ ${daysText(days)} ولم تتصل على الوسيط ${c.name} تسلّم عليه وتسأله عن المعاملات الجديدة`
+        ? `لقد مرّ ${daysText(days)} ولم تتصل على الوسيط ${c.name} (آخر تواصل: ${lastDt}) تسلّم عليه وتسأله عن المعاملات الجديدة${proofHint}`
         : c.type === 'client'
-          ? `لقد مرّ ${daysText(days)} ولم تتواصل مع العميل ${c.name} — تواصل معه الآن قبل أن يبرد الطلب`
-          : `لقد مرّ ${daysText(days)} ولم تتواصل مع ${who}`;
+          ? `لقد مرّ ${daysText(days)} ولم تتواصل مع العميل ${c.name} (آخر تواصل: ${lastDt}) — تواصل معه الآن قبل أن يبرد الطلب${proofHint}`
+          : `لقد مرّ ${daysText(days)} ولم تتواصل مع ${who} (آخر تواصل: ${lastDt})${proofHint}`;
       push(days >= threshold * 2 ? 'danger' : 'warn', msg, { ...base, kind: 'stale', priority: days >= threshold * 2 ? 1 : 2 });
     }
   }
@@ -404,7 +406,7 @@ function computeRobotBriefing(userId, userName, s = getSettings()) {
   const today = tzDate(new Date(), tz);
   const hour = tzHour(new Date(), tz);
   const timeNow = formatTimeNowAr(tz);
-  const greet = hour < 12 ? 'صباح الخير' : hour < 17 ? 'مساء النور' : 'مساء الخير';
+  const greet = (hour >= 5 && hour < 12) ? 'صباح الخير' : (hour >= 12 && hour < 17) ? 'مساء النور' : 'مساء الخير';
   const first = String(userName || '').trim().split(/\s+/)[0] || 'بطل';
 
   const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', userId, today);
@@ -629,7 +631,7 @@ function computeAdminBriefing(s = getSettings()) {
   const today = tzDate(new Date(), tz);
   const hour = tzHour(new Date(), tz);
   const timeNow = formatTimeNowAr(tz);
-  const greet = hour < 12 ? 'صباح الخير' : hour < 17 ? 'مساء النور' : 'مساء الخير';
+  const greet = (hour >= 5 && hour < 12) ? 'صباح الخير' : (hour >= 12 && hour < 17) ? 'مساء النور' : 'مساء الخير';
   const messages = [];
 
   // 1. معاملات تجاوزت أو اقتربت من انتهاء المهلة
@@ -704,12 +706,13 @@ function computeAdminBriefing(s = getSettings()) {
     });
   }
 
-  const pendingUsers = q.get("SELECT COUNT(*) n FROM users WHERE approval_status = 'pending'").n;
-  if (pendingUsers > 0) {
+  const pendingUsers = q.all("SELECT id, full_name, username, phone FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC LIMIT 5");
+  for (const pu of pendingUsers) {
     messages.push({
       tone: 'danger', icon: 'users',
-      text: `يوجد ${pendingUsers} طلب تسجيل موظف جديد بانتظار موافقتك الآن.`,
-      action: { label: 'مراجعة الطلبات', href: '#/admin/users' },
+      text: `طلب تسجيل موظف جديد: "${pu.full_name}" (@${pu.username}${pu.phone ? ' · ' + pu.phone : ''}) — هل أقبله لك الآن؟`,
+      approveUserId: pu.id,
+      action: { label: 'إدارة الموظفين', href: '#/admin/users' },
     });
   }
 

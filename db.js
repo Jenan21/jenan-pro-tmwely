@@ -220,6 +220,7 @@ try { db.exec('ALTER TABLE contacts ADD COLUMN funded_90_notified INTEGER NOT NU
 try { db.exec('ALTER TABLE contacts ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE contacts ADD COLUMN reengage_notified_at TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE establishments ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
+try { db.exec('ALTER TABLE interactions ADD COLUMN proof_file TEXT'); } catch { /* exists */ }
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS letter_templates (
@@ -296,6 +297,8 @@ const DEFAULT_SETTINGS = {
   work_start: '08:30',
   work_end: '16:30',
   grace_minutes: 0,
+  auto_approve_employees: false,
+  require_contact_proof: true,
 };
 function getSettings() {
   const rows = q.all('SELECT key, value FROM settings');

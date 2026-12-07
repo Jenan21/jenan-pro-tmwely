@@ -128,7 +128,7 @@ export const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map(
 export const firstName = (name = '') => name.trim().split(/\s+/)[0] || '';
 export function greeting() {
   const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false }).format(new Date())) % 24;
-  return h < 12 ? 'صباح الخير' : h < 17 ? 'مساء النور' : 'مساء الخير';
+  return (h >= 5 && h < 12) ? 'صباح الخير' : (h >= 12 && h < 17) ? 'مساء النور' : 'مساء الخير';
 }
 export function parseHHMM(str, fallback = '08:30') {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(str || fallback).trim());
