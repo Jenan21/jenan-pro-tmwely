@@ -6,8 +6,7 @@ const { DatabaseSync } = require('node:sqlite');
 
 const DATA_DIR = process.env.DATA_DIR || (process.env.VERCEL ? '/tmp/jenan-data' : path.join(__dirname, 'data'));
 fs.mkdirSync(DATA_DIR, { recursive: true });
-const DB_PATH = path.join(DATA_DIR, 'jenan.db');
-let db = new DatabaseSync(DB_PATH);
+const db = new DatabaseSync(path.join(DATA_DIR, 'jenan.db'));
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 db.exec(`
@@ -220,37 +219,6 @@ try { db.exec('ALTER TABLE contacts ADD COLUMN funded_90_notified INTEGER NOT NU
 try { db.exec('ALTER TABLE contacts ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE contacts ADD COLUMN reengage_notified_at TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE establishments ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE interactions ADD COLUMN proof_file TEXT'); } catch { /* exists */ }
-
-db.exec(`
-CREATE TABLE IF NOT EXISTS letter_templates (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  category TEXT NOT NULL DEFAULT 'عرض تمويل',
-  body TEXT NOT NULL,
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-`);
-
-if (!db.prepare('SELECT id FROM letter_templates LIMIT 1').get()) {
-  const insT = db.prepare('INSERT INTO letter_templates(title, category, body) VALUES(?, ?, ?)');
-  insT.run(
-    'خطاب عرض تمويل رسمي للمنشأة',
-    'عرض تمويل',
-    'السادة / {{اسم_المنشأة}} المحترمين\nعناية الأستاذ / {{اسم_المالك}}\nالتاريخ: {{التاريخ}}\n\nالسلام عليكم ورحمة الله وبركاته،،\n\nبالإشارة إلى طلبكم الكريم لدراسة أهلية التمويل لمنشأتكم (سجل تجاري رقم: {{السجل_التجاري}})، يسرنا في شركة جنان برو للاستشارات التمويلية تقديم العرض المبدئي التالي:\n• الجهة التمويلية المرشحة: {{الجهة_التمويلية}}\n• مبلغ التمويل التقريبي: {{المبلغ}} ريال سعودي\n• مدة السداد: {{المدة}}\n• القسط الشهري التقريبي: {{القسط}} ريال\n\n{{ملاحظات}}\n\nنرجو تأكيد موافقتكم للبدء فوراً في رفع الطلب واستكمال الإجراءات.\nوتفضلوا بقبول فائق الاحترام والتقدير،،\n\nجنان برو للاستشارات التمويلية\nالمسؤول: {{اسم_الموظف}}'
-  );
-  insT.run(
-    'خطاب طلب استكمال مستندات التمويل',
-    'نواقص مستندات',
-    'السادة / {{اسم_المنشأة}} المحترمين\nعناية الأستاذ / {{اسم_المالك}}\nالتاريخ: {{التاريخ}}\n\nالسلام عليكم ورحمة الله وبركاته،،\n\nنود إفادتكم بأن ملف التمويل الخاص بمنشأتكم لدى ({{الجهة_التمويلية}}) قيد التجهيز، ولإتمام رفع الطلب نأمل تزويدنا بالمستندات التالية:\n{{ملاحظات}}\n\nشاكرين ومقدرين تعاونكم الدائم،،\n\nجنان برو للاستشارات التمويلية\nالمسؤول: {{اسم_الموظف}}'
-  );
-  insT.run(
-    'خطاب تقديم ملف تمويل لجهة تمويلية',
-    'تقديم للجهة',
-    'السادة / {{الجهة_التمويلية}} المحترمين\nالتاريخ: {{التاريخ}}\n\nالسلام عليكم ورحمة الله وبركاته،،\n\nنتقدم إليكم بملف طلب التمويل الخاص بمنشأة ({{اسم_المنشأة}}) — سجل تجاري رقم ({{السجل_التجاري}})، المملوكة للأستاذ / {{اسم_المالك}}، وذلك للحصول على تمويل بمبلغ ({{المبلغ}} ريال) لمدة ({{المدة}}).\n\nمرفق لكم كامل المستندات النظامية ونموذج الطلب الموقّع.\n{{ملاحظات}}\n\nوتفضلوا بقبول فائق التحية والتقدير،،\nجنان برو للاستشارات التمويلية — {{اسم_الموظف}}'
-  );
-}
 
 /** node:sqlite لا يقبل undefined أو boolean */
 function clean(v) {
@@ -297,8 +265,6 @@ const DEFAULT_SETTINGS = {
   work_start: '08:30',
   work_end: '16:30',
   grace_minutes: 0,
-  auto_approve_employees: false,
-  require_contact_proof: true,
 };
 function getSettings() {
   const rows = q.all('SELECT key, value FROM settings');
@@ -326,66 +292,4 @@ function logActivity(userId, action, details) {
   q.run('INSERT INTO activity(user_id, action, details) VALUES(?, ?, ?)', userId, action, details || null);
 }
 
-// ---------- المزامنة السحابية الدائمة (Neon Postgres / Supabase على Vercel) ----------
-const CLOUD_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || '';
-let pgPool = null;
-let cloudReady = false;
-let cloudSyncPromise = null;
-
-function getPgPool() {
-  if (!CLOUD_URL) return null;
-  if (!pgPool) {
-    const { Pool } = require('pg');
-    pgPool = new Pool({ connectionString: CLOUD_URL, ssl: { rejectUnauthorized: false }, max: 3 });
-  }
-  return pgPool;
-}
-
-async function syncFromCloud() {
-  if (!CLOUD_URL || cloudReady) return;
-  if (cloudSyncPromise) return cloudSyncPromise;
-  cloudSyncPromise = (async () => {
-    try {
-      const pool = getPgPool();
-      await pool.query('CREATE TABLE IF NOT EXISTS jenan_snapshots (id INT PRIMARY KEY, data BYTEA NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW())');
-      const r = await pool.query('SELECT data FROM jenan_snapshots WHERE id = 1');
-      if (r.rows.length && r.rows[0].data && r.rows[0].data.length > 0) {
-        try { db.close(); } catch { /* ignore */ }
-        stmts.clear();
-        try { fs.unlinkSync(DB_PATH + '-wal'); } catch { /* ignore */ }
-        try { fs.unlinkSync(DB_PATH + '-shm'); } catch { /* ignore */ }
-        fs.writeFileSync(DB_PATH, r.rows[0].data);
-        db = new DatabaseSync(DB_PATH);
-        db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-      } else {
-        await syncToCloud();
-      }
-      cloudReady = true;
-    } catch (e) {
-      console.error('Cloud DB syncFromCloud error:', e.message);
-    } finally {
-      cloudSyncPromise = null;
-    }
-  })();
-  return cloudSyncPromise;
-}
-
-async function syncToCloud() {
-  if (!CLOUD_URL) return;
-  try {
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-    const buf = fs.readFileSync(DB_PATH);
-    const pool = getPgPool();
-    await pool.query(
-      'INSERT INTO jenan_snapshots (id, data, updated_at) VALUES (1, $1, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()',
-      [buf],
-    );
-  } catch (e) {
-    console.error('Cloud DB syncToCloud error:', e.message);
-  }
-}
-
-module.exports = {
-  db, q, hashPassword, verifyPassword, getSettings, saveSettings, logActivity, DEFAULT_SETTINGS,
-  syncFromCloud, syncToCloud, isCloudDbEnabled: !!CLOUD_URL,
-};
+module.exports = { db, q, hashPassword, verifyPassword, getSettings, saveSettings, logActivity, DEFAULT_SETTINGS };

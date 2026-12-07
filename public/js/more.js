@@ -24,7 +24,6 @@ export async function renderMore(el) {
       ['#/guide', 'book', 'دليل الجهات التمويلية', 'جدول الشروط والفوائد والمستندات الكامل'],
     ]),
     ['#/calculator', 'calc', 'حاسبة التمويل الاحترافية', 'احسب القسط أو المبلغ الصافي بيد العميل وإجمالي الفائدة'],
-    ['#/letters', 'file', 'مولّد الخطابات الذكي', 'تجهيز خطابات عرض التمويل والمستندات حسب قالبك المعتمد (نسخ + طباعة PDF)'],
     ['#/tips', 'bulb', 'أفكار التسويق والإعلانات الجاهزة', 'نصائح وأفكار لرفع إنتاجيتك + قوالب نسخ'],
     ['#/install', 'phoneDev', 'تثبيت التطبيق على الجوال والكمبيوتر', 'أيقونة مستقلة على آيفون وأندرويد وويندوز وماك'],
     ['#/password', 'key', 'تغيير كلمة المرور', 'حماية حسابك'],
@@ -41,18 +40,14 @@ export async function renderMore(el) {
       </div>
     </section>
 
-    <section class="card" style="padding:8px 14px">
+    <section class="card" style="padding:6px 14px">
       <div class="list">
-        ${rows.map(([h, ic, t, s], idx) => {
-          const tones = ['grad-aqua', 'grad-emerald', 'grad-violet', 'grad-navy', 'grad-amber', 'grad-rose', 'grad-cyan', 'grad-indigo'];
-          const tone = tones[idx % tones.length];
-          return `
+        ${rows.map(([h, ic, t, s]) => `
           <a class="item clickable" href="${h}" style="color:inherit">
-            <div class="ic ${tone}">${icon(ic, 'sm')}</div>
+            <div class="ic info">${icon(ic, 'sm')}</div>
             <div class="body"><div class="t">${t}</div><div class="s">${s}</div></div>
             ${icon('left', 'sm')}
-          </a>`;
-        }).join('')}
+          </a>`).join('')}
       </div>
     </section>
 
@@ -476,134 +471,4 @@ export async function renderMyAnnouncements(el) {
       </section>`).join('') : `<div class="card">${empty('bell', 'لا توجد تعاميم حالياً')}</div>`}
   </div>`;
   $('#ma2-back', el).onclick = () => go('#/more');
-}
-
-export async function renderLetters(el) {
-  setTitle('مولّد الخطابات الذكي', 'جهّز خطابات التمويل والمستندات فوراً حسب قالبك المعتمد');
-  const isAdmin = state.me.role === 'admin';
-  const { rows: templates } = await api('/letters/templates');
-  let activeId = templates[0]?.id || 0;
-  const todayStr = new Date().toLocaleDateString('ar-SA-u-nu-latn', { year: 'numeric', month: 'long', day: 'numeric' });
-
-  el.innerHTML = `<div class="stack">
-    <div class="spread wrap" style="gap:8px">
-      <button class="btn ghost sm" id="lt-back">${icon('right', 'sm')} رجوع</button>
-      <button class="btn sm" id="lt-new-tpl">${icon('plus', 'sm')} حفظ قالب خطاب جديد</button>
-    </div>
-
-    <section class="card stack" style="gap:12px">
-      <div class="card-h">
-        <h2>${icon('file')} 1. اختر قالب الخطاب وعبّئ البيانات</h2>
-        <span class="badge aqua">${templates.length} قوالب</span>
-      </div>
-      <div class="field">
-        <label>القالب المعتمد</label>
-        <div class="row" style="gap:8px">
-          <select class="input grow" id="lt-sel">
-            ${templates.map((t) => `<option value="${t.id}" ${t.id === activeId ? 'selected' : ''}>${esc(t.title)} (${esc(t.category)})</option>`).join('')}
-          </select>
-          ${isAdmin && templates.length > 1 ? `<button type="button" class="iconbtn" id="lt-del-tpl" title="حذف القالب" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}
-        </div>
-      </div>
-      <div class="form-grid two">
-        <div class="field"><label>اسم المنشأة / الشركة</label><input class="input" id="lt-est" placeholder="مثلاً: شركة النخيل للمقاولات"></div>
-        <div class="field"><label>اسم المالك / المسؤول</label><input class="input" id="lt-owner" placeholder="مثلاً: أ. خالد السبيعي"></div>
-      </div>
-      <div class="form-grid two">
-        <div class="field"><label>رقم السجل التجاري</label><input class="input ltr" id="lt-cr" placeholder="1010xxxxxx"></div>
-        <div class="field"><label>الجهة التمويلية</label><input class="input" id="lt-ent" placeholder="مثلاً: مصرف الراجحي — نقاط بيع"></div>
-      </div>
-      <div class="form-grid three">
-        <div class="field"><label>مبلغ التمويل (ريال)</label><input class="input ltr" id="lt-amt" placeholder="500,000"></div>
-        <div class="field"><label>مدة السداد</label><input class="input" id="lt-term" placeholder="36 شهراً"></div>
-        <div class="field"><label>القسط الشهري (ريال)</label><input class="input ltr" id="lt-inst" placeholder="18,055"></div>
-      </div>
-      <div class="field"><label>ملاحظات / مستندات إضافية (اختياري)</label>
-        <textarea class="input" id="lt-notes" style="min-height:68px" placeholder="أي تفاصيل إضافية أو قائمة مستندات ناقصة…"></textarea>
-      </div>
-    </section>
-
-    <section class="card stack" style="gap:10px">
-      <div class="card-h">
-        <h2>${icon('spark')} 2. معاينة الخطاب الجاهز</h2>
-        <div class="row wrap" style="gap:6px">
-          <button type="button" class="btn sm" id="lt-copy">${icon('copy', 'sm')} نسخ النص</button>
-          <button type="button" class="btn ok sm" id="lt-print">${icon('file', 'sm')} طباعة / حفظ PDF</button>
-        </div>
-      </div>
-      <textarea class="input" id="lt-preview" style="min-height:260px;line-height:1.9;font-size:.94rem;background:var(--silver-50)"></textarea>
-    </section>
-  </div>`;
-
-  const renderPreview = () => {
-    const tpl = templates.find((t) => String(t.id) === String($('#lt-sel', el).value)) || templates[0];
-    if (!tpl) return;
-    const map = {
-      '{{اسم_المنشأة}}': $('#lt-est', el).value.trim() || '....................',
-      '{{اسم_المالك}}': $('#lt-owner', el).value.trim() || '....................',
-      '{{السجل_التجاري}}': $('#lt-cr', el).value.trim() || '....................',
-      '{{الجهة_التمويلية}}': $('#lt-ent', el).value.trim() || '....................',
-      '{{المبلغ}}': $('#lt-amt', el).value.trim() || '....................',
-      '{{المدة}}': $('#lt-term', el).value.trim() || '....................',
-      '{{القسط}}': $('#lt-inst', el).value.trim() || '....................',
-      '{{ملاحظات}}': $('#lt-notes', el).value.trim() || '',
-      '{{التاريخ}}': todayStr,
-      '{{اسم_الموظف}}': state.me.full_name,
-    };
-    let out = tpl.body;
-    for (const [k, v] of Object.entries(map)) out = out.split(k).join(v);
-    $('#lt-preview', el).value = out.replace(/\n{3,}/g, '\n\n').trim();
-  };
-
-  $('#lt-back', el).onclick = () => go('#/more');
-  ['#lt-sel', '#lt-est', '#lt-owner', '#lt-cr', '#lt-ent', '#lt-amt', '#lt-term', '#lt-inst', '#lt-notes'].forEach((id) => {
-    $(id, el).oninput = renderPreview;
-    $(id, el).onchange = renderPreview;
-  });
-  $('#lt-copy', el).onclick = () => copyText($('#lt-preview', el).value);
-  $('#lt-print', el).onclick = () => {
-    const txt = $('#lt-preview', el).value;
-    const w = window.open('', '_blank', 'width=800,height=900');
-    if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
-    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب — جنان برو</title>
-      <style>body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;padding:40px 48px;color:#0f172a;line-height:2;font-size:15px}
-      .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #071a28;padding-bottom:14px;margin-bottom:28px}
-      .hdr img{height:46px}pre{white-space:pre-wrap;font-family:inherit;margin:0}</style></head>
-      <body><div class="hdr"><img src="${LOGO_SRC}" alt="جنان برو"><div><b>جنان برو للاستشارات التمويلية</b><div style="font-size:12px;color:#64748b">${esc(todayStr)}</div></div></div>
-      <pre>${esc(txt)}</pre><script>window.onload=()=>window.print();</script></body></html>`);
-    w.document.close();
-  };
-  if ($('#lt-del-tpl', el)) {
-    $('#lt-del-tpl', el).onclick = async () => {
-      if (!(await confirmBox('حذف هذا القالب نهائياً؟', 'حذف', true))) return;
-      try { await api(`/letters/templates/${$('#lt-sel', el).value}`, { method: 'DELETE' }); toast('تم حذف القالب'); renderLetters(el); } catch (e) { fail(e); }
-    };
-  }
-  $('#lt-new-tpl', el).onclick = () => {
-    sheet({
-      title: 'حفظ قالب خطاب جديد (يُستخدم تلقائياً دائماً)',
-      wide: true,
-      body: `<form class="stack" id="nt-form">
-        <p class="xs muted">أضف نص خطابك المعتمد مرة واحدة واستخدم المتغيرات الذكية مثل: <code>{{اسم_المنشأة}}</code>، <code>{{اسم_المالك}}</code>، <code>{{السجل_التجاري}}</code>، <code>{{الجهة_التمويلية}}</code>، <code>{{المبلغ}}</code>، <code>{{المدة}}</code>، <code>{{القسط}}</code>، <code>{{التاريخ}}</code>، <code>{{اسم_الموظف}}</code>.</p>
-        <div class="form-grid two">
-          <div class="field"><label>اسم القالب *</label><input class="input" id="nt-title" required placeholder="مثلاً: خطاب عرض تمويل الراجحي"></div>
-          <div class="field"><label>التصنيف</label><input class="input" id="nt-cat" value="عرض تمويل"></div>
-        </div>
-        <div class="field"><label>نص الخطاب *</label>
-          <textarea class="input" id="nt-body" style="min-height:190px" required placeholder="الصق خطابك هنا…"></textarea>
-        </div>
-        <button class="btn lg block" type="submit">${icon('check')} حفظ القالب في المكتبة</button>
-      </form>`,
-      onMount: (sEl, close) => {
-        $('#nt-form', sEl).onsubmit = async (e) => {
-          e.preventDefault();
-          try {
-            await api('/letters/templates', { method: 'POST', body: { title: $('#nt-title', sEl).value, category: $('#nt-cat', sEl).value, body: $('#nt-body', sEl).value } });
-            close(); toast('تم حفظ القالب الجديد بنجاح!'); renderLetters(el);
-          } catch (err) { fail(err); }
-        };
-      },
-    });
-  };
-  renderPreview();
 }

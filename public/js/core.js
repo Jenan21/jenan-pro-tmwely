@@ -128,7 +128,7 @@ export const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map(
 export const firstName = (name = '') => name.trim().split(/\s+/)[0] || '';
 export function greeting() {
   const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false }).format(new Date())) % 24;
-  return (h >= 5 && h < 12) ? 'صباح الخير' : (h >= 12 && h < 17) ? 'مساء النور' : 'مساء الخير';
+  return h < 12 ? 'صباح الخير' : h < 17 ? 'مساء النور' : 'مساء الخير';
 }
 export function parseHHMM(str, fallback = '08:30') {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(str || fallback).trim());
@@ -189,18 +189,18 @@ export const telLink = (p) => `tel:${String(p || '').replace(/[^\d+]/g, '')}`;
 export const waLink = (p, text = '') => `https://wa.me/${intlPhone(p)}${text ? '?text=' + encodeURIComponent(text) : ''}`;
 
 // ===== الموقع الجغرافي (مع دعم شبكة المكتب المحلية بدون دومين) =====
-export function getLocation({ requireCoords = false } = {}) {
+export function getLocation() {
   return new Promise((resolve, reject) => {
     const wifiAllowed = state.settings?.allow_local_wifi_checkin !== false;
-    if (!requireCoords && !state.settings?.offices_configured) {
+    if (!state.settings?.offices_configured) {
       return resolve({ wifi_local: true, accuracy: 0 });
     }
     if (!window.isSecureContext) {
-      if (!requireCoords && wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
+      if (wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
       return reject(new Error('تحديد الموقع يتطلب فتح التطبيق عبر رابط آمن (https)'));
     }
     if (!('geolocation' in navigator)) {
-      if (!requireCoords && wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
+      if (wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
       return reject(new Error('جهازك لا يدعم تحديد الموقع'));
     }
     navigator.geolocation.getCurrentPosition(
