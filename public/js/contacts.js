@@ -2,12 +2,13 @@
 import { state, api, icon, esc, toast, fail, $, $$, sheet, confirmBox, initials, TYPES, TYPES_PL, STATUSES, statusBadge, INTER, INTER_ICON, OUTCOMES, relDays, daysTone, fmtDT, fmtDate, telLink, waLink, go, empty, localDate } from './core.js';
 import { setTitle } from './app.js';
 
-let currentFilter = 'all';
+let currentFilter = 'company';
+let clientSubFilter = 'all';
 let searchTerm = '';
 
 export async function renderContacts(el, initialType) {
-  if (initialType && ['client', 'broker', 'company', 'other'].includes(initialType)) currentFilter = initialType;
-  setTitle('جهات الاتصال', state.me.role === 'admin' ? 'سجل الشركة الكامل' : 'عملاؤك ووسطاؤك وجهاتك');
+  if (initialType && ['company', 'client', 'broker', 'all', 'other'].includes(initialType)) currentFilter = initialType;
+  setTitle('المنشآت', state.me.role === 'admin' ? 'جميع المنشآت والعملاء والوسطاء (مزامنة فورية)' : 'المنشآت لفحص الأهلية · عملائي · وسطائي');
   const isAdmin = state.me.role === 'admin';
   const [data, usersData] = await Promise.all([
     api('/contacts'),
@@ -16,53 +17,87 @@ export async function renderContacts(el, initialType) {
   const all = data.rows;
   let ownerFilter = '';
 
-  const counts = { all: all.length, client: 0, broker: 0, company: 0, other: 0 };
+  const counts = { all: all.length, company: 0, client: 0, broker: 0, other: 0 };
   all.forEach((c) => { counts[c.type] = (counts[c.type] || 0) + 1; });
 
   el.innerHTML = `<div class="stack">
     <div class="seg" id="ct-tabs">
+      <button data-t="company" class="${currentFilter === 'company' ? 'on' : ''}">المنشآت<span class="c">${counts.company}</span></button>
+      <button data-t="client" class="${currentFilter === 'client' ? 'on' : ''}">عملائي<span class="c">${counts.client}</span></button>
+      <button data-t="broker" class="${currentFilter === 'broker' ? 'on' : ''}">وسطائي<span class="c">${counts.broker}</span></button>
       <button data-t="all" class="${currentFilter === 'all' ? 'on' : ''}">الكل<span class="c">${counts.all}</span></button>
-      <button data-t="client" class="${currentFilter === 'client' ? 'on' : ''}">العملاء<span class="c">${counts.client}</span></button>
-      <button data-t="broker" class="${currentFilter === 'broker' ? 'on' : ''}">الوسطاء<span class="c">${counts.broker}</span></button>
-      <button data-t="company" class="${currentFilter === 'company' ? 'on' : ''}">الجهات<span class="c">${counts.company}</span></button>
     </div>
+
+    <div id="ct-sub" class="${currentFilter === 'client' ? '' : 'hidden'}">
+      <div class="row wrap" style="gap:6px" id="ct-client-filters">
+        <button type="button" class="btn sm ${clientSubFilter === 'all' ? '' : 'outline'}" data-cs="all">كل عملائي</button>
+        <button type="button" class="btn sm ${clientSubFilter === 'submitted' ? '' : 'outline'}" data-cs="submitted">تم التقديم للجهة</button>
+        <button type="button" class="btn sm ${clientSubFilter === 'prep' ? '' : 'outline'}" data-cs="prep">تحت التجهيز</button>
+        <button type="button" class="btn sm ${clientSubFilter === 'docs' ? '' : 'outline'}" data-cs="docs">نواقص مستندات</button>
+        <button type="button" class="btn sm ${clientSubFilter === 'funded' ? '' : 'outline'}" data-cs="funded">تم التمويل</button>
+      </div>
+    </div>
+
     <div class="row wrap">
-      <input class="input grow" id="ct-q" type="search" placeholder="ابحث بالاسم أو الرقم أو الشركة…" value="${esc(searchTerm)}">
+      <input class="input grow" id="ct-q" type="search" placeholder="ابحث باسم الشركة، المالك، الجوال، أو الوسيط…" value="${esc(searchTerm)}">
       ${isAdmin ? `<select class="input" id="ct-owner" style="width:auto;min-width:160px">
         <option value="">كل الموظفين</option>
         ${usersData.rows.filter((u) => u.role === 'employee').map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
       </select>` : ''}
     </div>
     <div class="stack" id="ct-list" style="gap:10px"></div>
-    <button class="fab" id="ct-fab" aria-label="إضافة جهة اتصال">${icon('plus', 'lg')}</button>
+    <button class="fab" id="ct-fab" aria-label="إضافة منشأة أو عميل أو وسيط">${icon('plus', 'lg')}</button>
   </div>`;
 
   const paint = () => {
+    $('#ct-sub', el).classList.toggle('hidden', currentFilter !== 'client');
     const q = searchTerm.trim().toLowerCase();
     const list = all.filter((c) => {
       if (currentFilter !== 'all' && c.type !== currentFilter) return false;
+      if (currentFilter === 'client' && clientSubFilter !== 'all') {
+        if (clientSubFilter === 'submitted' && c.status !== 'submitted') return false;
+        if (clientSubFilter === 'docs' && c.status !== 'docs') return false;
+        if (clientSubFilter === 'funded' && c.status !== 'funded') return false;
+        if (clientSubFilter === 'prep' && !['new', 'contacted', 'interested', 'offer_sent'].includes(c.status)) return false;
+      }
       if (ownerFilter && String(c.owner_id) !== ownerFilter) return false;
-      if (q && ![c.name, c.phone, c.company, c.city, c.owner_name].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      if (q && ![c.name, c.phone, c.company, c.city, c.owner_name, c.broker_name].some((v) => String(v || '').toLowerCase().includes(q))) return false;
       return true;
     });
     const wrap = $('#ct-list', el);
-    if (!list.length) { wrap.innerHTML = `<div class="card">${empty('users', 'لا توجد جهات اتصال مطابقة', 'اضغط زر (+) لإضافة عميل أو وسيط أو جهة جديدة')}</div>`; return; }
+    if (!list.length) {
+      const emptyMsg = currentFilter === 'company'
+        ? ['لا توجد منشآت مسجلة بعد', 'اضغط زر (+) لإضافة اسم الشركة والمالك والجوال وفحص أهلية التمويل (تُزامن فوراً مع المدير)']
+        : currentFilter === 'client'
+          ? ['لا يوجد عملاء مطابقون', 'اضغط زر (+) لإضافة عميل جديد وتحديد حالته والوسيط المحيل']
+          : ['لا يوجد وسطاء مسجلون بعد', 'اضغط زر (+) لتسجيل وسطائك بالاسم والجوال (يُزامن فوراً مع المدير)'];
+      wrap.innerHTML = `<div class="card">${empty('users', emptyMsg[0], emptyMsg[1])}</div>`;
+      return;
+    }
     wrap.innerHTML = list.map((c) => {
       const tone = daysTone(c.days_since, c.type);
+      const displayTitle = c.type === 'company' ? (c.company || c.name) : c.name;
+      const subParts = [
+        c.type === 'company' && c.company && c.name ? `المالك: ${c.name}` : (c.company || null),
+        c.phone,
+        c.broker_name ? `من طرف الوسيط: ${c.broker_name}` : null,
+        c.type === 'broker' && c.referred_count ? `أحال ${c.referred_count} منشآت` : null,
+        isAdmin ? `الموظف: ${c.owner_name}` : null,
+      ].filter(Boolean);
       return `<div class="contact-card" data-cid="${c.id}">
-        <div class="initials ${c.type}">${esc(initials(c.name))}</div>
+        <div class="initials ${c.type}">${esc(initials(displayTitle))}</div>
         <div class="grow" style="min-width:0">
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <strong style="font-size:.96rem">${esc(c.name)}</strong>
+            <strong style="font-size:.96rem">${esc(displayTitle)}</strong>
             ${statusBadge(c.type, c.status)}
             ${currentFilter === 'all' ? `<span class="badge">${TYPES[c.type] || ''}</span>` : ''}
           </div>
           <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-            ${[c.company, c.city, isAdmin ? `الموظف: ${c.owner_name}` : null].filter(Boolean).map(esc).join(' · ') || esc(c.phone || '')}
+            ${subParts.map(esc).join(' · ')}
           </div>
-          <div class="row" style="gap:10px;margin-top:4px">
+          <div class="row wrap" style="gap:8px;margin-top:4px;align-items:center">
             <span class="pill-days ${tone}">${icon('clock', 'sm')} ${c.last_contact_at ? `آخر تواصل: ${relDays(c.days_since)}` : `لم يُتواصل معه (${relDays(c.days_since)})`}</span>
-            ${c.next_followup ? `<span class="xs muted">متابعة: ${fmtDate(c.next_followup)}</span>` : ''}
+            ${c.type !== 'broker' ? `<a class="btn outline sm" style="padding:3px 9px;font-size:.74rem" href="#/recommend/${c.id}" onclick="event.stopPropagation()">${icon('compass', 'sm')} فحص أهلية التمويل</a>` : ''}
           </div>
         </div>
         <div class="row" style="gap:6px" onclick="event.stopPropagation()">
@@ -89,9 +124,16 @@ export async function renderContacts(el, initialType) {
       paint();
     };
   });
+  $$('#ct-client-filters button', el).forEach((b) => {
+    b.onclick = () => {
+      clientSubFilter = b.dataset.cs;
+      $$('#ct-client-filters button', el).forEach((x) => { x.className = `btn sm ${x === b ? '' : 'outline'}`; });
+      paint();
+    };
+  });
   $('#ct-q', el).oninput = (e) => { searchTerm = e.target.value; paint(); };
   if ($('#ct-owner', el)) $('#ct-owner', el).onchange = (e) => { ownerFilter = e.target.value; paint(); };
-  $('#ct-fab', el).onclick = () => openContactForm({ type: currentFilter === 'all' ? 'client' : currentFilter }, () => renderContacts(el));
+  $('#ct-fab', el).onclick = () => openContactForm({ type: currentFilter === 'all' ? 'company' : currentFilter }, () => renderContacts(el));
   paint();
 }
 

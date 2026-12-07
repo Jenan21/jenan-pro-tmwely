@@ -253,11 +253,22 @@ export async function renderDealDetail(el, id) {
   el.innerHTML = `<div class="stack">
     <div class="spread">
       <button class="btn ghost sm" id="dd-back">${icon('right', 'sm')} رجوع</button>
-      <div class="row" style="gap:6px">
+      <div class="row wrap" style="gap:6px">
+        ${isAdmin && d.status !== 'completed' ? `<button class="btn sm" id="dd-req-missing">${icon('alert', 'sm')} إرسال طلب نواقص للموظف</button>` : ''}
         ${isAdmin && d.status !== 'completed' ? `<button class="btn outline sm" id="dd-reassign">${icon('refresh', 'sm')} سحب وتحويل لموظف آخر</button>` : ''}
         ${isAdmin ? `<button class="btn ghost sm" id="dd-del" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}
       </div>
     </div>
+
+    ${d.details?.admin_missing_docs && (d.details.admin_missing_docs.docs?.length || d.details.admin_missing_docs.note) ? `
+      <div class="banner" style="background:var(--danger-50);color:var(--danger);align-items:flex-start">
+        ${icon('alert', 'sm')}
+        <div class="grow">
+          <b>طلب نواقص من المدير:</b> معاملة <b>${esc(d.company || d.client_name || d.phone)}</b> تحتاج المستندات التالية:
+          <div style="margin-top:4px;font-weight:700">• ${esc((d.details.admin_missing_docs.docs || []).join(' · ') || d.details.admin_missing_docs.note)}</div>
+          ${d.details.admin_missing_docs.docs?.length && d.details.admin_missing_docs.note ? `<div class="xs" style="margin-top:3px">ملاحظة: ${esc(d.details.admin_missing_docs.note)}</div>` : ''}
+        </div>
+      </div>` : ''}
 
     ${d.previous_owner_name && !isAdmin && d.status === 'in_progress' ? `
       <div class="banner" style="background:var(--danger-50);color:var(--danger)">
@@ -291,7 +302,8 @@ export async function renderDealDetail(el, id) {
         ${d.phone && d.phone !== '—' ? `<a class="btn ok sm" target="_blank" rel="noopener" href="${waLink(d.phone)}">${icon('wa', 'sm')} واتساب</a>` : ''}
         ${d.contact_id ? `<a class="btn sm" href="#/recommend/${d.contact_id}" style="background:rgba(255,255,255,.15);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة</a>` : ''}
         ${!isAdmin && d.status === 'pending_accept' ? `<button class="btn ok sm" id="dd-accept">${icon('check', 'sm')} تم الاستلام (ابدأ العد 10 أيام)</button>` : ''}
-        ${d.status === 'in_progress' ? `<button class="btn ok sm" id="dd-complete">${icon('check', 'sm')} تم إكمال وتقديم المعاملة</button>` : ''}
+        ${d.status === 'in_progress' ? `<button class="btn ok sm" id="dd-complete">${icon('shield', 'sm')} مراجعة ورفع الطلب (المراجع الذكي)</button>` : ''}
+        ${d.status === 'completed' && d.details?.pre_submit_audit?.passed ? `<span class="badge ok">${icon('shield', 'sm')} تمت مراجعة المراجع الذكي قبل الرفع</span>` : ''}
       </div>
     </section>
 
@@ -337,6 +349,54 @@ export async function renderDealDetail(el, id) {
         </div>
       </div>
       <div id="dd-doc-list" class="stack" style="gap:4px"></div>
+    </section>
+
+    <section class="card stack" id="dd-inspect-card">
+      <div class="card-h">
+        <h2>${icon('shield')} فحص نموذج الطلب والمستندات وتواريخ الانتهاء</h2>
+        <span class="badge aqua">فحص آلي</span>
+      </div>
+      <p class="xs muted">ارفع <b>نموذج طلب التمويل</b> أو أي <b>مستند رسمي</b> (السجل التجاري، الهوية، رخصة بلدي، الزكاة، التوطين، التأمينات…) مع تحديد تاريخ الانتهاء للتحقق الفوري من صلاحيته واكتماله قبل الرفع.</p>
+      <div class="form-grid two">
+        <div class="field"><label>نوع الملف المراد فحصه</label>
+          <select class="input" id="ins-type">
+            <option value="application_form|نموذج طلب التمويل">نموذج طلب التمويل (فحص الحقول والتوقيع)</option>
+            <option value="cr|السجل التجاري">السجل التجاري (فحص تاريخ الانتهاء)</option>
+            <option value="id|الهوية الوطنية / الإقامة">الهوية الوطنية / الإقامة (فحص تاريخ الانتهاء)</option>
+            <option value="baladi|رخصة بلدي">رخصة بلدي (فحص تاريخ الانتهاء)</option>
+            <option value="zakat|شهادة الزكاة والدخل">شهادة الزكاة والدخل (فحص تاريخ الانتهاء)</option>
+            <option value="gosi|شهادة التأمينات الاجتماعية">شهادة التأمينات الاجتماعية (فحص تاريخ الانتهاء)</option>
+            <option value="saudization|شهادة التوطين">شهادة التوطين (فحص تاريخ الانتهاء)</option>
+            <option value="lease|عقد الإيجار">عقد الإيجار (فحص تاريخ الانتهاء)</option>
+            <option value="misa|الترخيص الاستثماري">الترخيص الاستثماري (فحص تاريخ الانتهاء)</option>
+            <option value="offer_letter|خطاب عرض التمويل">خطاب عرض التمويل</option>
+          </select>
+        </div>
+        <div class="field"><label>تاريخ انتهاء المستند (اختياري — يُقرأ تلقائياً إن وُجد)</label>
+          <input class="input ltr" type="date" id="ins-exp">
+        </div>
+      </div>
+      <label class="btn block" style="cursor:pointer" id="ins-btn">${icon('shield', 'sm')} رفع وفحص الملف الآن (PDF / صورة / Word)
+        <input type="file" id="ins-file" class="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt">
+      </label>
+      <div id="ins-results" class="stack" style="gap:8px">
+        ${(d.details?.inspected_docs || []).map((x) => {
+          const bCls = x.expiry_status === 'expired' ? 'danger' : x.expiry_status === 'expiring_soon' ? 'warn' : x.expiry_status === 'valid' ? 'ok' : 'aqua';
+          const bTxt = x.expiry_status === 'expired' ? 'منتهي الصلاحية ⚠️' : x.expiry_status === 'expiring_soon' ? `ينتهي خلال ${x.days_remaining} يوم` : x.expiry_status === 'valid' ? `ساري (${x.expiry_date})` : 'تم الفحص';
+          return `<div class="card flat" style="background:var(--silver-50)">
+            <div class="spread wrap" style="gap:6px">
+              <div><b>${esc(x.doc_label)}</b> <span class="xs muted">(${esc(x.file_name)})</span></div>
+              <div class="row" style="gap:6px">
+                <span class="badge ${bCls}">${bTxt}</span>
+                ${x.file_id ? `<a class="btn outline sm" href="/api/deals/${d.id}/files/${x.file_id}" target="_blank" rel="noopener">معاينة</a>` : ''}
+              </div>
+            </div>
+            ${x.expiry_message ? `<div class="xs" style="margin-top:6px;color:${x.expiry_status === 'expired' ? 'var(--danger)' : x.expiry_status === 'expiring_soon' ? 'var(--warn)' : 'var(--ink-2)'}">${esc(x.expiry_message)}</div>` : ''}
+            ${(x.checks || []).length ? `<div class="stack" style="gap:2px;margin-top:6px">${x.checks.map((c) => `<div class="xs" style="color:${c.ok ? 'var(--ok)' : 'var(--warn)'}">${c.ok ? '✓' : '⚠'} <b>${esc(c.label)}:</b> ${esc(c.detail)}</div>`).join('')}</div>` : ''}
+            ${(x.warnings || []).length ? `<div class="xs" style="color:var(--danger);margin-top:4px">${x.warnings.map((w) => `• ${esc(w)}`).join('<br>')}</div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>
     </section>
 
     <section class="card stack">
@@ -437,6 +497,29 @@ export async function renderDealDetail(el, id) {
       renderDealDetail(el, id);
     } catch (err) { fail(err); }
   };
+  if ($('#ins-file', el)) {
+    $('#ins-file', el).onchange = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 10 * 1024 * 1024) return toast('حجم الملف أكبر من 10 ميجابايت', 'err');
+      const [docType, docLabel] = String($('#ins-type', el).value || 'other|مستند').split('|');
+      const expiryDate = $('#ins-exp', el).value || '';
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          toast('جارٍ رفع وفحص الملف…');
+          const r = await api(`/deals/${d.id}/inspect-file`, {
+            method: 'POST',
+            body: { name: file.name, mime: file.type, data: reader.result, doc_type: docType, doc_label: docLabel, expiry_date: expiryDate },
+          });
+          if (r.inspection?.expiry_status === 'expired') toast('تنبيه: المستند منتهي الصلاحية! يجب تجديده قبل الرفع', 'err');
+          else toast(`تم فحص وحفظ "${docLabel}" بنجاح`);
+          renderDealDetail(el, id);
+        } catch (err) { fail(err); }
+      };
+      reader.readAsDataURL(file);
+    };
+  }
   $('#dd-file', el).onchange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -459,9 +542,126 @@ export async function renderDealDetail(el, id) {
     };
   });
   if ($('#dd-complete', el)) {
-    $('#dd-complete', el).onclick = async () => {
-      if (!(await confirmBox('هل اكتملت المعاملة وتم تقديمها؟ سيتوقف العد التنازلي.'))) return;
-      try { await api(`/deals/${d.id}/complete`, { method: 'POST', body: {} }); toast('مبارك! تم تسجيل المعاملة كمكتملة 🎉'); renderDealDetail(el, id); } catch (err) { fail(err); }
+    $('#dd-complete', el).onclick = () => {
+      const missingDocs = currentDocsList().filter((x) => !checkedDocs.has(x));
+      const AUDIT_QUESTIONS = [
+        { id: 'docs_valid', title: '1. اكتمال ووضوح المستندات', q: 'هل جميع المستندات المطلوبة سارية المفعول، واضحة (PDF أو صور عالية الدقة) ومرفقة بالمعاملة؟' },
+        { id: 'app_form', title: '2. نموذج طلب التمويل', q: 'هل تم تعبئة نموذج طلب التمويل بالكامل بدقة ومطابقة بيانات السجل التجاري والهوية الوطنية؟' },
+        { id: 'signatures', title: '3. التواقيع والأختام', q: 'هل تم التوقيع والختم من المخوّل بالتوقيع (المالك/الشريك) في جميع الصفحات المطلوبة بدون نقص؟' },
+        { id: 'offer_letter', title: '4. خطاب عرض التمويل', q: 'هل تم تجهيز ومراجعة خطاب عرض التمويل مع العميل وتأكيد موافقته على المبلغ والقسط والمدة؟' },
+        { id: 'statements', title: '5. كشوفات الحساب والإقرارات / نقاط البيع', q: 'هل كشف الحساب البنكي والإقرارات الضريبية أو نقاط البيع محدثة لآخر فترة ومطابقة لشروط الجهة؟' },
+        { id: 'contact_info', title: '6. بيانات التواصل والعنوان الوطني', q: 'هل تم التحقق من صحة رقم جوال العميل، البريد الإلكتروني، والعنوان الوطني للمنشأة والمالك؟' },
+      ];
+      const answers = {};
+      sheet({
+        title: 'المراجع الذكي — فحص الطلب قبل الرفع',
+        wide: true,
+        body: `<div class="stack" style="gap:12px">
+          <div class="banner info" style="align-items:flex-start">
+            ${icon('shield', 'sm')}
+            <div class="grow">
+              <b>مراجعة إلزامية قبل رفع المعاملة:</b> أجب على أسئلة المراجع الذكي للتأكد أن كل المستندات والنماذج والتواقيع وخطاب العرض مكتملة 100%.
+            </div>
+          </div>
+          ${missingDocs.length ? `<div class="banner" style="background:var(--warn-50);color:#7a5208;align-items:flex-start">
+            ${icon('alert', 'sm')}
+            <div class="grow">
+              <b>تنبيه من المراجع:</b> يوجد <b>${missingDocs.length}</b> مستند غير مؤشّر عليه في قائمة المستندات (${esc(missingDocs.slice(0, 3).join('، '))}${missingDocs.length > 3 ? '…' : ''}).
+            </div>
+          </div>` : `<div class="banner" style="background:var(--ok-50);color:var(--ok)">${icon('check', 'sm')}<span>ممتاز! جميع مستندات القائمة (${currentDocsList().length}) مؤشّر عليها كمكتملة.</span></div>`}
+          ${!data.files.length ? `<div class="banner" style="background:var(--danger-50);color:var(--danger)">${icon('alert', 'sm')}<span>تنبيه: لم يتم رفع أي ملفات مرفقة داخل المعاملة بعد!</span></div>` : ''}
+
+          <div class="spread">
+            <span class="small" style="font-weight:700">أسئلة التحقق النهائي</span>
+            <span class="badge aqua" id="aud-prog">0 / ${AUDIT_QUESTIONS.length} مكتمل</span>
+          </div>
+          <div class="stack" style="gap:8px" id="aud-list">
+            ${AUDIT_QUESTIONS.map((q) => `
+              <div class="audit-q" data-aq="${q.id}">
+                <div style="font-weight:700;font-size:.9rem;color:var(--navy-900)">${esc(q.title)}</div>
+                <div class="small" style="color:var(--ink-2);margin:4px 0 8px">${esc(q.q)}</div>
+                <div class="row" style="gap:8px">
+                  <button type="button" class="btn outline sm grow" data-ans="${q.id}" data-val="yes">${icon('check', 'sm')} نعم، مكتمل</button>
+                  <button type="button" class="btn ghost sm grow" data-ans="${q.id}" data-val="no">${icon('x', 'sm')} غير مكتمل</button>
+                </div>
+              </div>`).join('')}
+          </div>
+          <div class="field"><label>ملاحظة ختامية عند الرفع (اختياري)</label><input class="input" id="aud-note" placeholder="مثلاً: تم رفع الملف عبر بوابة الجهة بنجاح"></div>
+          <button type="button" class="btn ok lg block" id="aud-submit" disabled>${icon('check')} تأكيد إكمال ورفع الطلب (أكمل جميع الأسئلة أولاً)</button>
+        </div>`,
+        onMount: (sEl, close) => {
+          const updateState = () => {
+            const yesCount = AUDIT_QUESTIONS.filter((q) => answers[q.id] === 'yes').length;
+            const allYes = yesCount === AUDIT_QUESTIONS.length;
+            $('#aud-prog', sEl).textContent = `${yesCount} / ${AUDIT_QUESTIONS.length} مكتمل`;
+            $('#aud-prog', sEl).className = `badge ${allYes ? 'ok' : 'aqua'}`;
+            const sub = $('#aud-submit', sEl);
+            sub.disabled = !allYes;
+            sub.innerHTML = allYes
+              ? `${icon('check')} كل شيء تمام — تأكيد رفع وتقديم الطلب 🎉`
+              : `${icon('shield')} أكمل التحقق من جميع البنود (${yesCount}/${AUDIT_QUESTIONS.length})`;
+          };
+          $$('[data-ans]', sEl).forEach((btn) => {
+            btn.onclick = () => {
+              const qid = btn.dataset.ans;
+              const val = btn.dataset.val;
+              answers[qid] = val;
+              const box = sEl.querySelector(`[data-aq="${qid}"]`);
+              box.classList.toggle('ok', val === 'yes');
+              box.classList.toggle('no', val === 'no');
+              if (val === 'no') toast('يرجى استكمال هذا البند أولاً قبل رفع الطلب', 'err');
+              updateState();
+            };
+          });
+          $('#aud-submit', sEl).onclick = async () => {
+            const sub = $('#aud-submit', sEl); sub.disabled = true;
+            try {
+              await api(`/deals/${d.id}/complete`, {
+                method: 'POST',
+                body: {
+                  note: $('#aud-note', sEl).value,
+                  audit: { passed: true, total: AUDIT_QUESTIONS.length, missing_docs_count: missingDocs.length, files_count: data.files.length, answers },
+                },
+              });
+              close();
+              toast('مبارك! تمت المراجعة وتسجيل المعاملة كمكتملة ومرفوعة 🎉');
+              renderDealDetail(el, id);
+            } catch (err) { fail(err); sub.disabled = false; }
+          };
+        },
+      });
+    };
+  }
+  if ($('#dd-req-missing', el)) {
+    $('#dd-req-missing', el).onclick = () => {
+      const missingList = currentDocsList().filter((x) => !checkedDocs.has(x));
+      sheet({
+        title: 'إرسال طلب نواقص للموظف',
+        body: `<form class="stack" id="rm-form">
+          <p class="small muted">سيصل تنبيه فوري للموظف <b>${esc(d.assigned_name || '')}</b> ويظهر له في <b>المرشد الآلي</b> وداخل المعاملة:</p>
+          <div class="field"><label>المستندات الناقصة (افصل بينها بفاصلة أو سطر جديد) *</label>
+            <textarea class="input" id="rm-docs" required placeholder="مثلاً: كشف حساب آخر 12 شهر، شهادة التوطين، نموذج الطلب موقّع">${esc(missingList.slice(0, 3).join('\n'))}</textarea>
+          </div>
+          <div class="field"><label>ملاحظة إضافية للموظف (اختياري)</label>
+            <input class="input" id="rm-note" placeholder="مثلاً: يرجى إرفاقها اليوم قبل الساعة 3 عصراً">
+          </div>
+          <button class="btn danger lg block" type="submit">${icon('send', 'sm')} إرسال طلب النواقص للموظف فوراً</button>
+        </form>`,
+        onMount: (sEl, close) => {
+          $('#rm-form', sEl).onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await api(`/admin/deals/${d.id}/missing-docs`, {
+                method: 'POST',
+                body: { docs: $('#rm-docs', sEl).value, note: $('#rm-note', sEl).value },
+              });
+              close();
+              toast('تم إرسال طلب النواقص للموظف فوراً');
+              renderDealDetail(el, id);
+            } catch (err) { fail(err); }
+          };
+        },
+      });
     };
   }
   if ($('#dd-reassign', el)) {

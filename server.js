@@ -505,7 +505,14 @@ app.get('/api/reports/mine', auth, (req, res) => {
 // ---------- المرشد ----------
 app.get('/api/assistant', auth, wrap((req, res) => {
   const s = getSettings();
-  const { alerts, stats, today: d } = A.computeAlerts(req.user.id, s);
+  const d = today();
+  if (req.user.role !== 'admin') {
+    const existingTasks = q.get('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND date = ?', req.user.id, d).n;
+    if (!existingTasks) A.generateDailyTasks(req.user.id, s);
+  }
+  const { alerts, stats } = A.computeAlerts(req.user.id, s);
+  const evaluation = A.computeEvaluation(req.user.id, d, s);
+  const briefing = A.computeRobotBriefing(req.user.id, req.user.full_name, s);
   const tasks = q.all('SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.user_id = ? AND t.date = ? ORDER BY t.done, t.id', req.user.id, d);
   const pipeline = q.all("SELECT status, COUNT(*) n FROM contacts WHERE owner_id = ? AND type = 'client' AND archived = 0 GROUP BY status", req.user.id);
   const counts = q.all('SELECT type, COUNT(*) n FROM contacts WHERE owner_id = ? AND archived = 0 GROUP BY type', req.user.id);
@@ -513,7 +520,23 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   for (let i = 6; i >= 0; i--) { const day = A.addDays(d, -i); week.push({ date: day, ...A.dayStats(req.user.id, day, s) }); }
   const idea = A.ideaOfDay(req.user.id, 0);
   const idea2 = A.ideaOfDay(req.user.id, 1);
-  res.json({ alerts, stats, tasks, pipeline, counts, week, tip: A.tipOfDay(req.user.id), tip2: A.tipOfDay(req.user.id, 11), idea, idea2, adTemplates: A.AD_TEMPLATES, hour: A.tzHour(new Date(), s.timezone) });
+  res.json({
+    alerts, stats, evaluation, briefing, tasks, pipeline, counts, week,
+    tip: A.tipOfDay(req.user.id), tip2: A.tipOfDay(req.user.id, 11), idea, idea2,
+    adTemplates: A.AD_TEMPLATES,
+    coachTopics: A.COACH_QA.map(({ id, title }) => ({ id, title })),
+    hour: A.tzHour(new Date(), s.timezone),
+  });
+}));
+app.post('/api/assistant/generate-tasks', auth, wrap((req, res) => {
+  const s = getSettings();
+  const created = A.generateDailyTasks(req.user.id, s);
+  res.json({ ok: true, createdCount: created.length, created });
+}));
+app.post('/api/assistant/ask', auth, wrap((req, res) => {
+  const s = getSettings();
+  const answer = A.askMentor(req.body?.question || '', req.user.id, s);
+  res.json({ answer });
 }));
 app.get('/api/tips', auth, (req, res) => res.json({ tips: A.TIPS, ideas: A.IDEAS, adTemplates: A.AD_TEMPLATES }));
 
@@ -985,12 +1008,18 @@ app.post('/api/deals/:id/complete', auth, wrap((req, res) => {
   if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
   const at = nowIso();
   const note = String(req.body?.note || '').trim();
-  q.run("UPDATE deals SET status = 'completed', completed_at = ?, employee_notes = CASE WHEN ? != '' THEN COALESCE(employee_notes || char(10), '') || ? ELSE employee_notes END WHERE id = ?",
-    at, note, note, d.id);
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  if (req.body?.audit && typeof req.body.audit === 'object') {
+    details.pre_submit_audit = { ...req.body.audit, audited_at: at, audited_by: req.user.full_name };
+  }
+  q.run("UPDATE deals SET status = 'completed', completed_at = ?, details_json = ?, employee_notes = CASE WHEN ? != '' THEN COALESCE(employee_notes || char(10), '') || ? ELSE employee_notes END WHERE id = ?",
+    at, JSON.stringify(details), note, note, d.id);
   if (d.contact_id) q.run("UPDATE contacts SET status = 'submitted', updated_at = ? WHERE id = ?", at, d.contact_id);
+  const auditTag = req.body?.audit?.passed ? ' (تمت مراجعة المراجع الذكي قبل الرفع ✓)' : '';
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    d.id, req.user.id, 'completed', `تم إكمال المعاملة وتقديمها بواسطة ${req.user.full_name}${note ? ': ' + note : ''}`);
-  logActivity(req.user.id, 'deal_complete', `إكمال معاملة: ${Deals.dealLabel(d)}`);
+    d.id, req.user.id, 'completed', `تم إكمال المعاملة وتقديمها بواسطة ${req.user.full_name}${auditTag}${note ? ': ' + note : ''}`);
+  logActivity(req.user.id, 'deal_complete', `إكمال معاملة: ${Deals.dealLabel(d)}${auditTag}`);
   res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
 }));
 app.post('/api/deals/:id/files', auth, express.json({ limit: '15mb' }), wrap((req, res) => {
@@ -1014,6 +1043,124 @@ app.post('/api/deals/:id/files', auth, express.json({ limit: '15mb' }), wrap((re
     d.id, req.user.id, 'file_upload', `رفع ملف: ${cleanName}`);
   logActivity(req.user.id, 'deal_file', `رفع ملف (${cleanName}) لمعاملة ${Deals.dealLabel(d)}`);
   res.json({ file: q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid) });
+}));
+
+function inspectDocumentBuffer(buf, ext, docType, explicitExpiry) {
+  const checks = [];
+  const warnings = [];
+  let text = '';
+  if (ext === '.txt') {
+    text = buf.toString('utf8');
+  } else if (ext === '.pdf') {
+    const isPdf = buf.slice(0, 5).toString('ascii') === '%PDF-';
+    checks.push({ label: 'سلامة ملف PDF', ok: isPdf, detail: isPdf ? 'ملف PDF سليم' : 'ترويسة PDF غير صالحة' });
+    // استخراج النص الظاهر والصفحات من PDF
+    const raw = buf.toString('latin1');
+    const pages = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
+    if (pages > 0) checks.push({ label: 'عدد الصفحات', ok: true, detail: `${pages} صفحة` });
+    text = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s/\-.:]/g, ' ');
+  } else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+    checks.push({ label: 'صورة مرفقة', ok: buf.length > 5000, detail: buf.length > 5000 ? 'دقة مناسبة للفحص البصري' : 'حجم الصورة صغير جداً — تأكد من وضوحها' });
+  } else {
+    text = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s/\-.:]/g, ' ');
+  }
+
+  // فحص نموذج الطلب
+  if (docType === 'application_form') {
+    const hasCR = /\b[147]\d{9}\b/.test(text) || /السجل التجاري|سجل تجاري/.test(text);
+    const hasId = /\b[12]\d{9}\b/.test(text) || /الهوية|الإقامة/.test(text);
+    const hasPhone = /\b05\d{8}\b/.test(text) || /جوال|هاتف/.test(text);
+    const hasSign = /توقيع|التوقيع|الختم|ختم|المفوض/.test(text);
+    const hasAmount = /المبلغ|التمويل|ريال/.test(text);
+    if (text.trim().length > 40) {
+      checks.push({ label: 'بيانات السجل التجاري', ok: hasCR, detail: hasCR ? 'موجود في النموذج' : 'لم يُرصد نصياً — تأكد منه بصرياً' });
+      checks.push({ label: 'رقم الهوية / الإقامة', ok: hasId, detail: hasId ? 'موجود في النموذج' : 'لم يُرصد نصياً — تأكد منه بصرياً' });
+      checks.push({ label: 'رقم الجوال والتواصل', ok: hasPhone, detail: hasPhone ? 'موجود في النموذج' : 'لم يُرصد نصياً — تأكد منه بصرياً' });
+      checks.push({ label: 'مبلغ التمويل المطلوب', ok: hasAmount, detail: hasAmount ? 'موجود في النموذج' : 'تأكد من كتابة المبلغ المطلوب' });
+      checks.push({ label: 'خانة التوقيع والختم', ok: hasSign, detail: hasSign ? 'مرصودة — تحقق من التوقيع الفعلي بصرياً' : 'تأكد من وجود التوقيع والختم في أسفل النموذج' });
+    } else {
+      warnings.push('النموذج عبارة عن صورة أو PDF ممسوح ضوئياً — راجع المعاينة الفورية للتأكد من تعبئة جميع الحقول والتواقيع والأختام.');
+    }
+  }
+
+  // فحص تاريخ الانتهاء (سواء أدخله الموظف أو تم استخراجه من النص)
+  let detectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(explicitExpiry || '').trim()) ? String(explicitExpiry).trim() : null;
+  if (!detectedDate && text) {
+    const isoM = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
+    if (isoM) detectedDate = `${isoM[1]}-${String(isoM[2]).padStart(2, '0')}-${String(isoM[3]).padStart(2, '0')}`;
+    else {
+      const dmyM = text.match(/\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
+      if (dmyM) detectedDate = `${dmyM[3]}-${String(dmyM[2]).padStart(2, '0')}-${String(dmyM[1]).padStart(2, '0')}`;
+    }
+  }
+
+  let expiryStatus = 'unknown';
+  let daysRemaining = null;
+  let expiryMessage = 'لم يُحدد تاريخ انتهاء — أدخل تاريخ الانتهاء الظاهر على المستند للتحقق من صلاحيته.';
+  if (detectedDate) {
+    const diff = Math.ceil((new Date(detectedDate + 'T23:59:59Z') - Date.now()) / 86400000);
+    daysRemaining = diff;
+    if (diff < 0) {
+      expiryStatus = 'expired';
+      expiryMessage = `منتهي الصلاحية منذ ${Math.abs(diff)} يوم (${detectedDate}) — يجب تجديد المستند قبل رفع الطلب!`;
+      warnings.push(expiryMessage);
+    } else if (diff <= 30) {
+      expiryStatus = 'expiring_soon';
+      expiryMessage = `قارب على الانتهاء — متبقي ${diff} يوم فقط (${detectedDate}).`;
+      warnings.push(expiryMessage);
+    } else {
+      expiryStatus = 'valid';
+      expiryMessage = `ساري المفعول (متبقي ${diff} يوم حتى ${detectedDate}).`;
+    }
+    checks.push({ label: 'صلاحية المستند', ok: expiryStatus !== 'expired', detail: expiryMessage });
+  }
+
+  return { checks, warnings, expiryDate: detectedDate, expiryStatus, daysRemaining, expiryMessage };
+}
+
+app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const { name, mime, data, doc_type = 'other', doc_label = 'مستند', expiry_date = '' } = req.body || {};
+  if (!name || !data) return bad(res, 'اختر ملفاً للفحص');
+  const cleanName = path.basename(String(name)).slice(0, 180);
+  const ext = path.extname(cleanName).toLowerCase();
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel)');
+  }
+  const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length || buf.length > 10 * 1024 * 1024) return bad(res, 'حجم الملف يجب ألا يتجاوز 10 ميجابايت');
+
+  const stored = `${d.id}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, stored), buf);
+  const r = q.run('INSERT INTO deal_files(deal_id, uploaded_by, original_name, stored_name, mime_type, size_bytes) VALUES(?, ?, ?, ?, ?, ?)',
+    d.id, req.user.id, cleanName, stored, String(mime || 'application/octet-stream').slice(0, 100), buf.length);
+  const fileRow = q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid);
+
+  const report = inspectDocumentBuffer(buf, ext, doc_type, expiry_date);
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  const inspected = Array.isArray(details.inspected_docs) ? details.inspected_docs : [];
+  const entry = {
+    file_id: fileRow.id,
+    file_name: cleanName,
+    doc_type,
+    doc_label: String(doc_label || cleanName),
+    expiry_date: report.expiryDate,
+    expiry_status: report.expiryStatus,
+    days_remaining: report.daysRemaining,
+    expiry_message: report.expiryMessage,
+    checks: report.checks,
+    warnings: report.warnings,
+    inspected_at: nowIso(),
+  };
+  inspected.unshift(entry);
+  details.inspected_docs = inspected.slice(0, 40);
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'doc_inspect', `فحص ${entry.doc_label} (${cleanName}): ${report.expiryStatus === 'expired' ? 'منتهي الصلاحية ⚠️' : report.expiryStatus === 'valid' ? 'ساري ✓' : 'تم الفحص'}`);
+  res.json({ file: fileRow, inspection: entry });
 }));
 app.get('/api/deals/:id/files/:fid', auth, wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
@@ -1104,6 +1251,33 @@ app.post('/api/admin/deals/:id/reassign', admin, wrap((req, res) => {
   const next = Deals.reassignDeal(d, req.user.id, pushAnnouncement, false, req.body?.target_user_id || null);
   if (!next) return bad(res, 'لا يوجد موظف آخر متاح لتحويل المعاملة إليه');
   res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)), next });
+}));
+app.post('/api/admin/deals/:id/missing-docs', admin, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!d) return bad(res, 'غير موجود', 404);
+  const docs = Array.isArray(req.body?.docs)
+    ? req.body.docs.map((x) => String(x || '').trim()).filter(Boolean)
+    : String(req.body?.docs || '').split(/[\n،,]+/).map((x) => x.trim()).filter(Boolean);
+  const note = String(req.body?.note || '').trim();
+  if (!docs.length && !note) return bad(res, 'حدد المستند الناقص أو اكتب ملاحظة النواقص');
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  details.admin_missing_docs = { docs, note, requested_at: nowIso(), requested_by: req.user.full_name };
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  const label = Deals.dealLabel(d);
+  const docsText = docs.join('، ');
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'missing_docs', `طلب نواقص من المدير: ${docsText || note}`);
+  logActivity(req.user.id, 'deal_missing_docs', `طلب نواقص لمعاملة ${label}: ${docsText || note}`);
+  Deals.notifyEmployee(
+    d.assigned_to,
+    `نواقص مستندات — معاملة ${label}`,
+    `معاملة "${label}" تحتاج استكمال المستندات التالية فوراً:\n• ${docs.length ? docs.join('\n• ') : note}${docs.length && note ? `\n\nملاحظة المدير: ${note}` : ''}\n\nافتح المعاملة وارفع المستندات الناقصة الآن.`,
+    'urgent',
+    pushAnnouncement,
+    req.user.id,
+  );
+  res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
 }));
 app.delete('/api/admin/deals/:id', admin, (req, res) => {
   const files = q.all('SELECT stored_name FROM deal_files WHERE deal_id = ?', Number(req.params.id));

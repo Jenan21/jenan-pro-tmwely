@@ -256,4 +256,375 @@ function ideaOfDay(userId, offset = 0) {
   return IDEAS[(dayIndex + userId * 3 + offset) % IDEAS.length];
 }
 
-module.exports = { computeAlerts, dayStats, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES, tzDate, tzHour, addDays, dayStartIso, daysBetween };
+const DEAL_DOC_PRESETS = {
+  general: [
+    'صورة السجل التجاري', 'صورة الهوية الوطنية', 'شهادة التأمينات الاجتماعية', 'شهادة التوطين',
+    'شهادة الزكاة والدخل', 'شهادة ضريبة القيمة المضافة', 'آخر 6 إقرارات ضريبية',
+    'العنوان الوطني (منشأة وشخصي)', 'عقد الإيجار', 'كشف حساب لآخر 12 شهر (إكسل + PDF)',
+    'رخصة بلدي', 'ترخيص النشاط (إن وجد)', 'القوائم المالية (إن وجدت)', 'دراسة جدوى للمشروع', 'بروفايل النشاط',
+  ],
+  rajhi_pos: [
+    'السجل التجاري', 'شهادة التوطين', 'رخصة البلدية (بلدي)', 'العنوان الوطني للمنشأة والشخصي',
+    'مستخرج تجاري', 'صور للنشاط (من الداخل والخارج)', 'الموقع من جوجل ماب (Google Maps)',
+  ],
+  rajhi_tax: [
+    'السجل التجاري', 'شهادة التوطين', 'رخصة البلدية (بلدي)', 'العنوان الوطني للمنشأة والشخصي',
+    'مستخرج تجاري', 'صور للنشاط (من الداخل والخارج)', 'الموقع من جوجل ماب (Google Maps)',
+    'الإقرارات الضريبية لآخر 24 شهراً', 'إشعارات السداد الضريبي لآخر 24 شهراً', 'شهادة ضريبة القيمة المضافة',
+  ],
+};
+
+function getDealMissingDocs(deal) {
+  let details = {};
+  try { details = deal.details_json ? JSON.parse(deal.details_json) : {}; } catch { details = {}; }
+  const preset = details.doc_preset || 'general';
+  const required = [...(DEAL_DOC_PRESETS[preset] || DEAL_DOC_PRESETS.general)];
+  if (details.is_foreign) required.push('شهادة الترخيص الاستثماري (شركة أجنبية)');
+  if (details.is_contracting && preset === 'general') required.push('عقد المشروع (نشاط مقاولات)');
+  const checked = new Set(Array.isArray(details.docs_checked) ? details.docs_checked : []);
+  const missing = required.filter((d) => !checked.has(d));
+  return { total: required.length, checkedCount: required.length - missing.length, missing };
+}
+
+function formatTimeNowAr(tz = 'Asia/Riyadh') {
+  return new Intl.DateTimeFormat('ar-SA', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date());
+}
+
+function formatMinsAr(mins) {
+  const total = Math.max(0, Math.round(Number(mins) || 0));
+  const h = Math.floor(total / 60), m = total % 60;
+  const hTxt = h === 0 ? '' : h === 1 ? 'ساعة' : h === 2 ? 'ساعتين' : h <= 10 ? `${h} ساعات` : `${h} ساعة`;
+  const mTxt = m === 0 ? '' : m === 1 ? 'دقيقة' : m === 2 ? 'دقيقتين' : m <= 10 ? `${m} دقائق` : `${m} دقيقة`;
+  if (hTxt && mTxt) return `${hTxt} و${mTxt}`;
+  return hTxt || mTxt || 'أقل من دقيقة';
+}
+
+/** التقييم اليومي المفصّل من المشرف الذكي */
+function computeEvaluation(userId, date, s = getSettings()) {
+  const st = dayStats(userId, date, s);
+  const yesterday = dayStats(userId, addDays(date, -1), s);
+  let weekSum = 0;
+  for (let i = 1; i <= 7; i++) weekSum += dayStats(userId, addDays(date, -i), s).score;
+  const weekAvg = Math.round(weekSum / 7);
+
+  const score = st.score;
+  let grade = 'ضعيف', tone = 'danger', summary = 'نشاطك اليوم لا يزال منخفضاً — ابدأ فوراً بـ 5 مكالمات سريعة لرفع تقييمك!';
+  if (score >= 85) { grade = 'ممتاز'; tone = 'ok'; summary = 'أداء استثنائي اليوم! التزامك بالتواصل والمهام يصنع الصفقات.'; }
+  else if (score >= 70) { grade = 'جيد جداً'; tone = 'aqua'; summary = 'أداء قوي ومتوازن — بقي القليل لتصل إلى التقييم الممتاز.'; }
+  else if (score >= 50) { grade = 'جيد'; tone = 'warn'; summary = 'بداية جيدة، ركّز على إكمال هدف التواصل وإرسال العروض لرفع نتيجتك.'; }
+  else if (score >= 30) { grade = 'يحتاج تحسين'; tone = 'warn'; summary = 'تحتاج لتسريع وتيرة التواصل والمتابعة قبل نهاية الدوام.'; }
+
+  const breakdown = [
+    { label: 'التواصل اليومي', got: Math.round(Math.min(40, (st.touches / st.target) * 40)), max: 40, detail: `${st.touches} / ${st.target}` },
+    { label: 'العروض التمويلية', got: Math.round(Math.min(15, st.offers * 7.5)), max: 15, detail: `${st.offers} عرض` },
+    { label: 'عملاء ووسطاء جدد', got: Math.round(Math.min(15, (st.newContacts / st.newContactsTarget) * 15)), max: 15, detail: `${st.newContacts} / ${st.newContactsTarget}` },
+    { label: 'خطة ومهام اليوم', got: Math.round((st.tasksTotal ? 5 : 0) + (st.tasksTotal ? 10 * (st.tasksDone / st.tasksTotal) : 0)), max: 15, detail: `${st.tasksDone} / ${st.tasksTotal}` },
+    { label: 'التقرير اليومي', got: st.reportDone ? 10 : 0, max: 10, detail: st.reportDone ? 'مكتمل' : 'لم يُكتب' },
+    { label: 'استخدام أداة الترشيح', got: Math.round(Math.min(5, st.recs * 2.5)), max: 5, detail: `${st.recs} ترشيح` },
+  ];
+
+  const strengths = [];
+  const improvements = [];
+  if (st.touches >= st.target) strengths.push(`حققت هدف التواصل اليومي (${st.touches} تواصل)`);
+  else improvements.push(`أكمل ${st.target - st.touches} تواصل إضافي للوصول لهدفك اليومي (+${40 - breakdown[0].got} نقطة)`);
+
+  if (st.offers >= 2) strengths.push(`أرسلت ${st.offers} عروض تمويلية اليوم`);
+  else improvements.push(`أرسل ${2 - st.offers} عرض تمويلي لعملاء مهتمين (+${15 - breakdown[1].got} نقطة)`);
+
+  if (st.newContacts >= st.newContactsTarget) strengths.push(`أضفت ${st.newContacts} جهات اتصال جديدة`);
+  else improvements.push(`أضف ${st.newContactsTarget - st.newContacts} عميل/وسيط جديد لتوسيع شبكتك`);
+
+  if (st.tasksTotal && st.tasksDone === st.tasksTotal) strengths.push('أنجزت جميع مهامك اليومية بنسبة 100%');
+  else if (!st.tasksTotal) improvements.push('فعّل مهام اليوم من المرشد لتنظيم عملك (+15 نقطة)');
+  else improvements.push(`أكمل ${st.tasksTotal - st.tasksDone} مهام متبقية من خطتك اليوم`);
+
+  if (st.reportDone) strengths.push('التزمت بكتابة التقرير اليومي');
+  else improvements.push('اكتب التقرير اليومي قبل الانصراف (+10 نقاط)');
+
+  return { score, grade, tone, summary, breakdown, strengths, improvements, yesterdayScore: yesterday.score, weekAvg, diffYesterday: score - yesterday.score };
+}
+
+/** توليد مهام يومية تلقائية ذكية في مجال العمل */
+function generateDailyTasks(userId, s = getSettings()) {
+  const today = tzDate(new Date(), s.timezone);
+  const created = [];
+  const addTask = (title, contactId = null, source = 'mentor') => {
+    if (!title) return;
+    const exists = q.get('SELECT id FROM tasks WHERE user_id = ? AND date = ? AND title = ?', userId, today, title);
+    if (exists) return;
+    if (contactId) {
+      const cExists = q.get('SELECT id FROM tasks WHERE user_id = ? AND date = ? AND contact_id = ? AND done = 0', userId, today, contactId);
+      if (cExists) return;
+    }
+    const r = q.run('INSERT INTO tasks(user_id, date, title, contact_id, source) VALUES(?, ?, ?, ?, ?)', userId, today, title, contactId, source);
+    created.push(q.get('SELECT * FROM tasks WHERE id = ?', r.lastInsertRowid));
+  };
+
+  // 1. معاملات بانتظار الاستلام أو ينقصها مستندات
+  const deals = q.all("SELECT * FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress') ORDER BY CASE status WHEN 'pending_accept' THEN 0 ELSE 1 END, deadline_at ASC LIMIT 3", userId);
+  for (const dl of deals) {
+    const name = dl.company || dl.client_name || dl.phone;
+    if (dl.status === 'pending_accept') {
+      addTask(`استلام معاملة "${name}" والبدء بالتواصل مع العميل`, dl.contact_id || null, 'mentor');
+    } else {
+      const m = getDealMissingDocs(dl);
+      if (m.missing.length) {
+        addTask(`طلب مستند "${m.missing[0]}" لاستكمال معاملة "${name}"`, dl.contact_id || null, 'mentor');
+      } else {
+        addTask(`مراجعة ورفع معاملة "${name}" للجهة التمويلية`, dl.contact_id || null, 'mentor');
+      }
+    }
+  }
+
+  // 2. أهم المتابعات العاجلة (عملاء متأخرون / لم يكملوا / عملاء سابقون / وسطاء)
+  const { alerts } = computeAlerts(userId, s);
+  const contactAlerts = alerts.filter((a) => a.contactId).slice(0, 2);
+  for (const a of contactAlerts) {
+    if (a.kind === 'repeat_financing') addTask(`عرض تمويل جديد على العميل السابق: ${a.company || a.contactName}`, a.contactId, 'mentor');
+    else if (a.kind === 'reengage_unfunded') addTask(`إعادة التواصل مع ${a.company || a.contactName} (لم يكمل طلبه سابقاً)`, a.contactId, 'mentor');
+    else if (a.contactType === 'broker') addTask(`اتصال سلام وسؤال عن معاملات جديدة مع الوسيط: ${a.contactName}`, a.contactId, 'mentor');
+    else addTask(`متابعة العميل: ${a.contactName}`, a.contactId, 'mentor');
+  }
+
+  // 3. مهمة تسويقية يومية من أفكار المرشد
+  const idea = ideaOfDay(userId, 0);
+  if (idea) addTask(`تسويق: ${idea.title}`, null, 'mentor');
+
+  // 4. مهمة الوصول لهدف التواصل + التقرير اليومي
+  const target = Number(s.daily_call_target) || 15;
+  addTask(`تحقيق هدف التواصل اليومي (${target} مكالمة/تواصل) وإضافة ${Number(s.daily_new_contacts_target) || 3} جهات جديدة`, null, 'mentor');
+  addTask('كتابة التقرير اليومي وتحديد خطة الغد قبل الانصراف', null, 'mentor');
+
+  return created;
+}
+
+/** التقرير الافتتاحي التفاعلي للرجل الآلي (المرشد الذكي) فور فتح التطبيق */
+function computeRobotBriefing(userId, userName, s = getSettings()) {
+  const tz = s.timezone || 'Asia/Riyadh';
+  const today = tzDate(new Date(), tz);
+  const hour = tzHour(new Date(), tz);
+  const timeNow = formatTimeNowAr(tz);
+  const greet = hour < 12 ? 'صباح الخير' : hour < 17 ? 'مساء النور' : 'مساء الخير';
+  const first = String(userName || '').trim().split(/\s+/)[0] || 'بطل';
+
+  const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', userId, today);
+  const messages = [];
+
+  // 1. التحية + الوقت + حالة الحضور والتأخير
+  if (att?.check_in_at) {
+    if (att.late_minutes > 0) {
+      messages.push({
+        tone: 'danger',
+        icon: 'clock',
+        text: `${greet} يا ${first}! الوقت الآن ${timeNow} — لقد تأخرت اليوم عن الدوام مدة ${formatMinsAr(att.late_minutes)}، لا بأس! لنعوّض ذلك بإنتاجية عالية وتركيز مضاعف الآن.`,
+      });
+    } else {
+      messages.push({
+        tone: 'ok',
+        icon: 'spark',
+        text: `${greet} يا ${first}! الوقت الآن ${timeNow} — ممتاز، حضرت في الموعد! يومك جاهز لتحقيق صفقات جديدة.`,
+      });
+    }
+  } else {
+    const startParts = String(s.work_start || '08:30').split(':');
+    const startMins = (Number(startParts[0]) || 8) * 60 + (Number(startParts[1]) || 30);
+    const nowParts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+    const nowM = (Number(nowParts.find((p) => p.type === 'hour')?.value || 0) % 24) * 60 + Number(nowParts.find((p) => p.type === 'minute')?.value || 0);
+    const lateNow = nowM - startMins;
+    if (lateNow > (Number(s.grace_minutes) || 0)) {
+      messages.push({
+        tone: 'danger',
+        icon: 'alert',
+        text: `${greet} يا ${first}! الوقت الآن ${timeNow} — لقد تأخرت عن بداية الدوام بـ ${formatMinsAr(lateNow)} ولم تسجل حضورك بعد. سجّل حضورك الآن ولنبدأ العمل فوراً!`,
+        action: { label: 'تسجيل الحضور', href: '#/daily' },
+      });
+    } else {
+      messages.push({
+        tone: 'info',
+        icon: 'spark',
+        text: `${greet} يا ${first}! الوقت الآن ${timeNow} — جاهز لبداية قوية اليوم؟ لا تنسَ تسجيل حضورك.`,
+        action: { label: 'صفحة يومي', href: '#/daily' },
+      });
+    }
+  }
+
+  // 2. فحص المعاملات الجارية والمستندات الناقصة بالاسم (بما فيها طلبات النواقص من المدير)
+  const deals = q.all("SELECT * FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress') ORDER BY CASE status WHEN 'pending_accept' THEN 0 ELSE 1 END, deadline_at ASC LIMIT 5", userId);
+  for (const dl of deals) {
+    const label = dl.company || dl.client_name || dl.phone;
+    let dlDetails = {};
+    try { dlDetails = dl.details_json ? JSON.parse(dl.details_json) : {}; } catch { dlDetails = {}; }
+    if (dlDetails.admin_missing_docs && (dlDetails.admin_missing_docs.docs?.length || dlDetails.admin_missing_docs.note)) {
+      const reqDocs = (dlDetails.admin_missing_docs.docs || []).join('، ') || dlDetails.admin_missing_docs.note;
+      messages.push({
+        tone: 'danger',
+        icon: 'alert',
+        text: `طلب نواقص من المدير: معاملة "${label}" تحتاج مستند: ${reqDocs} — اطلبه من العميل وارفعه الآن!`,
+        action: { label: 'استكمال النواقص', href: `#/deal/${dl.id}` },
+      });
+      continue;
+    }
+    if (dl.status === 'pending_accept') {
+      messages.push({
+        tone: 'danger',
+        icon: 'briefcase',
+        text: `لديك معاملة "${label}" بانتظار الاستلام — اضغط استلام الآن وتواصل مع العميل قبل أن يبرد الطلب.`,
+        action: { label: 'افتح المعاملة', href: `#/deal/${dl.id}` },
+      });
+    } else {
+      const m = getDealMissingDocs(dl);
+      const daysLeft = dl.deadline_at ? Math.max(0, Math.ceil((new Date(dl.deadline_at) - Date.now()) / 86400000)) : dl.sla_days;
+      if (m.missing.length) {
+        const topMissing = m.missing.slice(0, 2).join('، ');
+        messages.push({
+          tone: daysLeft <= 3 ? 'danger' : 'warn',
+          icon: 'file',
+          text: `معاملة "${label}" لم تجهز بعد (باقي ${daysText(daysLeft)}) — بقي أن تطلب من العميل: ${topMissing}${m.missing.length > 2 ? ` (+${m.missing.length - 2} مستندات أخرى)` : ''}.`,
+          action: { label: 'استكمل المعاملة', href: `#/deal/${dl.id}` },
+        });
+      } else {
+        messages.push({
+          tone: 'ok',
+          icon: 'check',
+          text: `معاملة "${label}" مستنداتها مكتملة (باقي ${daysText(daysLeft)}) — راجعها مع المراجع الذكي وارفعها للجهة التمويلية الآن!`,
+          action: { label: 'مراجعة ورفع الطلب', href: `#/deal/${dl.id}` },
+        });
+      }
+    }
+  }
+
+  // 3. تذكير بعملاء سابقين أو لم يكملوا طلبهم أو متابعات عاجلة
+  const { alerts, stats } = computeAlerts(userId, s);
+  const repeat = alerts.find((a) => a.kind === 'repeat_financing');
+  if (repeat) {
+    messages.push({
+      tone: 'warn',
+      icon: 'spark',
+      text: `فرصة ذهبية: ${repeat.text}`,
+      action: { label: 'ملف العميل', href: `#/contact/${repeat.contactId}` },
+    });
+  }
+  const reengage = alerts.find((a) => a.kind === 'reengage_unfunded');
+  if (reengage) {
+    messages.push({
+      tone: 'info',
+      icon: 'refresh',
+      text: `عميل لم يكمل سابقاً: ${reengage.text}`,
+      action: { label: 'ملف العميل', href: `#/contact/${reengage.contactId}` },
+    });
+  }
+  const urgentCount = alerts.filter((a) => a.level === 'danger' || a.level === 'warn').length;
+  if (urgentCount > 0 && !repeat && !reengage) {
+    messages.push({
+      tone: 'warn',
+      icon: 'bell',
+      text: `لديك ${urgentCount} متابعات عاجلة مع عملاء ووسطاء — ابدأ بأول 3 مكالمات الآن لتصنع فرقاً في نتائج اليوم.`,
+    });
+  }
+
+  // 4. تحفيز وتوجيه تسويقي حسب الوقت والتقدم
+  const idea = ideaOfDay(userId, 0);
+  if (stats.touches < stats.target) {
+    messages.push({
+      tone: 'info',
+      icon: 'bulb',
+      text: `توجيهي التسويقي لك الآن: ${idea.text}`,
+      action: { label: 'إعلانات جاهزة', href: '#/tips' },
+    });
+  } else {
+    messages.push({
+      tone: 'ok',
+      icon: 'star',
+      text: `كفو يا ${first}! حققت هدف التواصل اليومي (${stats.touches} تواصل) — استثمر بقية الوقت في إغلاق الصفقات وتجهيز خطة الغد.`,
+    });
+  }
+
+  return { greet, first, timeNow, messages };
+}
+
+/** قاعدة معرفة المعلم التفاعلي (اسأل المرشد في التسويق والمبيعات والاعتراضات) */
+const COACH_QA = [
+  {
+    id: 'high_rate',
+    title: 'العميل يقول: «النسبة / الفائدة عالية»',
+    keywords: ['فائدة', 'نسبة', 'عالية', 'غالي', 'غالية', 'ارباح', 'مرتفعة'],
+    advice: 'لا تدافع عن النسبة كرقم مجرد — حوّل الحديث إلى القسط الشهري مقابل العائد الذي سيجنيه العميل من التوسع بالتمويل، وقارن بين خيارين (أقل فائدة vs أطول مدة سداد).',
+    steps: [
+      'وافق العميل أولاً: «معك حق، مهم جداً تحسب التكلفة بدقة».',
+      'احسب له القسط الشهري الفعلي من حاسبة التمويل في التطبيق.',
+      'اسأله: «لو استثمرت مبلغ التمويل في بضاعة/توسع، كم العائد الشهري المتوقع مقارنة بهذا القسط؟»',
+      'اذكر ميزة السرعة وعدم اشتراط قوائم مالية في بعض الجهات.',
+    ],
+    script: 'معك حق يا غالي تحسبها بدقة؛ لكن خلنا نحسبها بالقسط الشهري: قسطك التقريبي بيكون بسيط مقارنة بالعائد اللي بيدخله التمويل على نشاطك، والأهم إننا نرشّح لك أقل جهة فائدة متاحة لوضع منشأتك وبأسرع موافقة بدون تعقيد.',
+  },
+  {
+    id: 'think_about_it',
+    title: 'العميل يقول: «بفكر وأرد لك»',
+    keywords: ['بفكر', 'أفكر', 'ارد لك', 'أرد لك', 'بعدين', 'لاحقا', 'مشغول'],
+    advice: '«بفكر» تعني غالباً أن هناك سؤالاً أو تردداً لم يُحسم بعد. اكتشف العائق بلطف وحدد موعداً دقيقاً للمتابعة.',
+    steps: [
+      'قل له: «خذ راحتك تماماً، بس عشان أساعدك تقرر بوضوح: هل التردد في المبلغ أم القسط أم المستندات؟»',
+      'قدّم دراسة أهلية مجانية بدون التزام.',
+      'ثبّت موعد متابعة محدد وسجّله فوراً في التطبيق.',
+    ],
+    script: 'خذ راحتك تماماً يا أبو فلان، وبإمكاني أرفع لك دراسة أهلية مبدئية مجانية بدون أي التزام عشان تعرف المبلغ والقسط الفعليين قبل ما تقرر. يناسبك أتواصل معك بكرة الساعة 11 صباحاً؟',
+  },
+  {
+    id: 'no_financials',
+    title: 'العميل يقول: «ما عندي قوائم مالية»',
+    keywords: ['قوائم', 'مالية', 'ميزانية', 'محاسب', 'إقرارات', 'نقاط بيع'],
+    advice: 'هذه نقطة قوة وليست عائقاً! لدينا جهات تمول على نقاط البيع (POS) أو الإقرارات الضريبية بدون قوائم مالية.',
+    steps: [
+      'اسأله فوراً: «هل عندك نقاط بيع (POS) أو إقرارات ضريبية لآخر 12-24 شهراً؟»',
+      'افتح أداة الترشيح الإلكتروني في التطبيق وأدخل بياناته لتظهر له الجهات المناسبة فوراً.',
+      'أرسل له قائمة المستندات المختصرة عبر واتساب.',
+    ],
+    script: 'ممتاز إنك بلغتني — أبشرك عندنا جهات تمويل معتمدة تموّل المؤسسات والشركات بناءً على نقاط البيع أو الإقرارات الضريبية بدون الحاجة لقوائم مالية! عطني بس عمر المنشأة وتقريباً مبيعات نقاط البيع وأطلع لك أفضل جهة خلال دقيقتين.',
+  },
+  {
+    id: 'marketing_sectors',
+    title: 'كيف أسوّق وأجيب عملاء جدد اليوم؟',
+    keywords: ['تسويق', 'عملاء', 'جدد', 'اعلان', 'إعلان', 'مبيعات', 'مقاولات', 'مطاعم'],
+    advice: 'ركّز على القطاعات عالية القبول (المطاعم، الصيدليات، التجزئة، المغاسل لنقاط البيع؛ وشركات المقاولات لتمويل الفواتير والمستخلصات).',
+    steps: [
+      'افتح خرائط قوقل واختر حياً تجارياً، اجمع 20 رقم منشأة في قطاع واحد اليوم.',
+      'انشر إعلاناً قصيراً في حالة الواتساب وقروبات أصحاب الأعمال على فيسبوك.',
+      'اتصل بآخر 3 عملاء تم تمويلهم واطلب من كل واحد ترشيح صاحب منشأة.',
+      'سجّل كل رقم جديد في التطبيق لتصل لهدفك اليومي.',
+    ],
+    script: 'السلام عليكم، معك [اسمك] من جنان برو للاستشارات التمويلية. نساعد أصحاب المنشآت في الحصول على تمويل سريع يصل لمليون ريال على نقاط البيع أو الإقرارات بدون قوائم مالية. هل تخططون لتوسع قريب نعمل لكم دراسة أهلية مجانية؟',
+  },
+  {
+    id: 'brokers',
+    title: 'كيف أستقطب وسطاء وأحافظ على تفاعلهم؟',
+    keywords: ['وسيط', 'وسطاء', 'مسوق', 'إحالة', 'شريك', 'عمولة'],
+    advice: 'الوسيط هو أسرع مصدر لصفقات مستمرة. حافظ على اتصال سلام كل 3 أيام وأرسل له تحديثات الجهات.',
+    steps: [
+      'أضف الوسطاء في قسم جهات الاتصال بنوع «وسيط» ليذكّرك المرشد بهم تلقائياً.',
+      'أرسل لهم كل أحد ملخصاً قصيراً بشروط الجهات المحدثة.',
+      'أبلغ الوسيط فوراً بتقدم أي معاملة من طرفه واشكره عند إغلاق الصفقة.',
+    ],
+    script: 'السلام عليكم يا غالي 🌹 حبينا نسلم عليك ونسأل عن أخبارك — إذا عندك أي معاملات جديدة (نقاط بيع، إقرارات، مؤسسات، مقاولات، أو رهن عقاري) جاهزين ندرسها ونرشح لك أفضل جهة بأسرع وقت.',
+  },
+];
+
+function askMentor(question = '', userId, s = getSettings()) {
+  const qText = String(question || '').trim();
+  const matched = COACH_QA.find((item) => item.id === qText || item.keywords.some((kw) => qText.includes(kw)));
+  if (matched) return { matched: true, ...matched };
+  const ev = computeEvaluation(userId, tzDate(new Date(), s.timezone), s);
+  const idea = ideaOfDay(userId, 0);
+  return {
+    matched: false,
+    title: 'توجيه المرشد الذكي لك الآن',
+    advice: `تقييمك الحالي اليوم ${ev.score}/100 (${ev.grade}). ${ev.summary}`,
+    steps: ev.improvements.length ? ev.improvements : ['استمر في التواصل مع العملاء الجدد وتحديث حالات المعاملات.'],
+    script: `فكرة تسويقية يمكنك تنفيذها الآن: ${idea.text}`,
+  };
+}
+
+module.exports = {
+  computeAlerts, dayStats, computeEvaluation, generateDailyTasks, computeRobotBriefing,
+  askMentor, COACH_QA, getDealMissingDocs, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES,
+  tzDate, tzHour, addDays, dayStartIso, daysBetween,
+};

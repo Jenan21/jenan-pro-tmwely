@@ -38,7 +38,10 @@ export async function renderDaily(el) {
     <section class="card">
       <div class="card-h">
         <h2>${icon('calendar')} خطة اليوم — ماذا ستفعل اليوم؟</h2>
-        <span class="badge">${s.tasksDone} / ${s.tasksTotal}</span>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn outline sm" id="dy-gen-tasks">${icon('spark', 'sm')} توليد مهام من المرشد</button>
+          <span class="badge">${s.tasksDone} / ${s.tasksTotal}</span>
+        </div>
       </div>
       <form class="row" id="dy-add-task" style="margin-bottom:12px">
         <input class="input grow" id="dy-task-in" placeholder="أضف مهمة لليوم (مثلاً: الاتصال بـ 5 وسطاء)…" required>
@@ -48,9 +51,9 @@ export async function renderDaily(el) {
         ${tasksData.rows.length ? tasksData.rows.map((t) => `
           <div class="task ${t.done ? 'done' : ''}">
             <button class="check ${t.done ? 'on' : ''}" data-tk="${t.id}" data-done="${t.done}">${icon('check', 'sm')}</button>
-            <div class="tt">${esc(t.title)}</div>
+            <div class="tt">${esc(t.title)}${t.source === 'mentor' ? ' <span class="badge aqua" style="font-size:.66rem">المرشد</span>' : ''}</div>
             <button class="iconbtn" data-del-tk="${t.id}" title="حذف">${icon('trash', 'sm')}</button>
-          </div>`).join('') : '<p class="small muted">ابدأ بكتابة 3 إلى 5 مهام واضحة ليومك.</p>'}
+          </div>`).join('') : '<p class="small muted">ابدأ بكتابة مهامك أو اضغط "توليد مهام من المرشد" ليجهزها لك تلقائياً.</p>'}
       </div>
     </section>
 
@@ -147,6 +150,16 @@ export async function renderDaily(el) {
     };
   }
 
+  if ($('#dy-gen-tasks', el)) {
+    $('#dy-gen-tasks', el).onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        const r = await api('/assistant/generate-tasks', { method: 'POST' });
+        toast(r.createdCount ? `أضاف المرشد ${r.createdCount} مهام جديدة لخطتك` : 'مهامك محدثة بالفعل');
+        renderDaily(el);
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+  }
   $('#dy-add-task', el).onsubmit = async (e) => {
     e.preventDefault();
     const inp = $('#dy-task-in', el);

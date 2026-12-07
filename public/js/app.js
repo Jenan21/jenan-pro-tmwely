@@ -350,11 +350,11 @@ function startAnnouncements() {
 
 // ---------- الهيكل والتوجيه ----------
 const NAV_EMP = [
-  ['#/home', 'home', 'المرشد'], ['#/deals', 'briefcase', 'المعاملات'], ['#/contacts', 'users', 'جهات الاتصال'],
+  ['#/home', 'home', 'المرشد'], ['#/deals', 'briefcase', 'المعاملات'], ['#/contacts', 'users', 'المنشآت'],
   ['#/recommend', 'compass', 'الترشيح'], ['#/more', 'grid', 'المزيد'],
 ];
 const NAV_ADMIN = [
-  ['#/admin', 'chart', 'المتابعة'], ['#/admin/deals', 'spark', 'توزيع معاملة'], ['#/contacts', 'users', 'جهات الاتصال'],
+  ['#/admin', 'chart', 'المتابعة'], ['#/admin/deals', 'spark', 'توزيع معاملة'], ['#/contacts', 'users', 'المنشآت'],
   ['#/admin/users', 'briefcase', 'الموظفون'], ['#/more', 'grid', 'المزيد'],
 ];
 function isStandalone() {

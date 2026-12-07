@@ -3,6 +3,18 @@ import { state, api, icon, esc, toast, fail, $, $$, firstName, greeting, fmtTime
 import { setTitle, setBadge } from './app.js';
 import { openLogSheet, openContactForm } from './contacts.js';
 
+const ROBOT_SVG = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+  <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
+  <circle cx="32" cy="5" r="4" fill="#86efac"/>
+  <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
+  <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
+  <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
+  <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
+  <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="4" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
+  <rect x="55" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
+</svg>`;
+
 export async function renderHome(el) {
   setTitle('المرشد الذكي', state.attendance?.check_in_at ? `حضورك اليوم ${fmtTime(state.attendance.check_in_at)}` : 'جاهز للإنجاز');
   const [d, dealsData] = await Promise.all([api('/assistant'), api('/deals')]);
@@ -11,35 +23,76 @@ export async function renderHome(el) {
   setBadge(urgent.length + myDeals.filter((x) => x.status === 'pending_accept').length);
 
   const s = d.stats;
+  const ev = d.evaluation;
+  const br = d.briefing || { greet: greeting(), first: firstName(state.me.full_name), timeNow: fmtTime(new Date().toISOString()), messages: [] };
   const pct = (v, t) => Math.min(100, Math.round((v / (t || 1)) * 100));
   const maxW = Math.max(1, ...d.week.map((w) => w.touches));
   const dayNames = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
   const dayLabel = (iso) => dayNames[new Date(iso + 'T12:00:00Z').getUTCDay()];
 
   el.innerHTML = `<div class="stack">
-    <section class="hero">
-      <div class="row" style="align-items:center">
-        <div class="grow">
-          <h1>${greeting()} يا ${esc(firstName(state.me.full_name))}</h1>
-          <p class="lead">${urgent.length
-            ? `لديك <b class="aqua">${urgent.length}</b> متابعات تحتاج انتباهك الآن — لا تترك أي عميل أو وسيط يبرد.`
-            : 'أداؤك ممتاز اليوم! استمر في التواصل وتوسيع شبكتك.'}</p>
+    ${br ? `<section class="robot-card">
+      <div class="robot-head">
+        <div class="robot-avatar">${ROBOT_SVG}</div>
+        <div class="grow" style="min-width:0">
+          <div class="robot-status"><i></i><span>المرشد الآلي المباشر · ${esc(br.timeNow)}</span></div>
+          <h1 style="color:#fff;font-size:1.25rem;margin-top:2px">${esc(br.greet)} يا ${esc(br.first)}</h1>
+          <div class="xs" style="color:var(--silver-300)">معلمك ومشرفك ومراجع معاملاتك لحظة بلحظة</div>
         </div>
-        <div class="ring" style="--p:${s.score}"><span>${s.score}</span><small>الإنتاجية</small></div>
+        <div class="ring" style="--p:${s.score}"><span>${s.score}</span><small>${esc(ev?.grade || 'الإنتاجية')}</small></div>
       </div>
-      <div class="kpis" style="margin-top:16px">
+
+      <div class="robot-feed">
+        ${(br.messages || []).map((m, i) => `
+          <div class="robot-msg ${m.tone || 'info'}" style="animation-delay:${i * 0.06}s">
+            <div class="rm-ic">${icon(m.icon || 'spark', 'sm')}</div>
+            <div class="grow">
+              <div>${esc(m.text)}</div>
+              ${m.action ? `<div style="margin-top:6px"><a class="btn sm" href="${m.action.href}" style="background:rgba(255,255,255,.16);box-shadow:none">${esc(m.action.label)}</a></div>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>
+
+      <div class="kpis" style="margin-top:14px">
         <div class="kpi"><div class="l">تواصل اليوم</div><div class="v num">${s.touches}<small> / ${s.target}</small></div><div class="bar"><i style="width:${pct(s.touches, s.target)}%"></i></div></div>
         <div class="kpi"><div class="l">عروض مرسلة</div><div class="v num">${s.offers}</div><div class="bar"><i style="width:${pct(s.offers, 3)}%"></i></div></div>
         <div class="kpi"><div class="l">جهات جديدة</div><div class="v num">${s.newContacts}<small> / ${s.newContactsTarget}</small></div><div class="bar"><i style="width:${pct(s.newContacts, s.newContactsTarget)}%"></i></div></div>
         <div class="kpi"><div class="l">مهام منجزة</div><div class="v num">${s.tasksDone}<small> / ${s.tasksTotal}</small></div><div class="bar"><i style="width:${pct(s.tasksDone, s.tasksTotal)}%"></i></div></div>
       </div>
       <div class="row wrap" style="margin-top:14px">
-        <button class="btn chrome sm" id="hm-rec">${icon('compass', 'sm')} ترشيح جهة لعميل</button>
-        <button class="btn sm" id="hm-calc" style="background:rgba(47,214,236,.18);border:1px solid rgba(47,214,236,.35);box-shadow:none">${icon('calc', 'sm')} حاسبة التمويل</button>
+        <button class="btn chrome sm" id="hm-ask">${icon('spark', 'sm')} اسأل المرشد (تسويق ومبيعات)</button>
+        <button class="btn sm" id="hm-rec" style="background:rgba(47,214,236,.2);border:1px solid rgba(47,214,236,.38);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة لعميل</button>
+        <button class="btn sm" id="hm-calc" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('calc', 'sm')} حاسبة التمويل</button>
         <button class="btn sm" id="hm-add" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('plus', 'sm')} إضافة عميل / وسيط</button>
         <button class="btn sm" id="hm-daily" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('calendar', 'sm')} خطة وتقرير اليوم</button>
       </div>
-    </section>
+    </section>` : ''}
+
+    ${ev ? `<section class="card stack" style="gap:12px">
+      <div class="card-h">
+        <h2>${icon('target')} تقييمك اليومي من المشرف الذكي</h2>
+        <span class="badge ${ev.tone}">${esc(ev.grade)} · ${ev.score}/100</span>
+      </div>
+      <p class="small" style="color:var(--ink-2)">${esc(ev.summary)}</p>
+      <div class="row wrap xs muted" style="gap:12px">
+        <span>تقييم أمس: <b class="num">${ev.yesterdayScore}/100</b> (${ev.diffYesterday >= 0 ? `+${ev.diffYesterday}` : ev.diffYesterday})</span>
+        <span>متوسط آخر 7 أيام: <b class="num">${ev.weekAvg}/100</b></span>
+      </div>
+      <div class="grid two" style="gap:10px">
+        ${ev.breakdown.map((b) => `
+          <div class="eval-row">
+            <div class="spread"><span>${esc(b.label)}</span><b class="num">${b.got}/${b.max} <small class="muted">(${esc(b.detail)})</small></b></div>
+            <div class="bar"><i style="width:${pct(b.got, b.max)}%"></i></div>
+          </div>`).join('')}
+      </div>
+      ${ev.improvements.length ? `<div class="banner info" style="align-items:flex-start">
+        ${icon('bulb', 'sm')}
+        <div class="grow">
+          <div style="font-weight:700;margin-bottom:4px">كيف ترفع تقييمك الآن قبل نهاية الدوام:</div>
+          ${ev.improvements.slice(0, 3).map((x) => `<div class="xs">• ${esc(x)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+    </section>` : ''}
 
     ${myDeals.length ? `<section class="card">
       <div class="card-h">
@@ -95,14 +148,17 @@ export async function renderHome(el) {
       <section class="card">
         <div class="card-h">
           <h3>${icon('calendar')} مهامك اليوم</h3>
-          <a href="#/daily" class="small">إدارة الخطة</a>
+          <div class="row" style="gap:6px">
+            <button class="btn outline sm" id="hm-gen-tasks">${icon('spark', 'sm')} توليد مهام</button>
+            <a href="#/daily" class="small">إدارة</a>
+          </div>
         </div>
         <div id="hm-tasks">
           ${d.tasks.length ? d.tasks.map((t) => `
             <div class="task ${t.done ? 'done' : ''}">
               <button class="check ${t.done ? 'on' : ''}" data-tk="${t.id}" data-done="${t.done}">${icon('check', 'sm')}</button>
-              <div class="tt">${esc(t.title)}</div>
-            </div>`).join('') : '<p class="muted small">لم تكتب خطة يومك بعد — أضف 3 مهام من صفحة <a href="#/daily">يومي</a>.</p>'}
+              <div class="tt">${esc(t.title)}${t.source === 'mentor' ? ' <span class="badge aqua" style="font-size:.66rem">المرشد</span>' : ''}</div>
+            </div>`).join('') : '<p class="muted small">اضغط "توليد مهام" ليجهز لك المرشد خطة عملك اليوم.</p>'}
         </div>
       </section>
 
@@ -131,10 +187,21 @@ export async function renderHome(el) {
     </div>
   </div>`;
 
+  if ($('#hm-ask', el)) $('#hm-ask', el).onclick = () => openAskMentorSheet(d.coachTopics || []);
   $('#hm-rec', el).onclick = () => go('#/recommend');
   $('#hm-calc', el).onclick = () => go('#/calculator');
   $('#hm-add', el).onclick = () => openContactForm({}, () => renderHome(el));
   $('#hm-daily', el).onclick = () => go('#/daily');
+  if ($('#hm-gen-tasks', el)) {
+    $('#hm-gen-tasks', el).onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        const r = await api('/assistant/generate-tasks', { method: 'POST' });
+        toast(r.createdCount ? `أضاف المرشد ${r.createdCount} مهام جديدة ليومك` : 'مهامك اليوم محدثة بالفعل');
+        renderHome(el);
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+  }
   $$('[data-go-deal]', el).forEach((x) => { x.onclick = () => go(`#/deal/${x.dataset.goDeal}`); });
 
   bindAlertActions(el, d.alerts, () => renderHome(el));
@@ -157,6 +224,50 @@ export async function renderHome(el) {
       const done = b.dataset.done !== '1';
       try { await api(`/tasks/${b.dataset.tk}`, { method: 'PUT', body: { done } }); renderHome(el); } catch (e) { fail(e); }
     };
+  });
+}
+
+function openAskMentorSheet(topics) {
+  sheet({
+    title: 'اسأل المرشد الآلي (تسويق ومبيعات)',
+    body: `<div class="stack">
+      <p class="small muted">اختر موقفاً يواجهك الآن مع عميل، أو اكتب سؤالك في التسويق والمبيعات ليعطيك المرشد الخطوات والرد الجاهز:</p>
+      <div class="row wrap" style="gap:6px">
+        ${topics.map((t) => `<button type="button" class="btn outline sm" data-topic="${esc(t.id)}">${esc(t.title)}</button>`).join('')}
+      </div>
+      <form class="row" id="ask-form" style="gap:8px">
+        <input class="input grow" id="ask-in" placeholder="اكتب سؤالك (مثلاً: العميل يقول الفائدة عالية)…" required>
+        <button class="btn" type="submit">${icon('send', 'sm')} اسأل</button>
+      </form>
+      <div id="ask-out"></div>
+    </div>`,
+    onMount: (sEl) => {
+      const ask = async (q) => {
+        const out = $('#ask-out', sEl);
+        out.innerHTML = '<div class="small muted">يفكر المرشد…</div>';
+        try {
+          const { answer: a } = await api('/assistant/ask', { method: 'POST', body: { question: q } });
+          out.innerHTML = `<div class="card flat stack" style="background:var(--aqua-50);gap:10px">
+            <div style="font-weight:700;color:var(--navy-900)">${esc(a.title)}</div>
+            <p class="small" style="color:var(--ink-2)">${esc(a.advice)}</p>
+            <div class="stack" style="gap:4px">
+              <div class="xs" style="font-weight:700;color:var(--navy-800)">الخطوات العملية:</div>
+              ${(a.steps || []).map((st, i) => `<div class="xs">${i + 1}. ${esc(st)}</div>`).join('')}
+            </div>
+            ${a.script ? `<div class="card flat" style="background:#fff">
+              <div class="spread" style="margin-bottom:6px">
+                <span class="badge aqua">رد جاهز للنسخ والإرسال</span>
+                <button type="button" class="btn sm" id="ask-copy">${icon('copy', 'sm')} نسخ</button>
+              </div>
+              <p class="small" style="line-height:1.7">${esc(a.script)}</p>
+            </div>` : ''}
+          </div>`;
+          if ($('#ask-copy', out)) $('#ask-copy', out).onclick = () => copyText(a.script);
+        } catch (err) { fail(err); }
+      };
+      $$('[data-topic]', sEl).forEach((b) => { b.onclick = () => ask(b.dataset.topic); });
+      $('#ask-form', sEl).onsubmit = (e) => { e.preventDefault(); ask($('#ask-in', sEl).value); };
+    },
   });
 }
 

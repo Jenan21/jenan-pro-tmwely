@@ -158,12 +158,12 @@ export function fmtClockAr(hhmm, fallback = '08:30') {
 }
 
 // ===== التسميات =====
-export const TYPES = { client: 'عميل', broker: 'وسيط', company: 'جهة / شركة', other: 'أخرى' };
-export const TYPES_PL = { client: 'العملاء', broker: 'الوسطاء', company: 'الجهات', other: 'أخرى' };
+export const TYPES = { company: 'منشأة', client: 'عميل', broker: 'وسيط', other: 'أخرى' };
+export const TYPES_PL = { company: 'المنشآت', client: 'عملائي', broker: 'وسطائي', other: 'أخرى' };
 export const STATUSES = {
-  client: { new: 'جديد', contacted: 'تم التواصل', interested: 'مهتم', offer_sent: 'تم إرسال عرض', docs: 'جمع المستندات', submitted: 'مرفوع للجهة', approved: 'تمت الموافقة', funded: 'تم التمويل', rejected: 'مرفوض', lost: 'غير مهتم' },
-  broker: { active: 'نشط', strong: 'وسيط مميز', inactive: 'غير نشط' },
-  company: { active: 'نشط', inactive: 'غير نشط' },
+  client: { new: 'تحت التجهيز', contacted: 'تم التواصل', interested: 'تحت التجهيز', offer_sent: 'تم إرسال عرض', docs: 'نواقص مستندات', submitted: 'تم التقديم للجهة', approved: 'تمت الموافقة', funded: 'تم التمويل', rejected: 'مرفوض', lost: 'غير مهتم' },
+  broker: { active: 'وسيط نشط', strong: 'وسيط مميز', inactive: 'غير نشط' },
+  company: { active: 'لفحص الأهلية', inactive: 'غير مؤهلة حالياً' },
   other: { active: 'نشط', inactive: 'غير نشط' },
 };
 export const STATUS_TONE = { new: 'aqua', contacted: '', interested: 'warn', offer_sent: 'aqua', docs: 'warn', submitted: 'navy', approved: 'ok', funded: 'ok', rejected: 'danger', lost: 'danger', active: 'ok', strong: 'aqua', inactive: '' };
@@ -192,6 +192,9 @@ export const waLink = (p, text = '') => `https://wa.me/${intlPhone(p)}${text ? '
 export function getLocation() {
   return new Promise((resolve, reject) => {
     const wifiAllowed = state.settings?.allow_local_wifi_checkin !== false;
+    if (!state.settings?.offices_configured) {
+      return resolve({ wifi_local: true, accuracy: 0 });
+    }
     if (!window.isSecureContext) {
       if (wifiAllowed) return resolve({ wifi_local: true, accuracy: 0 });
       return reject(new Error('تحديد الموقع يتطلب فتح التطبيق عبر رابط آمن (https)'));
