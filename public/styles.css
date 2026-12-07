@@ -494,4 +494,19 @@ table.t tr.clickable:hover td { background: var(--silver-50); }
 .audit-q { padding: 12px; border-radius: 14px; background: var(--silver-50); border: 1.5px solid var(--silver-200); transition: border-color .2s, background .2s; }
 .audit-q.ok { background: var(--ok-50); border-color: rgba(22, 163, 74, .35); }
 .audit-q.no { background: var(--danger-50); border-color: rgba(220, 38, 38, .35); }
+
+/* Vibrant gradient icons & premium popups */
+.ic.grad-aqua { background: linear-gradient(135deg, #06b6d4, #0e7490); color: #fff; box-shadow: 0 6px 14px -6px rgba(6, 182, 212, .7); }
+.ic.grad-emerald { background: linear-gradient(135deg, #10b981, #047857); color: #fff; box-shadow: 0 6px 14px -6px rgba(16, 185, 129, .7); }
+.ic.grad-violet { background: linear-gradient(135deg, #8b5cf6, #6d28d9); color: #fff; box-shadow: 0 6px 14px -6px rgba(139, 92, 246, .7); }
+.ic.grad-navy { background: linear-gradient(135deg, #1e3a5f, #071a28); color: #2fd6ec; box-shadow: 0 6px 14px -6px rgba(7, 26, 40, .6); }
+.ic.grad-amber { background: linear-gradient(135deg, #f59e0b, #b45309); color: #fff; box-shadow: 0 6px 14px -6px rgba(245, 158, 11, .7); }
+.ic.grad-rose { background: linear-gradient(135deg, #f43f5e, #be123c); color: #fff; box-shadow: 0 6px 14px -6px rgba(244, 63, 94, .7); }
+.ic.grad-cyan { background: linear-gradient(135deg, #22d3ee, #0284c7); color: #fff; box-shadow: 0 6px 14px -6px rgba(2, 132, 199, .7); }
+.ic.grad-indigo { background: linear-gradient(135deg, #6366f1, #4338ca); color: #fff; box-shadow: 0 6px 14px -6px rgba(99, 102, 241, .7); }
+.item.clickable { transition: transform .18s ease, background .18s ease; border-radius: 14px; padding-inline: 8px; }
+.item.clickable:hover { background: var(--silver-50); transform: translateX(-2px); }
+.overlay { backdrop-filter: blur(8px); }
+.sheet { border: 1px solid rgba(47, 214, 236, .18); }
+.sheet .sh { border-bottom: 1px solid var(--silver-100); padding-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
