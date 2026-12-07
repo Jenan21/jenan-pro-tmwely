@@ -373,11 +373,39 @@ function renderShell() {
   const nav = isAdmin ? NAV_ADMIN : NAV_EMP;
   const showInstallBtn = !isStandalone();
   const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
+  const robotSvg = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
+        <circle cx="32" cy="5" r="4" fill="#86efac"/>
+        <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
+        <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
+        <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
+        <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
+        <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>`;
   root.innerHTML = `
   <div class="app">
     <nav class="bottomnav" id="nav">
-      <img class="side-brand" src="${LOGO_SRC}" alt="جنان برو">
-      ${nav.map(([h, ic, l]) => `<a href="${h}" data-nav="${h}" id="nav-${h.replace(/[#/]/g, '') || 'home'}">${icon(ic)}<span>${l}</span></a>`).join('')}
+      <div class="side-header">
+        <img class="side-brand" src="${LOGO_SRC}" alt="جنان برو">
+        <div class="side-tagline">منصة التمويل وإدارة الأداء</div>
+      </div>
+      <div class="side-links">
+        ${nav.map(([h, ic, l]) => `<a href="${h}" data-nav="${h}" id="nav-${h.replace(/[#/]/g, '') || 'home'}">${icon(ic)}<span>${l}</span></a>`).join('')}
+      </div>
+      <div class="side-robot-wrap">
+        <button type="button" class="side-robot" id="side-robot" title="المرشد الآلي الذكي">
+          <div class="sr-top">
+            <div class="sr-avatar">
+              ${robotSvg}
+              <span class="sr-pulse" aria-hidden="true"></span>
+            </div>
+            <div class="sr-status"><span class="sr-live"></span> متصل الآن</div>
+          </div>
+          <div class="sr-title">المرشد الآلي الذكي</div>
+          <div class="sr-sub">${isAdmin ? 'متابعة لحظية للفريق، الموافقات الفورية، والإجابة على استفساراتك' : 'مساعدك الذكي في الترشيح، صياغة الخطابات، ومتابعة معاملاتك'}</div>
+          <div class="sr-cta">${icon('spark', 'sm')} <span>تحدث مع المرشد</span></div>
+        </button>
+      </div>
     </nav>
     <div class="shell-col">
       <header class="topbar">
@@ -391,21 +419,13 @@ function renderShell() {
     </div>
     <button type="button" class="robot-orb" id="robot-orb" title="المرشد الآلي الذكي">
       <span class="orb-dot"></span>
-      <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-        <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
-        <circle cx="32" cy="5" r="4" fill="#86efac"/>
-        <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
-        <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
-        <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
-        <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
-        <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
-      </svg>
+      ${robotSvg}
     </button>
   </div>`;
   $('#theme-toggle').onclick = () => applyTheme((document.documentElement.getAttribute('data-theme') || 'light') === 'dark' ? 'light' : 'dark');
   $('#avatar-btn').onclick = () => go('#/more');
   $('#top-install').onclick = async () => { if (!deferredInstall) return go('#/install'); deferredInstall.prompt(); await deferredInstall.userChoice; };
-  $('#robot-orb').onclick = async () => {
+  const openRobotSheet = async () => {
     try {
       const data = isAdmin ? await api('/admin/overview') : await api('/assistant');
       const br = isAdmin ? data.adminBriefing : data.briefing;
@@ -484,6 +504,8 @@ function renderShell() {
       });
     } catch (e) { fail(e); }
   };
+  $('#robot-orb').onclick = openRobotSheet;
+  $('#side-robot').onclick = openRobotSheet;
   window.onhashchange = route;
   if (!isAdmin) startAnnouncements();
   refreshNavBadges();
