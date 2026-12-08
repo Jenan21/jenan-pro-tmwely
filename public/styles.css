@@ -1865,4 +1865,41 @@ html[data-theme="dark"] tr.row-selected {
   background: rgba(14, 165, 233, .2) !important;
 }
 
+/* شريط مراحل تقدم المعاملة في واجهة الموظف */
+.md-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 14px;
+  background: #f4fbff;
+  border: 1px solid rgba(14, 165, 233, .2);
+}
+.md-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  font-size: .72rem;
+  color: #64748b;
+  font-weight: 600;
+}
+.md-step i {
+  font-style: normal;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: .75rem;
+  font-weight: 800;
+}
+.md-step.done { color: #0369a1; }
+.md-step.done i { background: #10b981; color: #fff; }
+html[data-theme="dark"] .md-steps { background: #0d2238; border-color: rgba(56, 189, 248, .22); }
+html[data-theme="dark"] .md-step.done { color: #7dd3fc; }
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

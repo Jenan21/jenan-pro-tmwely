@@ -66,36 +66,121 @@ function dealCardHtml(d, isAdmin) {
   </div>`;
 }
 
-// ===== شاشة الموظف: معاملاتي المسندة =====
+// ===== شاشة الموظف: معاملاتي النشطة وإدارة طلبات التمويل (عرض مقسّم) =====
 export async function renderMyDeals(el) {
-  setTitle('معاملاتي', 'المعاملات المسندة إليك والعد التنازلي');
+  setTitle('معاملاتي النشطة وإدارة طلبات التمويل', 'متابعة مسار المعاملات، رفع النواقص، وإدارة طلبات العملاء');
   const { rows } = await api('/deals');
   const pending = rows.filter((d) => d.status === 'pending_accept');
   const active = rows.filter((d) => d.status === 'in_progress');
   const done = rows.filter((d) => d.status === 'completed');
+  let filter = 'all';
+  let qStr = '';
+  let selectedId = rows[0]?.id || null;
 
-  el.innerHTML = `<div class="stack">
-    ${pending.length ? `<div class="banner" style="background:var(--danger-50);color:var(--danger)">${icon('bell', 'sm')}<span>لديك <b>${pending.length}</b> معاملة جديدة بانتظار الضغط على "تم الاستلام" وتسجيل بياناتها.</span></div>` : ''}
-    <div class="kpis">
-      <div class="kpi"><div class="l">بانتظار الاستلام</div><div class="v num">${pending.length}</div></div>
-      <div class="kpi"><div class="l">تحت التجهيز</div><div class="v num">${active.length}</div></div>
-      <div class="kpi"><div class="l">تم تقديمها</div><div class="v num">${done.length}</div></div>
-      <div class="kpi"><div class="l">الإجمالي</div><div class="v num">${rows.length}</div></div>
+  el.innerHTML = `<div class="stack adm-exec">
+    ${pending.length ? `<div class="banner" style="background:var(--danger-50);color:var(--danger)">${icon('bell', 'sm')}<span>لديك <b>${pending.length}</b> معاملة جديدة بانتظار الضغط على «استلام المعاملة» وتسجيل بياناتها.</span></div>` : ''}
+
+    <div class="seg" id="md-tabs">
+      <button data-f="all" class="on">الكل (${rows.length})</button>
+      <button data-f="pending_accept">⚠️ بانتظار الاستلام (${pending.length})</button>
+      <button data-f="in_progress">⏳ تحت التجهيز (${active.length})</button>
+      <button data-f="completed">✅ تم تقديمها (${done.length})</button>
     </div>
-    ${rows.length ? rows.map((d) => dealCardHtml(d, false)).join('') : `<div class="card">${empty('briefcase', 'لا توجد معاملات مسندة إليك حالياً', 'ستظهر هنا فور توزيع معاملة جديدة عليك من المدير')}</div>`}
+
+    <section class="split-layout">
+      <div class="split-main card stack" style="gap:10px">
+        <div class="adm-pop-toolbar">
+          <input class="pl-inp adm-pop-search" id="md-search" placeholder="🔍 بحث برقم المعاملة، اسم المنشأة، أو الجوال…">
+        </div>
+        <div class="stack" id="md-list" style="gap:8px"></div>
+      </div>
+
+      <aside class="split-detail card stack" id="md-detail" style="gap:12px"></aside>
+    </section>
   </div>`;
 
-  $$('[data-deal]', el).forEach((c) => { c.onclick = () => go(`#/deal/${c.dataset.deal}`); });
-  $$('[data-accept]', el).forEach((b) => {
-    b.onclick = async () => {
-      b.disabled = true;
-      try {
-        await api(`/deals/${b.dataset.accept}/accept`, { method: 'POST' });
-        toast('تم الاستلام! سجّل بيانات المعاملة الآن — بدأت مهلة 10 أيام');
-        go(`#/deal/${b.dataset.accept}`);
-      } catch (e) { fail(e); b.disabled = false; }
-    };
+  const paintDetail = (list) => {
+    const pane = $('#md-detail', el);
+    const d = list.find((x) => x.id === selectedId) || list[0] || null;
+    selectedId = d ? d.id : null;
+    if (!d) {
+      pane.innerHTML = empty('briefcase', 'لا توجد معاملات مسندة إليك حالياً', 'ستظهر هنا فور توزيع معاملة جديدة عليك من المدير.');
+      return;
+    }
+    const st = statusInfo(d);
+    const step = d.status === 'completed' ? 4 : d.status === 'in_progress' ? (d.files_count > 0 ? 3 : 2) : 1;
+    const steps = ['استلام الطلب', 'تجهيز المستندات', 'الرفع للجهة', 'تم التقديم'];
+    pane.innerHTML = `
+      <div class="spread" style="gap:8px">
+        <div>
+          <div class="xs muted">معاملة #TRX-${d.id}</div>
+          <h3 style="margin-top:2px">${esc(d.company || d.client_name || d.phone)}</h3>
+        </div>
+        <span class="badge ${st.cls}">${st.text}</span>
+      </div>
+      <div class="adm-pop-grid2">
+        <div class="adm-pop-stat"><span>العميل / المسؤول</span><b>${esc(d.client_name || '—')}</b></div>
+        <div class="adm-pop-stat"><span>رقم الجوال</span><b class="ltr">${esc(d.phone || '—')}</b></div>
+        <div class="adm-pop-stat"><span>نوع التمويل</span><b>${esc(d.financing_type || 'غير محدد')}</b></div>
+        <div class="adm-pop-stat"><span>المهلة المتبقية</span><b>${d.status === 'in_progress' ? `${d.days_left} يوم من ${d.sla_days}` : st.text}</b></div>
+      </div>
+      <div class="md-steps">
+        ${steps.map((lbl, i) => `<div class="md-step ${i + 1 <= step ? 'done' : ''}"><i>${i + 1 <= step ? '✓' : i + 1}</i><span>${lbl}</span></div>`).join('')}
+      </div>
+      ${d.admin_notes ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">ملاحظة مدير النظام:</div><div class="small" style="margin-top:4px">${esc(d.admin_notes)}</div></div>` : ''}
+      ${d.status === 'pending_accept'
+        ? `<button type="button" class="pl-submit-btn" id="md-accept-btn">✓ استلام المعاملة الآن وبدء التجهيز</button>`
+        : `<button type="button" class="pl-submit-btn" id="md-open-btn">📤 فتح مركز رفع المستندات وتحديث الحالة (${d.files_count || 0})</button>`}
+      <div class="row wrap" style="gap:8px">
+        <button type="button" class="adm-op-btn grow" id="md-full-btn">📂 عرض كافة التفاصيل والمرفقات</button>
+      </div>`;
+
+    if ($('#md-accept-btn', pane)) {
+      $('#md-accept-btn', pane).onclick = async () => {
+        const btn = $('#md-accept-btn', pane); btn.disabled = true;
+        try {
+          await api(`/deals/${d.id}/accept`, { method: 'POST' });
+          toast('تم الاستلام! سجّل بيانات المعاملة الآن — بدأت مهلة 10 أيام');
+          go(`#/deal/${d.id}`);
+        } catch (err) { fail(err); btn.disabled = false; }
+      };
+    }
+    if ($('#md-open-btn', pane)) $('#md-open-btn', pane).onclick = () => go(`#/deal/${d.id}`);
+    $('#md-full-btn', pane).onclick = () => go(`#/deal/${d.id}`);
+  };
+
+  const paint = () => {
+    const byF = filter === 'all' ? rows : rows.filter((d) => d.status === filter);
+    const qv = qStr.trim().toLowerCase();
+    const list = qv ? byF.filter((d) => `${d.id} ${d.company || ''} ${d.client_name || ''} ${d.phone || ''} ${d.financing_type || ''}`.toLowerCase().includes(qv)) : byF;
+    if (list.length && !list.some((x) => x.id === selectedId)) selectedId = list[0].id;
+    const box = $('#md-list', el);
+    box.innerHTML = list.length ? list.map((d) => {
+      const st = statusInfo(d);
+      return `<div class="adm-pop-item clickable ${d.id === selectedId ? 'row-selected' : ''}" data-sel-md="${d.id}">
+        <div class="spread" style="gap:8px">
+          <b>#TRX-${d.id} · ${esc(d.company || d.client_name || d.phone)}</b>
+          <span class="badge ${st.cls}">${st.text}</span>
+        </div>
+        <div class="xs muted" style="margin-top:4px">${esc(d.financing_type || d.phone || '')}${d.status === 'in_progress' ? ` · المهلة المتبقية: ${d.days_left} يوم` : ''}</div>
+      </div>`;
+    }).join('') : empty('briefcase', 'لا توجد معاملات مطابقة');
+
+    $$('[data-sel-md]', box).forEach((card) => {
+      card.onclick = () => {
+        selectedId = Number(card.dataset.selMd);
+        $$('[data-sel-md]', box).forEach((c) => c.classList.toggle('row-selected', Number(c.dataset.selMd) === selectedId));
+        paintDetail(list);
+      };
+    });
+    paintDetail(list);
+  };
+
+  $$('#md-tabs button', el).forEach((b) => {
+    b.onclick = () => { filter = b.dataset.f; $$('#md-tabs button', el).forEach((x) => x.classList.toggle('on', x === b)); paint(); };
   });
+  $('#md-search', el).oninput = (e) => { qStr = e.target.value; paint(); };
+  paint();
 }
 
 // ===== شاشة المدير: توزيع المعاملات العشوائي العادل + بيان معاملات كل موظف =====

@@ -30,7 +30,22 @@ export async function renderHome(el) {
   const dayNames = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
   const dayLabel = (iso) => dayNames[new Date(iso + 'T12:00:00Z').getUTCDay()];
 
-  el.innerHTML = `<div class="stack">
+  const allMyDeals = dealsData.rows || [];
+  const pendingDealsCount = allMyDeals.filter((x) => x.status === 'pending_accept').length;
+  const doneDealsCount = allMyDeals.filter((x) => x.status === 'completed').length;
+  setTitle('لوحة تحكم مستشار التمويل | الرئيسية', state.attendance?.check_in_at ? `أهلاً بك، ${br.first} 👋 • حضورك اليوم ${fmtTime(state.attendance.check_in_at)}` : `أهلاً بك، ${br.first} 👋 • جاهز للإنجاز`);
+
+  el.innerHTML = `<div class="stack adm-exec">
+    <section class="adm-hero-banner">
+      <div class="usr-kpi-grid">
+        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">معاملاتي النشطة</div><div class="adm-kpi-v"><b class="num">${myDeals.length}</b> معاملة جارية</div><div class="adm-kpi-s">مسندة ومتابعة مع البنوك</div></div></a>
+        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('check')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تم التقديم والموافقة</div><div class="adm-kpi-v"><b class="num">${doneDealsCount}</b> معاملة</div><div class="adm-kpi-s">معاملات مكتملة</div></div></a>
+        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-att">${icon('alert')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">بانتظار إجراء / استلام</div><div class="adm-kpi-v"><b class="num" style="color:${pendingDealsCount ? 'var(--danger)' : 'var(--ok)'}">${pendingDealsCount}</b> معاملة</div><div class="adm-kpi-s">${pendingDealsCount ? 'تحتاج استلام فوري' : 'كل المعاملات مستلمة'}</div></div></a>
+        <div class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('target')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">الإنجاز اليومي</div><div class="adm-kpi-v"><b class="num">${s.score}%</b> ${esc(ev?.grade || '')}</div><div class="adm-kpi-s">تواصل: ${s.touches}/${s.target}</div></div></div>
+        <a href="#/daily" class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('calendar')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">الحضور والتقرير اليومي</div><div class="adm-kpi-v"><b>${state.attendance?.check_in_at ? `حاضر ${fmtTime(state.attendance.check_in_at)}` : 'جاهز للعمل'}</b></div><div class="adm-kpi-s">اضغط لرفع التقرير اليومي</div></div></a>
+      </div>
+    </section>
+
     ${br ? `<section class="robot-card">
       <div class="robot-head">
         <div class="robot-avatar">${ROBOT_SVG}</div>

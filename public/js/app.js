@@ -649,8 +649,15 @@ function startAnnouncements() {
 
 // ---------- الهيكل والتوجيه ----------
 const NAV_EMP = [
-  ['#/home', 'home', 'المرشد'], ['#/deals', 'briefcase', 'المعاملات'], ['#/contacts', 'users', 'المنشآت'],
-  ['#/recommend', 'compass', 'الترشيح'], ['#/more', 'grid', 'المزيد'],
+  ['#/home', 'home', 'الرئيسية / المتابعة'],
+  ['#/deals', 'briefcase', 'معاملاتي النشطة'],
+  ['#/contacts', 'users', 'المنشآت والعملاء'],
+  ['#/recommend', 'compass', 'أداة الترشيح الذكي'],
+  ['#/calculator', 'calc', 'الحاسبة ومولّد الخطابات'],
+  ['#/daily', 'calendar', 'رفع التقرير اليومي'],
+  ['#/announcements', 'bell', 'التعاميم والرسائل'],
+  ['#/attendance', 'pin', 'سجل الحضور والدوام'],
+  ['#/more', 'grid', 'أدوات إضافية (المزيد)'],
 ];
 const NAV_ADMIN = [
   ['#/admin', 'chart', 'المتابعة'],
