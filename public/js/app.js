@@ -653,8 +653,14 @@ const NAV_EMP = [
   ['#/recommend', 'compass', 'الترشيح'], ['#/more', 'grid', 'المزيد'],
 ];
 const NAV_ADMIN = [
-  ['#/admin', 'chart', 'المتابعة'], ['#/admin/deals', 'spark', 'توزيع معاملة'], ['#/contacts', 'users', 'المنشآت'],
-  ['#/admin/users', 'briefcase', 'الموظفون'], ['#/more', 'grid', 'المزيد'],
+  ['#/admin', 'chart', 'المتابعة'],
+  ['#/admin/deals', 'spark', 'توزيع المعاملات'],
+  ['#/admin/establishments', 'briefcase', 'المنشآت المسجلة'],
+  ['#/admin/users', 'users', 'الموظفون والتقارير'],
+  ['#/guide', 'compass', 'جهات التمويل والشروط'],
+  ['#/admin/announcements', 'bell', 'التعاميم والرسائل'],
+  ['#/more', 'grid', 'أدوات إضافية (المزيد)'],
+  ['#/admin/settings', 'settings', 'إعدادات النظام والدوام'],
 ];
 function isStandalone() {
   return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -686,10 +692,17 @@ function renderShell() {
     <nav class="bottomnav" id="nav">
       <div class="side-header">
         <img class="side-brand" src="${LOGO_SRC}" alt="جنان برو">
-        <div class="side-tagline">منصة التمويل وإدارة الأداء</div>
+        <div class="side-tagline">مرشدك الذكي في التسويق والمبيعات والحلول التمويلية</div>
+      </div>
+      <div class="side-user" id="side-user-btn" title="الملف الشخصي">
+        <div class="su-av">${esc(state.me.full_name.trim()[0] || 'م')}</div>
+        <div class="su-info">
+          <div class="su-name">${esc(isAdmin ? 'مدير النظام • Jenan PRO' : state.me.full_name)}</div>
+          <div class="su-status"><span class="su-dot"></span> متصل</div>
+        </div>
       </div>
       <div class="side-links">
-        ${nav.map(([h, ic, l]) => `<a href="${h}" data-nav="${h}" id="nav-${h.replace(/[#/]/g, '') || 'home'}">${icon(ic)}<span>${l}</span></a>`).join('')}
+        ${nav.map(([h, ic, l], idx) => `<a href="${h}" data-nav="${h}" class="${idx >= 5 ? 'mob-hide' : ''}" id="nav-${h.replace(/[#/]/g, '') || 'home'}">${icon(ic)}<span>${l}</span></a>`).join('')}
       </div>
       <div class="side-robot-wrap">
         <button type="button" class="side-robot" id="side-robot" title="المرشد الآلي الذكي">
@@ -710,8 +723,13 @@ function renderShell() {
       <header class="topbar">
         <img class="brand" src="${LOGO_SRC}" alt="جنان برو">
         <div class="title"><h1 id="page-title">جنان برو</h1><div class="sub" id="page-sub"></div></div>
+        <form class="top-search" id="top-search-form">
+          <span class="ts-ic" aria-hidden="true">🔍</span>
+          <input class="ts-inp" id="top-search-in" type="search" placeholder="بحث في المعاملات، الموظفين، والمنشآت…">
+        </form>
+        <div class="top-secure" title="اتصال آمن ومشفّر">🔒 النظام آمن ومتصل</div>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
-        <button class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق">${icon('download', 'sm')} تثبيت</button>
+        ${isAdmin ? `<button type="button" class="top-add-btn" id="top-add-deal">+ إضافة معاملة</button>` : `<button class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق">${icon('download', 'sm')} تثبيت</button>`}
         <button class="avatar" id="avatar-btn" title="${esc(state.me.full_name)}">${esc(state.me.full_name.trim()[0] || '؟')}</button>
       </header>
       <main class="main" id="view"></main>
@@ -723,7 +741,18 @@ function renderShell() {
   </div>`;
   $('#theme-toggle').onclick = () => applyTheme((document.documentElement.getAttribute('data-theme') || 'light') === 'dark' ? 'light' : 'dark');
   $('#avatar-btn').onclick = () => go('#/more');
-  $('#top-install').onclick = async () => { if (!deferredInstall) return go('#/install'); deferredInstall.prompt(); await deferredInstall.userChoice; };
+  if ($('#side-user-btn')) $('#side-user-btn').onclick = () => go('#/more');
+  if ($('#top-add-deal')) $('#top-add-deal').onclick = () => go('#/admin/deals');
+  if ($('#top-install')) $('#top-install').onclick = async () => { if (!deferredInstall) return go('#/install'); deferredInstall.prompt(); await deferredInstall.userChoice; };
+  if ($('#top-search-form')) {
+    $('#top-search-form').onsubmit = (e) => {
+      e.preventDefault();
+      const qVal = $('#top-search-in').value.trim();
+      if (!qVal) return;
+      go(isAdmin ? '#/admin/establishments' : '#/contacts');
+      toast(`جارٍ الانتقال للبحث عن: ${qVal}`);
+    };
+  }
   const openRobotSheet = async () => {
     try {
       const data = isAdmin ? await api('/admin/overview') : await api('/assistant');

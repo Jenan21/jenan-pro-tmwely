@@ -3,120 +3,203 @@ import { api, icon, esc, toast, fail, $, $$, sheet, confirmBox, fmtTime, fmtDate
 import { setTitle } from './app.js';
 
 export async function renderOverview(el) {
-  setTitle('لوحة المتابعة — المدير', 'ملخص أداء الفريق والمعاملات اليوم');
   let date = localDate(0);
+  setTitle('لوحة تحكم مدير النظام | الصفحة الرئيسية', `اليوم: ${fmtDate(date)}`);
 
   const load = async () => {
     const d = await api(`/admin/overview?date=${date}`);
+    setTitle('لوحة تحكم مدير النظام | الصفحة الرئيسية', `اليوم: ${fmtDate(d.date)}`);
     const t = d.totals;
-    const br = d.adminBriefing;
-    const ADMIN_ROBOT = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
-      <circle cx="32" cy="5" r="4" fill="#86efac"/>
-      <rect x="10" y="14" width="44" height="36" rx="14" fill="#0f344d" stroke="#2fd6ec" stroke-width="2.5"/>
-      <rect x="17" y="22" width="30" height="16" rx="8" fill="#071a28"/>
-      <circle cx="26" cy="30" r="3.5" fill="#2fd6ec"/>
-      <circle cx="38" cy="30" r="3.5" fill="#2fd6ec"/>
-      <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#86efac" stroke-width="2.5" stroke-linecap="round"/>
-      <rect x="4" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
-      <rect x="55" y="26" width="5" height="12" rx="2.5" fill="#2fd6ec"/>
-    </svg>`;
-    el.innerHTML = `<div class="stack">
-      ${br ? `<section class="robot-card">
-        <div class="robot-head">
-          <div class="robot-avatar">${ADMIN_ROBOT}</div>
-          <div class="grow" style="min-width:0">
-            <div class="robot-status"><i></i><span>المساعد الذكي للمدير · ${esc(br.timeNow)}</span></div>
-            <h1 style="color:#fff;font-size:1.22rem;margin-top:2px">${esc(br.greet)} يا مدير — إليك آخر ما يحصل في الفريق</h1>
-            <div class="xs" style="color:var(--silver-300)">متابعة لحظية للمنشآت الجديدة، المعاملات العشوائية، وتجاوزات المهل</div>
-          </div>
-        </div>
-        <div class="robot-feed">
-          ${(br.messages || []).map((m, i) => `
-            <div class="robot-msg ${m.tone || 'info'}" style="animation-delay:${i * 0.05}s">
-              <div class="rm-ic">${icon(m.icon || 'spark', 'sm')}</div>
-              <div class="grow">
-                <div>${esc(m.text)}</div>
-                ${m.action ? `<div style="margin-top:6px"><a class="btn sm" href="${m.action.href}" style="background:rgba(255,255,255,.16);box-shadow:none">${esc(m.action.label)}</a></div>` : ''}
-              </div>
-            </div>`).join('')}
-        </div>
-      </section>` : ''}
+    const totalDeals = (t.dealsPending || 0) + (t.dealsInProgress || 0) + (t.dealsCompleted || 0);
+    const activeDeals = (t.dealsPending || 0) + (t.dealsInProgress || 0);
 
+    el.innerHTML = `<div class="stack adm-exec">
       ${d.pendingApprovals ? `<div class="banner" style="background:var(--danger-50);color:var(--danger)">${icon('users', 'sm')}<span class="grow">يوجد <b>${d.pendingApprovals}</b> طلب تسجيل موظف جديد بانتظار موافقتك.</span><a class="btn danger sm" href="#/admin/users">مراجعة الآن</a></div>` : ''}
       ${d.pendingResets ? `<div class="banner">${icon('key', 'sm')}<span class="grow">يوجد <b>${d.pendingResets}</b> طلب استعادة كلمة مرور بانتظارك.</span><a class="btn sm" href="#/admin/users">تعيين كلمة مرور</a></div>` : ''}
       ${d.adminMustChange ? `<div class="banner">${icon('key', 'sm')}<span class="grow">كلمة مرور المدير ما زالت الافتراضية — يُنصح بتغييرها الآن.</span><a class="btn sm" href="#/password">تغيير</a></div>` : ''}
       ${!d.officesConfigured ? `<div class="banner info">${icon('pin', 'sm')}<span class="grow">لم يتم تحديد إحداثيات المكتب بعد — حدد موقع العمل لتفعيل نطاق الحضور والانصراف.</span><a class="btn sm" href="#/admin/settings">تحديد الموقع</a></div>` : ''}
 
-      <section class="hero">
-        <div class="spread" style="margin-bottom:14px">
+      <section class="adm-hero-banner">
+        <div class="adm-hero-top">
           <div>
-            <h1>متابعة الفريق</h1>
-            <p class="small" style="color:var(--aqua-300)">${fmtDate(d.date)}</p>
+            <h2 class="adm-hero-h">أهلاً بك، مدير النظام 👋 <span>• لوحة التحكم المتكاملة لإدارة وتوزيع المعاملات وتوجيه الفريق</span></h2>
           </div>
-          <input class="input" type="date" id="ad-date" value="${d.date}" style="width:auto;background:rgba(255,255,255,.1);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)">
+          <input class="adm-date-pick" type="date" id="ad-date" value="${d.date}" aria-label="تاريخ المتابعة">
         </div>
-        <div class="kpis">
-          <div class="kpi"><div class="l">الحاضرون اليوم</div><div class="v num">${t.present}<small> / ${d.activeCount}</small></div></div>
-          <div class="kpi"><div class="l">معاملات تحت التجهيز</div><div class="v num" style="color:var(--aqua-300)">${(t.dealsInProgress || 0) + (t.dealsPending || 0)}</div></div>
-          <div class="kpi"><div class="l">معاملات تم تقديمها</div><div class="v num" style="color:#86efac">${t.dealsCompleted || 0}</div></div>
-          <div class="kpi"><div class="l">المنشآت المسجلة</div><div class="v num">${d.establishmentsCount || 0}</div></div>
-        </div>
-      </section>
-
-      <section class="card stack" style="gap:12px">
-        <div class="card-h">
-          <h2>${icon('grid')} مركز الخدمات السريع (اضغط أي أيقونة لنافذة معاينة فورية)</h2>
-          <span class="badge aqua">تفاعلي</span>
-        </div>
-        <div class="hub-grid" id="ad-hub">
-          <button type="button" class="hub-tile ${(t.dealsPending || 0) > 0 ? 'pulse-alert' : (t.dealsCompleted || 0) > 0 ? 'pulse-ok' : ''}" data-hub="deals">
-            ${(t.dealsPending || 0) > 0 ? `<span class="hub-badge">${t.dealsPending}</span>` : (t.dealsCompleted || 0) > 0 ? `<span class="hub-badge ok">${t.dealsCompleted}</span>` : ''}
-            <div class="ic grad-aqua">${icon('spark')}</div>
-            <div class="ht">توزيع المعاملات</div>
-            <div class="hs">${(t.dealsInProgress || 0) + (t.dealsPending || 0)} جارية</div>
-          </button>
-          <button type="button" class="hub-tile ${(d.establishmentsCount || 0) > 0 ? 'pulse-ok' : ''}" data-hub="est">
-            ${(d.establishmentsCount || 0) > 0 ? `<span class="hub-badge ok">${d.establishmentsCount}</span>` : ''}
-            <div class="ic grad-emerald">${icon('briefcase')}</div>
-            <div class="ht">المنشآت المسجلة</div>
-            <div class="hs">${d.establishmentsCount || 0} منشأة</div>
-          </button>
-          <button type="button" class="hub-tile ${(d.pendingApprovals || 0) + (d.pendingResets || 0) > 0 ? 'pulse-alert' : ''}" data-hub="users">
-            ${(d.pendingApprovals || 0) + (d.pendingResets || 0) > 0 ? `<span class="hub-badge">${(d.pendingApprovals || 0) + (d.pendingResets || 0)}</span>` : ''}
-            <div class="ic grad-indigo">${icon('users')}</div>
-            <div class="ht">الموظفون والطلبات</div>
-            <div class="hs">${d.activeCount} نشط</div>
-          </button>
-          <button type="button" class="hub-tile" data-hub="ann">
-            <div class="ic grad-violet">${icon('bell')}</div>
-            <div class="ht">التعاميم الفورية</div>
-            <div class="hs">إرسال للفريق</div>
-          </button>
-          <button type="button" class="hub-tile" data-hub="letters">
-            <div class="ic grad-rose">${icon('file')}</div>
-            <div class="ht">مولّد الخطابات</div>
-            <div class="hs">خطابات PDF</div>
-          </button>
-          <button type="button" class="hub-tile" data-hub="rec">
-            <div class="ic grad-amber">${icon('compass')}</div>
-            <div class="ht">فحص الأهلية</div>
-            <div class="hs">ترشيح الجهة</div>
-          </button>
-          <button type="button" class="hub-tile" data-hub="calc">
-            <div class="ic grad-cyan">${icon('calc')}</div>
-            <div class="ht">حاسبة التمويل</div>
-            <div class="hs">القسط والفائدة</div>
-          </button>
-          <button type="button" class="hub-tile" data-hub="att">
-            <div class="ic grad-navy">${icon('pin')}</div>
-            <div class="ht">الحضور والانصراف</div>
-            <div class="hs">${t.present} حاضر اليوم</div>
-          </button>
+        <div class="adm-kpi-grid">
+          <a href="#/admin/deals" class="adm-kpi">
+            <div class="adm-kpi-ic kpi-deals" aria-hidden="true">
+              <svg viewBox="0 0 44 44" fill="none"><rect x="6" y="24" width="6" height="13" rx="2" fill="#38bdf8"/><rect x="16" y="18" width="6" height="19" rx="2" fill="#0ea5e9"/><rect x="26" y="12" width="6" height="25" rx="2" fill="#0284c7"/><path d="M8 18l10-7 6 3 11-8" stroke="#10b981" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="adm-kpi-body">
+              <div class="adm-kpi-l">المعاملات الموزعة</div>
+              <div class="adm-kpi-v"><b class="num">${totalDeals}</b> معاملة</div>
+              <div class="adm-kpi-s">جارية: ${activeDeals} · مقدّمة: ${t.dealsCompleted || 0}</div>
+            </div>
+          </a>
+          <a href="#/admin/establishments" class="adm-kpi">
+            <div class="adm-kpi-ic kpi-est" aria-hidden="true">
+              <svg viewBox="0 0 44 44" fill="none"><rect x="8" y="8" width="20" height="29" rx="4" fill="#bae6fd" stroke="#0284c7" stroke-width="2"/><rect x="24" y="15" width="12" height="22" rx="3" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/><rect x="13" y="14" width="4" height="4" rx="1" fill="#0284c7"/><rect x="19" y="14" width="4" height="4" rx="1" fill="#0284c7"/><rect x="13" y="21" width="4" height="4" rx="1" fill="#0284c7"/><rect x="19" y="21" width="4" height="4" rx="1" fill="#0284c7"/></svg>
+            </div>
+            <div class="adm-kpi-body">
+              <div class="adm-kpi-l">المنشآت المسجلة</div>
+              <div class="adm-kpi-v"><b class="num">${d.establishmentsCount || 0}</b> منشأة</div>
+              <div class="adm-kpi-s">تصدير Excel وبحث متقدم</div>
+            </div>
+          </a>
+          <a href="#/admin/attendance" class="adm-kpi">
+            <div class="adm-kpi-ic kpi-att" aria-hidden="true">
+              <svg viewBox="0 0 44 44" fill="none"><rect x="6" y="11" width="32" height="24" rx="5" fill="#e0f2fe" stroke="#0ea5e9" stroke-width="2"/><circle cx="16" cy="21" r="4" fill="#0284c7"/><path d="M10.5 31c1-3.2 10-3.2 11 0" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/><rect x="24" y="18" width="9" height="2.4" rx="1.2" fill="#0284c7"/><rect x="24" y="23.5" width="6.5" height="2.4" rx="1.2" fill="#38bdf8"/></svg>
+            </div>
+            <div class="adm-kpi-body">
+              <div class="adm-kpi-l">حضور الموظفين</div>
+              <div class="adm-kpi-v"><b class="num">${t.present}</b> / ${d.activeCount} متواجد</div>
+              <div class="adm-kpi-s">الدوام 8:30 · متابعة لحظية</div>
+            </div>
+          </a>
+          <a href="#/guide" class="adm-kpi">
+            <div class="adm-kpi-ic kpi-banks" aria-hidden="true">
+              <svg viewBox="0 0 44 44" fill="none"><circle cx="22" cy="22" r="15" fill="#e0f2fe" stroke="#0284c7" stroke-width="2.2"/><polygon points="22,12 25.5,22 22,32 18.5,22" fill="#ef4444"/><polygon points="22,22 25.5,22 22,32 18.5,22" fill="#0284c7"/><circle cx="22" cy="22" r="2.2" fill="#fff"/></svg>
+            </div>
+            <div class="adm-kpi-body">
+              <div class="adm-kpi-l">جهات التمويل النشطة</div>
+              <div class="adm-kpi-v"><b>18</b> جهة مفعلة</div>
+              <div class="adm-kpi-s">تحديث الشروط فوري</div>
+            </div>
+          </a>
         </div>
       </section>
 
-      <div class="section-title">الموظفون (${d.employees.length}) — اضغط على أي موظف لعرض بيان معاملاته وتفاصيله الكاملة</div>
+      <div class="adm-sec-h">أدوات إدارة العمليات والتوزيع</div>
+      <section class="adm-ops-grid">
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-spark">${icon('spark')}</div>
+            <div class="adm-op-txt">
+              <h3>توزيع المعاملات العشوائي العادل</h3>
+              <p>إسناد تلقائي ومتابعة مهل 10 و7 أيام</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/admin/deals">⚡ بدء التوزيع / متابعة</a>
+        </article>
+
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-est">${icon('briefcase')}</div>
+            <div class="adm-op-txt">
+              <h3>المنشآت المسجلة (الاسم والجوال)</h3>
+              <p>تسجيل تلقائي، بحث، وتصدير Excel</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/admin/establishments">📊 عرض المنشآت</a>
+        </article>
+
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-bank">${icon('compass')}</div>
+            <div class="adm-op-txt">
+              <h3>إدارة جهات التمويل والشروط</h3>
+              <p>إضافة جهة أو تعديل الشروط — يتحدث فوراً عند الموظفين</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/guide">🏛 إدارة الجهات</a>
+        </article>
+
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-ann">${icon('bell')}</div>
+            <div class="adm-op-txt">
+              <h3>التعاميم والرسائل الفورية</h3>
+              <p>إرسال تعميم للجميع أو لموظف محدد</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/admin/announcements">📣 إرسال تعميم</a>
+        </article>
+      </section>
+
+      <div class="adm-sec-h">متابعة أداء الموظفين وسجلات العمل</div>
+      <section class="adm-logs-grid">
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-rep">${icon('file')}</div>
+            <div class="adm-op-txt">
+              <h3>التقارير اليومية للموظفين</h3>
+              <p>ماذا أنجز كل موظف وماذا سيفعل</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/admin/reports">📋 عرض التقارير</a>
+        </article>
+
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-att">${icon('pin')}</div>
+            <div class="adm-op-txt">
+              <h3>سجل الحضور والانصراف</h3>
+              <p>متابعة وتصدير حضور الفريق — الدوام 8:30</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/admin/attendance">🕒 سجل الحضور</a>
+        </article>
+
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-act">${icon('chart')}</div>
+            <div class="adm-op-txt">
+              <h3>سجل النشاط المباشر</h3>
+              <p>كل الحركات لحظة بلحظة</p>
+            </div>
+          </div>
+          <a class="adm-op-btn" href="#/admin/activity">📈 عرض السجل</a>
+        </article>
+      </section>
+
+      <div class="adm-sec-h">الأدوات الذكية والإعدادات (المزيد)</div>
+      <section class="adm-tools-grid">
+        <a class="adm-tool-card" href="#/recommend">
+          <div class="adm-tool-ic op-bank">${icon('compass')}</div>
+          <div>
+            <h3>أداة ترشيح الجهات التمويلية</h3>
+            <p>ترشيح الجهة الأنسب لأي منشأة</p>
+          </div>
+        </a>
+        <a class="adm-tool-card" href="#/calculator">
+          <div class="adm-tool-ic op-calc">${icon('calc')}</div>
+          <div>
+            <h3>حاسبة التمويل الاحترافية</h3>
+            <p>احسب القسط، المبلغ الصافي، وإجمالي الفائدة</p>
+          </div>
+        </a>
+        <a class="adm-tool-card" href="#/letters">
+          <div class="adm-tool-ic op-pdf">${icon('file')}</div>
+          <div>
+            <h3>مولّد الخطابات الذكي</h3>
+            <p>تجهيز عروض التمويل والمستندات — نسخ + طباعة PDF</p>
+          </div>
+        </a>
+        <a class="adm-tool-card" href="#/tips">
+          <div class="adm-tool-ic op-tip">${icon('spark')}</div>
+          <div>
+            <h3>أفكار التسويق والإعلانات الجاهزة</h3>
+            <p>نصائح لرفع الإنتاجية + قوالب جاهزة</p>
+          </div>
+        </a>
+        <a class="adm-tool-card" href="#/admin/settings">
+          <div class="adm-tool-ic op-set">${icon('settings')}</div>
+          <div>
+            <h3>إعدادات الموقع والدوام والتنبيهات</h3>
+            <p>إحداثيات المكتب وساعات الدوام 8:30</p>
+          </div>
+        </a>
+        <a class="adm-tool-card" href="#/install">
+          <div class="adm-tool-ic op-inst">${icon('download')}</div>
+          <div>
+            <h3>تثبيت التطبيق على الجوال والكمبيوتر</h3>
+            <p>آيفون، أندرويد، ويندوز، ماك</p>
+          </div>
+        </a>
+      </section>
+
+      <div class="adm-sec-h">الموظفون (${d.employees.length}) — اضغط على أي موظف لعرض معاملاته وتفاصيله</div>
       ${d.employees.length ? `<div class="grid two">
         ${d.employees.map((r) => {
           const ds = r.dealStats || { pending: 0, in_progress: 0, completed: 0, total: 0 };
@@ -146,11 +229,11 @@ export async function renderOverview(el) {
             </div>
           </div>`;
         }).join('')}
-      </div>` : `<div class="card">${empty('users', 'لم تضف أي موظف بعد', 'انتقل إلى "الموظفون" لإنشاء حسابات فريقك')}</div>`}
+      </div>` : `<div class="card">${empty('users', 'لم تضف أي موظف بعد', 'انتقل إلى "الموظفون والتقارير" لإنشاء حسابات فريقك')}</div>`}
 
       <section class="card">
         <div class="card-h">
-          <h2>${icon('briefcase')} قسم المنشآت المسجلة (${d.establishmentsCount || 0})</h2>
+          <h2>${icon('briefcase')} آخر المنشآت المسجلة (${d.establishmentsCount || 0})</h2>
           <a class="btn outline sm" href="#/admin/establishments">عرض الكل</a>
         </div>
         ${(d.recentEstablishments || []).length ? `<div class="table-wrap"><table class="t">
@@ -167,30 +250,7 @@ export async function renderOverview(el) {
     </div>`;
 
     $('#ad-date', el).onchange = (e) => { date = e.target.value || localDate(0); load(); };
-    if ($('#ad-dl-zip', el)) $('#ad-dl-zip', el).onclick = () => downloadFile('/api/admin/download-code', 'jenan-pro-tmwely.zip');
     $$('[data-emp]', el).forEach((c) => { c.onclick = () => go(`#/admin/emp/${c.dataset.emp}`); });
-    $$('[data-hub]', el).forEach((btn) => {
-      btn.onclick = () => {
-        const k = btn.dataset.hub;
-        const map = {
-          deals: { title: 'توزيع المعاملات ومتابعتها', href: '#/admin/deals', body: `<div class="stack"><div class="kpis"><div class="kpi"><div class="l">بانتظار الاستلام</div><div class="v num">${t.dealsPending || 0}</div></div><div class="kpi"><div class="l">تحت التجهيز</div><div class="v num">${t.dealsInProgress || 0}</div></div><div class="kpi"><div class="l">تم تقديمها</div><div class="v num" style="color:var(--ok)">${t.dealsCompleted || 0}</div></div></div><p class="small muted">وزّع معاملة جديدة عشوائياً وعادلاً على الموظف الأقل عبئاً أو راجع تفاصيل جميع المعاملات ومهلها.</p><button class="btn lg block" id="hub-go">${icon('spark', 'sm')} فتح صفحة توزيع المعاملات</button></div>` },
-          est: { title: `المنشآت المسجلة (${d.establishmentsCount || 0})`, href: '#/admin/establishments', body: `<div class="stack">${(d.recentEstablishments || []).length ? d.recentEstablishments.slice(0, 5).map((e) => `<div class="card flat" style="background:var(--silver-50)"><div class="spread"><b>${esc(e.name)}</b><span class="xs muted">${esc(e.registered_by_name || '')}</span></div><div class="xs muted">${esc(e.phone || '—')} ${e.incomplete_reason ? '· ' + esc(e.incomplete_reason) : ''}</div></div>`).join('') : '<p class="small muted">لا توجد منشآت مسجلة بعد.</p>'}<button class="btn lg block" id="hub-go">${icon('briefcase', 'sm')} فتح سجل المنشآت الكامل</button></div>` },
-          users: { title: 'الموظفون وطلبات الموافقة', href: '#/admin/users', body: `<div class="stack"><div class="kpis"><div class="kpi"><div class="l">موظفون نشطون</div><div class="v num">${d.activeCount}</div></div><div class="kpi"><div class="l">طلبات تسجيل</div><div class="v num" style="color:var(--danger)">${d.pendingApprovals || 0}</div></div><div class="kpi"><div class="l">استعادة كلمة مرور</div><div class="v num">${d.pendingResets || 0}</div></div></div><button class="btn lg block" id="hub-go">${icon('users', 'sm')} إدارة الموظفين والطلبات</button></div>` },
-          ann: { title: 'التعاميم والرسائل الفورية', href: '#/admin/announcements', body: `<div class="stack"><p class="small muted">أرسل تعميماً عاجلاً يظهر فوراً على شاشة جميع الموظفين أو لموظف محدد مع تتبع من قرأه.</p><button class="btn lg block" id="hub-go">${icon('bell', 'sm')} فتح صفحة التعاميم</button></div>` },
-          letters: { title: 'مولّد الخطابات الذكي', href: '#/letters', body: `<div class="stack"><p class="small muted">جهّز خطابات عرض التمويل والمستندات حسب قالبك المعتمد مع النسخ والطباعة كـ PDF بشعار جنان برو.</p><button class="btn lg block" id="hub-go">${icon('file', 'sm')} فتح مولّد الخطابات</button></div>` },
-          rec: { title: 'فحص أهلية التمويل (الترشيح)', href: '#/recommend', body: `<div class="stack"><p class="small muted">أدخل بيانات أي منشأة ليرشّح لك النظام الجهات التمويلية المطابقة فوراً مع الفائدة والمدة والمستندات.</p><button class="btn lg block" id="hub-go">${icon('compass', 'sm')} فتح أداة الترشيح</button></div>` },
-          calc: { title: 'حاسبة التمويل الاحترافية', href: '#/calculator', body: `<div class="stack"><p class="small muted">احسب القسط الشهري والمبلغ الصافي وإجمالي الفائدة والرسوم بقوالب جهات التمويل الحية.</p><button class="btn lg block" id="hub-go">${icon('calc', 'sm')} فتح حاسبة التمويل</button></div>` },
-          att: { title: `الحضور والانصراف اليوم (${t.present} / ${d.activeCount})`, href: '#/admin/attendance', body: `<div class="stack">${d.employees.length ? d.employees.map((r) => `<div class="spread small" style="padding:6px 0;border-bottom:1px solid var(--silver-100)"><b>${esc(r.user.full_name)}</b>${r.attendance?.check_in_at ? `<span class="badge ok">حاضر ${fmtTime(r.attendance.check_in_at)}</span>` : '<span class="badge warn">لم يحضر</span>'}</div>`).join('') : '<p class="small muted">لا يوجد موظفون بعد.</p>'}<button class="btn lg block" id="hub-go">${icon('pin', 'sm')} فتح سجل الحضور الكامل</button></div>` },
-        };
-        const cfg = map[k];
-        if (!cfg) return;
-        sheet({
-          title: cfg.title,
-          body: cfg.body,
-          onMount: (sEl, close) => { $('#hub-go', sEl).onclick = () => { close(); go(cfg.href); }; },
-        });
-      };
-    });
   };
   await load();
 }
