@@ -67,12 +67,76 @@ async function triggerAppInstall() {
         </ol>
       </div>
 
-      <button type="button" class="btn outline block" id="inst-copy-url">${icon('copy', 'sm')} نسخ رابط التطبيق لفتحه في Safari أو إرساله للفريق</button>
+      <div class="row wrap" style="gap:8px">
+        <button type="button" class="btn outline grow" id="inst-copy-url">${icon('copy', 'sm')} نسخ رابط التطبيق</button>
+        <button type="button" class="btn ok grow" id="inst-share-open">${icon('share', 'sm')} مشاركة التطبيق للفريق</button>
+      </div>
     </div>`,
-    onMount: (sEl) => {
+    onMount: (sEl, close) => {
       $('#inst-copy-url', sEl).onclick = () => {
         navigator.clipboard?.writeText(location.origin).then(() => toast('تم نسخ رابط التطبيق ✓')).catch(() => toast(location.origin));
       };
+      $('#inst-share-open', sEl).onclick = () => { close(); openShareAppSheet(); };
+    },
+  });
+}
+
+function openShareAppSheet() {
+  const url = location.origin;
+  const inviteText = [
+    'مرحباً، إليك رابط تحميل وتثبيت تطبيق «جنان برو — Jenan PRO»:',
+    url,
+    '',
+    'طريقة التثبيت كأيقونة على جهازك:',
+    '• آيفون (Safari): افتح الرابط ← اضغط مشاركة ⬆️ ← إضافة إلى الصفحة الرئيسية.',
+    '• أندرويد / كمبيوتر (Chrome أو Edge): افتح الرابط ← اضغط «تثبيت التطبيق».',
+    'ثم أنشئ حسابك من «تسجيل موظف جديد» لبدء العمل فوراً.',
+  ].join('\n');
+  const waHref = `https://wa.me/?text=${encodeURIComponent(inviteText)}`;
+  const canNativeShare = typeof navigator.share === 'function';
+
+  sheet({
+    title: 'مشاركة رابط تحميل وتثبيت التطبيق',
+    body: `<div class="stack" style="gap:12px">
+      <div class="row" style="gap:12px;align-items:center;background:var(--aqua-50);padding:12px;border-radius:14px">
+        <img src="/icons/icon-192.png" alt="جنان برو" style="width:52px;height:52px;border-radius:14px;box-shadow:var(--shadow-1)">
+        <div class="grow" style="min-width:0">
+          <div style="font-weight:800;color:var(--navy-900)">شارك التطبيق مع فريقك ومن تريد</div>
+          <div class="xs muted">عند فتح الرابط يستطيع أي موظف تثبيته كأيقونة على الآيفون أو الأندرويد أو الكمبيوتر مباشرة</div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>رابط التطبيق المباشر</label>
+        <div class="row" style="gap:8px">
+          <input class="input ltr grow" id="sh-url" readonly value="${esc(url)}">
+          <button type="button" class="btn sm" id="sh-copy-link">${icon('copy', 'sm')} نسخ الرابط</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>رسالة الدعوة الجاهزة مع خطوات التثبيت</label>
+        <textarea class="input small" id="sh-msg" rows="6" readonly style="line-height:1.7">${esc(inviteText)}</textarea>
+      </div>
+
+      <div class="row wrap" style="gap:8px">
+        <a class="btn ok grow" href="${waHref}" target="_blank" rel="noopener">${icon('wa', 'sm')} إرسال عبر واتساب</a>
+        ${canNativeShare ? `<button type="button" class="btn grow" id="sh-native">${icon('share', 'sm')} مشاركة مباشرة</button>` : ''}
+        <button type="button" class="btn outline grow" id="sh-copy-msg">${icon('copy', 'sm')} نسخ الرسالة والرابط</button>
+      </div>
+    </div>`,
+    onMount: (sEl) => {
+      $('#sh-copy-link', sEl).onclick = () => {
+        navigator.clipboard?.writeText(url).then(() => toast('تم نسخ رابط التطبيق ✓')).catch(() => { $('#sh-url', sEl).select(); document.execCommand('copy'); toast('تم النسخ ✓'); });
+      };
+      $('#sh-copy-msg', sEl).onclick = () => {
+        navigator.clipboard?.writeText(inviteText).then(() => toast('تم نسخ رسالة الدعوة والرابط ✓')).catch(() => { $('#sh-msg', sEl).select(); document.execCommand('copy'); toast('تم النسخ ✓'); });
+      };
+      if ($('#sh-native', sEl)) {
+        $('#sh-native', sEl).onclick = async () => {
+          try { await navigator.share({ title: 'تطبيق جنان برو — Jenan PRO', text: inviteText, url }); } catch { /* cancelled */ }
+        };
+      }
     },
   });
 }
@@ -141,6 +205,9 @@ function renderLogin(mode = 'login', openModal = false) {
           <span class="pl-brand-sub">مرشدك الذكي في التسويق والمبيعات والحلول التمويلية</span>
         </div>
         <div class="row" style="gap:8px;align-items:center">
+          <button type="button" class="btn chrome sm" id="pl-share-btn" title="مشاركة رابط تحميل وتثبيت التطبيق">
+            ${icon('share', 'sm')} <span>مشاركة</span>
+          </button>
           <button type="button" class="btn chrome sm ${isStandalone() ? 'hidden' : ''}" id="pl-install-btn" title="تثبيت التطبيق كأيقونة على جهازك">
             ${icon('download', 'sm')} <span>تثبيت التطبيق</span>
           </button>
@@ -455,6 +522,7 @@ function renderLogin(mode = 'login', openModal = false) {
   $('#pl-open-auth').onclick = openAuth;
   if ($('#pl-install-btn')) $('#pl-install-btn').onclick = triggerAppInstall;
   if ($('#pl-install-cta')) $('#pl-install-cta').onclick = triggerAppInstall;
+  if ($('#pl-share-btn')) $('#pl-share-btn').onclick = openShareAppSheet;
   $('#pl-modal-close').onclick = closeAuth;
   modal.onclick = (e) => { if (e.target === modal) closeAuth(); };
 
@@ -805,6 +873,7 @@ function renderShell() {
         </form>
         <div class="top-secure" title="اتصال آمن ومشفّر">🔒 النظام آمن ومتصل</div>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
+        <button type="button" class="btn chrome sm" id="top-share" title="مشاركة رابط تحميل وتثبيت التطبيق">${icon('share', 'sm')} مشاركة</button>
         <button type="button" class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق كأيقونة على جهازك">${icon('download', 'sm')} تثبيت التطبيق</button>
         ${isAdmin ? `<button type="button" class="top-add-btn" id="top-add-deal">+ إضافة معاملة</button>` : ''}
         <button class="avatar" id="avatar-btn" title="${esc(state.me.full_name)}">${esc(state.me.full_name.trim()[0] || '؟')}</button>
@@ -821,6 +890,7 @@ function renderShell() {
   if ($('#side-user-btn')) $('#side-user-btn').onclick = () => go('#/more');
   if ($('#top-add-deal')) $('#top-add-deal').onclick = () => go('#/admin/deals');
   if ($('#top-install')) $('#top-install').onclick = triggerAppInstall;
+  if ($('#top-share')) $('#top-share').onclick = openShareAppSheet;
   if ($('#top-search-form')) {
     $('#top-search-form').onsubmit = (e) => {
       e.preventDefault();
