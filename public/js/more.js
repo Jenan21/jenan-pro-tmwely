@@ -581,11 +581,22 @@ export async function renderMyAnnouncements(el) {
 }
 
 export async function renderLetters(el) {
-  setTitle('مولّد الخطابات الذكي', 'جهّز خطابات التمويل والمستندات فوراً حسب قالبك المعتمد');
+  setTitle('مولّد الخطابات الذكي', 'جهّز خطابات طلب التمويل والعروض والمستندات فوراً للنسخ والطباعة PDF');
   const isAdmin = state.me.role === 'admin';
   const { rows: templates } = await api('/letters/templates');
   let activeId = templates[0]?.id || 0;
   const todayStr = new Date().toLocaleDateString('ar-SA-u-nu-latn', { year: 'numeric', month: 'long', day: 'numeric' });
+  const parseMoney = (v) => {
+    const n = Number(String(v || '').replace(/[,\s٬،]/g, '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const fmtMoney = (n) => (n > 0 ? Math.round(n).toLocaleString('en-US') : '');
+
+  let purposeRows = [
+    { reason: 'شراء بضاعة ومواد تشغيلية', amount: '' },
+    { reason: 'توسعة النشاط وتجهيز الفروع / المعدات', amount: '' },
+    { reason: 'تغطية رأس المال العامل والالتزامات التشغيلية', amount: '' },
+  ];
 
   el.innerHTML = `<div class="stack">
     <div class="spread wrap" style="gap:8px">
@@ -607,21 +618,66 @@ export async function renderLetters(el) {
           ${isAdmin && templates.length > 1 ? `<button type="button" class="iconbtn" id="lt-del-tpl" title="حذف القالب" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}
         </div>
       </div>
-      <div class="form-grid two">
-        <div class="field"><label>اسم المنشأة / الشركة</label><input class="input" id="lt-est" placeholder="مثلاً: شركة النخيل للمقاولات"></div>
+
+      <div class="form-grid three">
+        <div class="field"><label>توجيه الخطاب إلى (نوع الجهة)</label>
+          <select class="input" id="lt-ent-type">
+            <option value="شركة">شركة</option>
+            <option value="مصرف">مصرف</option>
+            <option value="بنك">بنك</option>
+          </select>
+        </div>
+        <div class="field"><label>اسم الجهة التمويلية</label><input class="input" id="lt-ent" placeholder="مثلاً: الراجحي / تأجير / إمكان"></div>
+        <div class="field"><label>نوع المنشأة</label>
+          <select class="input" id="lt-est-type">
+            <option value="مؤسسة">مؤسسة</option>
+            <option value="شركة">شركة</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-grid three">
+        <div class="field"><label>اسم المنشأة / الشركة</label><input class="input" id="lt-est" placeholder="مثلاً: النخيل للتجارة والمقاولات"></div>
+        <div class="field"><label>الرقم الموحد / السجل التجاري</label><input class="input ltr" id="lt-cr" placeholder="70xxxxxxxx"></div>
         <div class="field"><label>اسم المالك / المسؤول</label><input class="input" id="lt-owner" placeholder="مثلاً: أ. خالد السبيعي"></div>
       </div>
+
       <div class="form-grid two">
-        <div class="field"><label>رقم السجل التجاري</label><input class="input ltr" id="lt-cr" placeholder="1010xxxxxx"></div>
-        <div class="field"><label>الجهة التمويلية</label><input class="input" id="lt-ent" placeholder="مثلاً: مصرف الراجحي — نقاط بيع"></div>
+        <div class="field"><label>مبلغ التمويل المطلوب (ريال)</label><input class="input ltr" id="lt-amt" placeholder="1,000,000"></div>
+        <div class="field"><label>الغرض العام من التمويل</label><input class="input" id="lt-purpose" value="شراء بضاعة وتوسعة نشاط المنشأة" placeholder="مثلاً: شراء بضاعة / توسعة / معدات"></div>
       </div>
+
+      <div class="card flat stack" style="gap:10px;background:var(--aqua-50);border:1px solid var(--aqua-200)">
+        <div class="spread wrap" style="gap:8px">
+          <div style="font-weight:700;color:var(--navy-900)">جدول تفصيل الأسباب والأغراض (بحيث يصل الإجمالي لمبلغ التمويل)</div>
+          <button type="button" class="btn sm outline" id="lt-add-row">${icon('plus', 'sm')} إضافة بند</button>
+        </div>
+        <div id="lt-rows" class="stack" style="gap:8px"></div>
+        <div class="spread wrap" style="gap:8px;padding-top:6px;border-top:1px dashed var(--aqua-300)">
+          <div class="small" id="lt-sum-box">الإجمالي: <b>0</b> ريال</div>
+          <button type="button" class="btn ghost sm" id="lt-sync-amt">اعتماد الإجمالي كمبلغ التمويل</button>
+        </div>
+      </div>
+
       <div class="form-grid three">
-        <div class="field"><label>مبلغ التمويل (ريال)</label><input class="input ltr" id="lt-amt" placeholder="500,000"></div>
-        <div class="field"><label>مدة السداد</label><input class="input" id="lt-term" placeholder="36 شهراً"></div>
-        <div class="field"><label>القسط الشهري (ريال)</label><input class="input ltr" id="lt-inst" placeholder="18,055"></div>
+        <div class="field"><label>عدد الموظفين</label><input class="input ltr" id="lt-emp-cnt" placeholder="مثلاً: 12"></div>
+        <div class="field"><label>إجمالي رواتب الموظفين شهرياً (ريال)</label><input class="input ltr" id="lt-emp-sal" placeholder="مثلاً: 45,000"></div>
+        <div class="field"><label>راتب المالك الشهري (ريال)</label><input class="input ltr" id="lt-own-sal" placeholder="مثلاً: 15,000"></div>
       </div>
+
+      <div class="form-grid three">
+        <div class="field"><label>نسبة الربح السنوي التقريبية (%)</label><input class="input ltr" id="lt-profit-pct" placeholder="مثلاً: 25"></div>
+        <div class="field"><label>نسبة نقاط البيع من الحساب البنكي (%)</label><input class="input ltr" id="lt-pos-pct" placeholder="مثلاً: 70"></div>
+        <div class="field"><label>مدة السداد / القسط (لقوالب العروض)</label>
+          <div class="row" style="gap:6px">
+            <input class="input grow" id="lt-term" placeholder="36 شهراً">
+            <input class="input ltr grow" id="lt-inst" placeholder="القسط">
+          </div>
+        </div>
+      </div>
+
       <div class="field"><label>ملاحظات / مستندات إضافية (اختياري)</label>
-        <textarea class="input" id="lt-notes" style="min-height:68px" placeholder="أي تفاصيل إضافية أو قائمة مستندات ناقصة…"></textarea>
+        <textarea class="input" id="lt-notes" style="min-height:60px" placeholder="أي تفاصيل إضافية…"></textarea>
       </div>
     </section>
 
@@ -630,22 +686,96 @@ export async function renderLetters(el) {
         <h2>${icon('spark')} 2. معاينة الخطاب الجاهز</h2>
         <div class="row wrap" style="gap:6px">
           <button type="button" class="btn sm" id="lt-copy">${icon('copy', 'sm')} نسخ النص</button>
-          <button type="button" class="btn ok sm" id="lt-print">${icon('file', 'sm')} طباعة / حفظ PDF</button>
+          <button type="button" class="btn ok sm" id="lt-print">${icon('file', 'sm')} طباعة / حفظ PDF رسمي</button>
         </div>
       </div>
-      <textarea class="input" id="lt-preview" style="min-height:260px;line-height:1.9;font-size:.94rem;background:var(--silver-50)"></textarea>
+      <textarea class="input" id="lt-preview" style="min-height:320px;line-height:1.95;font-size:.94rem;background:var(--silver-50)"></textarea>
     </section>
   </div>`;
+
+  const computePurposeStats = () => {
+    const sum = purposeRows.reduce((acc, r) => acc + parseMoney(r.amount), 0);
+    const reqAmt = parseMoney($('#lt-amt', el).value);
+    const box = $('#lt-sum-box', el);
+    if (box) {
+      let status = '';
+      if (reqAmt > 0 && sum > 0) {
+        const diff = reqAmt - sum;
+        if (diff === 0) status = ' <span class="badge ok">✓ مطابق للمبلغ المطلوب</span>';
+        else if (diff > 0) status = ` <span class="badge warn">متبقي ${fmtMoney(diff)} ريال للوصول للمبلغ المطلوب</span>`;
+        else status = ` <span class="badge danger">يزيد بمقدار ${fmtMoney(Math.abs(diff))} ريال عن المبلغ المطلوب</span>`;
+      }
+      box.innerHTML = `إجمالي بنود الصرف: <b class="num">${fmtMoney(sum) || '0'}</b> ريال${status}`;
+    }
+    return { sum, reqAmt };
+  };
+
+  const buildPurposeTextTable = () => {
+    const { sum } = computePurposeStats();
+    const lines = purposeRows.map((r, i) => {
+      const reason = r.reason.trim() || '..............................';
+      const amtNum = parseMoney(r.amount);
+      const amtTxt = amtNum > 0 ? `${fmtMoney(amtNum)} ريال` : (r.amount.trim() || '................ ريال');
+      return `${i + 1}/ ${reason} — بمبلغ: ${amtTxt}`;
+    });
+    const totalNum = sum || parseMoney($('#lt-amt', el).value);
+    lines.push(`الإجمالي الكلي: ${totalNum > 0 ? `${fmtMoney(totalNum)} ريال سعودي` : '................ ريال سعودي'}`);
+    return lines.join('\n');
+  };
+
+  const buildPurposeHtmlTable = () => {
+    const { sum } = computePurposeStats();
+    const totalNum = sum || parseMoney($('#lt-amt', el).value);
+    return `<table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px">
+      <thead>
+        <tr style="background:#071a28;color:#fff">
+          <th style="border:1px solid #cbd5e1;padding:9px 10px;width:46px;text-align:center">#</th>
+          <th style="border:1px solid #cbd5e1;padding:9px 12px;text-align:right">الغرض / سبب التمويل</th>
+          <th style="border:1px solid #cbd5e1;padding:9px 12px;width:190px;text-align:center">المبلغ (ريال سعودي)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${purposeRows.map((r, i) => {
+          const amtNum = parseMoney(r.amount);
+          return `<tr>
+            <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:center;font-weight:700">${i + 1}</td>
+            <td style="border:1px solid #cbd5e1;padding:8px 12px">${esc(r.reason.trim() || '..............................')}</td>
+            <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:center;font-weight:600">${esc(amtNum > 0 ? fmtMoney(amtNum) + ' ريال' : (r.amount.trim() || '................'))}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+      <tfoot>
+        <tr style="background:#f1f5f9;font-weight:800">
+          <td colspan="2" style="border:1px solid #cbd5e1;padding:9px 12px;text-align:right">الإجمالي الكلي</td>
+          <td style="border:1px solid #cbd5e1;padding:9px 12px;text-align:center;color:#0284c7">${esc(totalNum > 0 ? fmtMoney(totalNum) + ' ريال' : '................')}</td>
+        </tr>
+      </tfoot>
+    </table>`;
+  };
 
   const renderPreview = () => {
     const tpl = templates.find((t) => String(t.id) === String($('#lt-sel', el).value)) || templates[0];
     if (!tpl) return;
+    const rawAmt = $('#lt-amt', el).value.trim();
+    const amtFormatted = parseMoney(rawAmt) > 0 ? fmtMoney(parseMoney(rawAmt)) : (rawAmt || '....................');
+    const rawEmpSal = $('#lt-emp-sal', el).value.trim();
+    const rawOwnSal = $('#lt-own-sal', el).value.trim();
     const map = {
+      '{{نوع_الجهة}}': $('#lt-ent-type', el).value || 'شركة',
+      '{{الجهة_التمويلية}}': $('#lt-ent', el).value.trim() || '....................',
+      '{{نوع_المنشأة}}': $('#lt-est-type', el).value || 'مؤسسة',
       '{{اسم_المنشأة}}': $('#lt-est', el).value.trim() || '....................',
       '{{اسم_المالك}}': $('#lt-owner', el).value.trim() || '....................',
       '{{السجل_التجاري}}': $('#lt-cr', el).value.trim() || '....................',
-      '{{الجهة_التمويلية}}': $('#lt-ent', el).value.trim() || '....................',
-      '{{المبلغ}}': $('#lt-amt', el).value.trim() || '....................',
+      '{{الرقم_الموحد}}': $('#lt-cr', el).value.trim() || '....................',
+      '{{المبلغ}}': amtFormatted,
+      '{{الغرض_العام}}': $('#lt-purpose', el).value.trim() || 'توسعة نشاط المنشأة وشراء بضاعة',
+      '{{جدول_الأغراض}}': buildPurposeTextTable(),
+      '{{عدد_الموظفين}}': $('#lt-emp-cnt', el).value.trim() || '......',
+      '{{إجمالي_الرواتب}}': parseMoney(rawEmpSal) > 0 ? fmtMoney(parseMoney(rawEmpSal)) : (rawEmpSal || '............'),
+      '{{راتب_المالك}}': parseMoney(rawOwnSal) > 0 ? fmtMoney(parseMoney(rawOwnSal)) : (rawOwnSal || '............'),
+      '{{نسبة_الربح_السنوي}}': $('#lt-profit-pct', el).value.trim() || '....',
+      '{{نسبة_نقاط_البيع}}': $('#lt-pos-pct', el).value.trim() || '....',
       '{{المدة}}': $('#lt-term', el).value.trim() || '....................',
       '{{القسط}}': $('#lt-inst', el).value.trim() || '....................',
       '{{ملاحظات}}': $('#lt-notes', el).value.trim() || '',
@@ -657,22 +787,60 @@ export async function renderLetters(el) {
     $('#lt-preview', el).value = out.replace(/\n{3,}/g, '\n\n').trim();
   };
 
+  const paintPurposeRows = () => {
+    const wrap = $('#lt-rows', el);
+    wrap.innerHTML = purposeRows.map((r, idx) => `
+      <div class="row wrap" style="gap:8px;align-items:center">
+        <span class="badge aqua" style="min-width:28px;text-align:center">${idx + 1}</span>
+        <input class="input grow" data-pr-reason="${idx}" value="${esc(r.reason)}" placeholder="السبب / الغرض رقم ${idx + 1}…">
+        <input class="input ltr" style="width:165px" data-pr-amt="${idx}" value="${esc(r.amount)}" placeholder="المبلغ (ريال)">
+        ${purposeRows.length > 1 ? `<button type="button" class="iconbtn" data-pr-del="${idx}" title="حذف البند" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}
+      </div>`).join('');
+    $$('[data-pr-reason]', wrap).forEach((inp) => {
+      inp.oninput = () => { purposeRows[Number(inp.dataset.prReason)].reason = inp.value; renderPreview(); };
+    });
+    $$('[data-pr-amt]', wrap).forEach((inp) => {
+      inp.oninput = () => { purposeRows[Number(inp.dataset.prAmt)].amount = inp.value; renderPreview(); };
+    });
+    $$('[data-pr-del]', wrap).forEach((b) => {
+      b.onclick = () => { purposeRows.splice(Number(b.dataset.prDel), 1); paintPurposeRows(); renderPreview(); };
+    });
+    computePurposeStats();
+  };
+
+  $('#lt-add-row', el).onclick = () => {
+    purposeRows.push({ reason: '', amount: '' });
+    paintPurposeRows();
+    renderPreview();
+  };
+  $('#lt-sync-amt', el).onclick = () => {
+    const { sum } = computePurposeStats();
+    if (!sum) return toast('أدخل مبالغ البنود أولاً', 'err');
+    $('#lt-amt', el).value = fmtMoney(sum);
+    renderPreview();
+    toast('تم اعتماد الإجمالي كمبلغ التمويل ✓');
+  };
+
   $('#lt-back', el).onclick = () => go('#/more');
-  ['#lt-sel', '#lt-est', '#lt-owner', '#lt-cr', '#lt-ent', '#lt-amt', '#lt-term', '#lt-inst', '#lt-notes'].forEach((id) => {
+  ['#lt-sel', '#lt-ent-type', '#lt-ent', '#lt-est-type', '#lt-est', '#lt-owner', '#lt-cr', '#lt-amt', '#lt-purpose', '#lt-emp-cnt', '#lt-emp-sal', '#lt-own-sal', '#lt-profit-pct', '#lt-pos-pct', '#lt-term', '#lt-inst', '#lt-notes'].forEach((id) => {
     $(id, el).oninput = renderPreview;
     $(id, el).onchange = renderPreview;
   });
   $('#lt-copy', el).onclick = () => copyText($('#lt-preview', el).value);
   $('#lt-print', el).onclick = () => {
     const txt = $('#lt-preview', el).value;
-    const w = window.open('', '_blank', 'width=800,height=900');
+    const purposeText = buildPurposeTextTable();
+    const htmlBody = txt.includes(purposeText)
+      ? txt.split(purposeText).map((part) => `<div style="white-space:pre-wrap">${esc(part)}</div>`).join(buildPurposeHtmlTable())
+      : `<pre>${esc(txt)}</pre>`;
+    const w = window.open('', '_blank', 'width=850,height=950');
     if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
-    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب — جنان برو</title>
+    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب طلب تمويل — جنان برو</title>
       <style>body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;padding:40px 48px;color:#0f172a;line-height:2;font-size:15px}
       .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #071a28;padding-bottom:14px;margin-bottom:28px}
       .hdr img{height:46px}pre{white-space:pre-wrap;font-family:inherit;margin:0}</style></head>
       <body><div class="hdr"><img src="${LOGO_SRC}" alt="جنان برو"><div><b>جنان برو للاستشارات التمويلية</b><div style="font-size:12px;color:#64748b">${esc(todayStr)}</div></div></div>
-      <pre>${esc(txt)}</pre><script>window.onload=()=>window.print();</script></body></html>`);
+      ${htmlBody}<script>window.onload=()=>window.print();</script></body></html>`);
     w.document.close();
   };
   if ($('#lt-del-tpl', el)) {
@@ -686,10 +854,10 @@ export async function renderLetters(el) {
       title: 'حفظ قالب خطاب جديد (يُستخدم تلقائياً دائماً)',
       wide: true,
       body: `<form class="stack" id="nt-form">
-        <p class="xs muted">أضف نص خطابك المعتمد مرة واحدة واستخدم المتغيرات الذكية مثل: <code>{{اسم_المنشأة}}</code>، <code>{{اسم_المالك}}</code>، <code>{{السجل_التجاري}}</code>، <code>{{الجهة_التمويلية}}</code>، <code>{{المبلغ}}</code>، <code>{{المدة}}</code>، <code>{{القسط}}</code>، <code>{{التاريخ}}</code>، <code>{{اسم_الموظف}}</code>.</p>
+        <p class="xs muted">استخدم المتغيرات الذكية: <code>{{نوع_الجهة}}</code>، <code>{{الجهة_التمويلية}}</code>، <code>{{نوع_المنشأة}}</code>، <code>{{اسم_المنشأة}}</code>، <code>{{الرقم_الموحد}}</code>، <code>{{اسم_المالك}}</code>، <code>{{المبلغ}}</code>، <code>{{الغرض_العام}}</code>، <code>{{جدول_الأغراض}}</code>، <code>{{عدد_الموظفين}}</code>، <code>{{إجمالي_الرواتب}}</code>، <code>{{راتب_المالك}}</code>، <code>{{نسبة_الربح_السنوي}}</code>، <code>{{نسبة_نقاط_البيع}}</code>، <code>{{التاريخ}}</code>.</p>
         <div class="form-grid two">
-          <div class="field"><label>اسم القالب *</label><input class="input" id="nt-title" required placeholder="مثلاً: خطاب عرض تمويل الراجحي"></div>
-          <div class="field"><label>التصنيف</label><input class="input" id="nt-cat" value="عرض تمويل"></div>
+          <div class="field"><label>اسم القالب *</label><input class="input" id="nt-title" required placeholder="مثلاً: خطاب طلب تمويل الراجحي"></div>
+          <div class="field"><label>التصنيف</label><input class="input" id="nt-cat" value="طلب تمويل"></div>
         </div>
         <div class="field"><label>نص الخطاب *</label>
           <textarea class="input" id="nt-body" style="min-height:190px" required placeholder="الصق خطابك هنا…"></textarea>
@@ -707,5 +875,6 @@ export async function renderLetters(el) {
       },
     });
   };
+  paintPurposeRows();
   renderPreview();
 }

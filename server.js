@@ -1728,7 +1728,12 @@ if (!process.env.VERCEL) {
 }
 
 // ---------- مولّد الخطابات الذكي ----------
+const FORMAL_FINANCING_LETTER_TITLE = 'خطاب طلب تمويل رسمي لجهة تمويلية (مع جدول الأغراض والبيانات المالية)';
+const FORMAL_FINANCING_LETTER_BODY = 'السادة / {{نوع_الجهة}} {{الجهة_التمويلية}} المحترمين\nالسلام عليكم ورحمة الله وبركاته،،\n\nنحن {{نوع_المنشأة}} {{اسم_المنشأة}}، الرقم الموحد ({{الرقم_الموحد}})، نرغب في الحصول على تمويل بمبلغ ({{المبلغ}}) ريال سعودي، وذلك لغرض {{الغرض_العام}}، وفق التفصيل الموضح أدناه:\n\n{{جدول_الأغراض}}\n\nعلماً بأن عدد الموظفين لدى المنشأة ({{عدد_الموظفين}}) موظف، وإجمالي رواتبهم الشهرية ({{إجمالي_الرواتب}}) ريال سعودي، كما يتقاضى المالك راتباً شهرياً بمبلغ ({{راتب_المالك}}) ريال سعودي.\nونفيدكم بأن نسبة الربح السنوي للمنشأة تقارب ({{نسبة_الربح_السنوي}}%)، ونسبة إجمالي عمليات نقاط البيع (POS) من إجمالي عمليات الحساب البنكي تقارب ({{نسبة_نقاط_البيع}}%).\n{{ملاحظات}}\n\nوتفضلوا بقبول فائق الاحترام والتقدير،،\n\nمقدمه / {{اسم_المالك}}\n{{نوع_المنشأة}} {{اسم_المنشأة}}\nالتاريخ: {{التاريخ}}';
 app.get('/api/letters/templates', auth, (req, res) => {
+  if (!q.get('SELECT id FROM letter_templates WHERE title = ? LIMIT 1', FORMAL_FINANCING_LETTER_TITLE)) {
+    q.run('INSERT INTO letter_templates(title, category, body) VALUES(?, ?, ?)', FORMAL_FINANCING_LETTER_TITLE, 'طلب تمويل', FORMAL_FINANCING_LETTER_BODY);
+  }
   res.json({ rows: q.all('SELECT * FROM letter_templates ORDER BY id DESC') });
 });
 app.post('/api/letters/templates', auth, wrap((req, res) => {
