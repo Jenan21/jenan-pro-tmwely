@@ -226,6 +226,16 @@ export async function renderAdminDeals(el) {
         <div class="field"><label>نوع التمويل / النشاط</label><input class="input" id="dl-type" placeholder="نقاط بيع، إقرارات، مؤسسات، مقاولات…"></div>
       </div>
       <div class="field"><label>معلومات إضافية للموظف</label><textarea class="input" id="dl-notes" style="min-height:60px" placeholder="أي تفاصيل أولية عن المنشأة أو طلب العميل…"></textarea></div>
+      <div class="card flat stack" style="gap:8px;background:var(--aqua-50);border:1px dashed var(--aqua-400)">
+        <div class="spread wrap" style="gap:8px">
+          <div style="font-weight:700;font-size:.88rem;color:var(--navy-900)">📎 مرفقات المعاملة (إن وجدت — تذهب مباشرة مع الطلب للموظف)</div>
+          <label class="btn outline sm" style="cursor:pointer">
+            ${icon('download', 'sm')} اختيار ملفات (PDF / صور / Word / Excel)
+            <input type="file" id="dl-files" class="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt">
+          </label>
+        </div>
+        <div id="dl-files-list" class="row wrap" style="gap:6px"><span class="xs muted">لم يتم إرفاق ملفات بعد (اختياري).</span></div>
+      </div>
       <button class="pl-submit-btn" type="submit" id="dl-submit">⚡ اختيار موظف عشوائياً وعادلاً وإرسال المعاملة</button>
     </form>
 
@@ -400,17 +410,66 @@ export async function renderAdminDeals(el) {
   $$('#dl-tabs button', el).forEach((b) => {
     b.onclick = () => { filter = b.dataset.f; $$('#dl-tabs button', el).forEach((x) => x.classList.toggle('on', x === b)); paint(); };
   });
+  let pendingFiles = [];
+  const paintPendingFiles = () => {
+    const box = $('#dl-files-list', el);
+    if (!box) return;
+    if (!pendingFiles.length) {
+      box.innerHTML = '<span class="xs muted">لم يتم إرفاق ملفات بعد (اختياري).</span>';
+      return;
+    }
+    box.innerHTML = pendingFiles.map((f, i) => `
+      <span class="badge aqua" style="gap:6px;padding:5px 10px">
+        ${icon('file', 'sm')} ${esc(f.name)} (${Math.max(1, Math.round(f.size / 1024))} KB)
+        <button type="button" data-rm-pf="${i}" style="border:0;background:none;color:var(--danger);cursor:pointer;font-weight:800;padding:0 2px">✕</button>
+      </span>`).join('');
+    $$('[data-rm-pf]', box).forEach((b) => {
+      b.onclick = () => { pendingFiles.splice(Number(b.dataset.rmPf), 1); paintPendingFiles(); };
+    });
+  };
+  if ($('#dl-files', el)) {
+    $('#dl-files', el).onchange = (e) => {
+      const picked = [...(e.target.files || [])];
+      for (const f of picked) {
+        if (f.size > 10 * 1024 * 1024) { toast(`الملف "${f.name}" أكبر من 10 ميجابايت`, 'err'); continue; }
+        pendingFiles.push(f);
+      }
+      e.target.value = '';
+      paintPendingFiles();
+    };
+  }
+  const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('تعذر قراءة الملف'));
+    r.readAsDataURL(file);
+  });
   $('#ad-dl-form', el).onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('#dl-submit', el); btn.disabled = true;
+    const origTxt = btn.textContent;
     try {
       const r = await api('/admin/deals', {
         method: 'POST',
-        body: { phone: $('#dl-phone', el).value, company: $('#dl-comp', el).value, client_name: $('#dl-name', el).value, financing_type: $('#dl-type', el).value, admin_notes: $('#dl-notes', el).value },
+        body: {
+          phone: $('#dl-phone', el).value, company: $('#dl-comp', el).value, client_name: $('#dl-name', el).value,
+          financing_type: $('#dl-type', el).value, admin_notes: $('#dl-notes', el).value, files_count: pendingFiles.length,
+        },
       });
-      toast(`تم اختيار "${r.chosen.full_name}" عشوائياً وبشكل عادل وإرسال المعاملة له فوراً!`);
+      let uploaded = 0;
+      for (let i = 0; i < pendingFiles.length; i++) {
+        const f = pendingFiles[i];
+        btn.textContent = `جارٍ رفع المرفق ${i + 1} من ${pendingFiles.length}…`;
+        try {
+          const dataUrl = await readFileAsDataUrl(f);
+          await api(`/deals/${r.deal.id}/files`, { method: 'POST', body: { name: f.name, mime: f.type, data: dataUrl } });
+          uploaded++;
+        } catch (upErr) { toast(`تعذر رفع ${f.name}: ${upErr.message}`, 'err'); }
+      }
+      pendingFiles = [];
+      toast(`تم اختيار "${r.chosen.full_name}" عشوائياً وإرسال المعاملة${uploaded ? ` مع (${uploaded}) مرفق` : ''} له فوراً!`);
       renderAdminDeals(el);
-    } catch (err) { fail(err); btn.disabled = false; }
+    } catch (err) { fail(err); btn.disabled = false; btn.textContent = origTxt; }
   };
   paint();
 }
@@ -432,6 +491,29 @@ export async function renderDealDetail(el, id) {
         ${isAdmin ? `<button class="btn ghost sm" id="dd-del" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}
       </div>
     </div>
+
+    ${d.status === 'in_progress' && !d.details?.eval_result && d.details?.eval_deadline_at ? `
+      <div class="banner" id="dd-eval-banner" style="background:var(--warn-50,#fffbeb);border:1.5px solid var(--warn,#f59e0b);color:#92400e;align-items:center;flex-wrap:wrap;gap:10px">
+        ${icon('clock', 'sm')}
+        <div class="grow" style="min-width:220px">
+          <b>⏱️ مهلة التقييم الأولي (ساعة واحدة):</b> يجب الرد الآن — هل المنشأة مناسبة ومؤهلة للتمويل أم لا؟
+          <div class="xs" style="margin-top:3px">العد التنازلي: <b class="num" id="dd-eval-timer" style="font-size:.95rem">--:--</b></div>
+        </div>
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn ok sm" id="dd-eval-yes">${icon('check', 'sm')} مناسبة ومؤهلة</button>
+          <button type="button" class="btn danger sm" id="dd-eval-no">${icon('x', 'sm')} غير مؤهلة</button>
+        </div>
+      </div>` : ''}
+
+    ${d.details?.eval_result ? `
+      <div class="banner" style="background:${d.details.eval_result === 'eligible' ? 'var(--ok-50,#ecfdf5)' : 'var(--danger-50)'};color:${d.details.eval_result === 'eligible' ? '#065f46' : 'var(--danger)'};align-items:flex-start">
+        ${icon(d.details.eval_result === 'eligible' ? 'check' : 'alert', 'sm')}
+        <div class="grow">
+          <b>تقييم الأهلية الأولي (${d.details.eval_within_hour ? 'خلال الساعة ✓' : 'بعد انتهاء الساعة ⚠️'}):</b>
+          ${d.details.eval_result === 'eligible' ? 'المنشأة مناسبة ومؤهلة للتمويل ✓' : `غير مؤهلة — ${esc(d.details.eval_reason || '')}`}
+          <div class="xs muted" style="margin-top:3px">${esc(d.details.eval_by || '')} · ${fmtDT(d.details.eval_at)}</div>
+        </div>
+      </div>` : ''}
 
     ${d.details?.admin_missing_docs && (d.details.admin_missing_docs.docs?.length || d.details.admin_missing_docs.note) ? `
       <div class="banner" style="background:var(--danger-50);color:var(--danger);align-items:flex-start">
@@ -607,7 +689,71 @@ export async function renderDealDetail(el, id) {
   $('#dd-back', el).onclick = () => go(isAdmin ? '#/admin/deals' : '#/deals');
   if ($('#dd-accept', el)) {
     $('#dd-accept', el).onclick = async () => {
-      try { await api(`/deals/${d.id}/accept`, { method: 'POST' }); toast('تم الاستلام — بدأت مهلة 10 أيام! سجّل بيانات المعاملة الآن'); renderDealDetail(el, id); } catch (e) { fail(e); }
+      try {
+        await api(`/deals/${d.id}/accept`, { method: 'POST' });
+        sheet({
+          title: '⏱️ تنبيه مهم: الرد خلال ساعة واحدة!',
+          body: `<div class="stack" style="gap:12px;text-align:center">
+            <div class="badge danger" style="align-self:center;font-size:.95rem;padding:6px 14px">بدأ العد التنازلي الآن (ساعة واحدة للتقييم + 10 أيام للإنجاز)</div>
+            <p style="font-size:1.05rem;line-height:1.85;font-weight:600;color:var(--navy-900)">تم استلام المعاملة بنجاح! يجب عليك فحص بيانات المنشأة ومرفقاتها والرد خلال <b>ساعة واحدة فقط</b>: هل المنشأة مناسبة ومؤهلة للتمويل أم لا؟</p>
+            <button type="button" class="btn lg block" id="acc-ok">${icon('check')} فهمت — ابدأ الفحص الآن</button>
+          </div>`,
+          onMount: (sEl, close) => { $('#acc-ok', sEl).onclick = () => { close(); renderDealDetail(el, id); }; },
+        });
+      } catch (e) { fail(e); }
+    };
+  }
+  if ($('#dd-eval-timer', el) && d.details?.eval_deadline_at) {
+    const endMs = new Date(d.details.eval_deadline_at).getTime();
+    const timerEl = $('#dd-eval-timer', el);
+    const bannerEl = $('#dd-eval-banner', el);
+    const tick = () => {
+      if (!document.body.contains(timerEl)) return clearInterval(iv);
+      const left = Math.floor((endMs - Date.now()) / 1000);
+      if (left <= 0) {
+        timerEl.textContent = 'انتهت الساعة — يرجى الرد فوراً!';
+        if (bannerEl) { bannerEl.style.background = 'var(--danger-50)'; bannerEl.style.color = 'var(--danger)'; bannerEl.style.borderColor = 'var(--danger)'; }
+        return;
+      }
+      const m = String(Math.floor(left / 60)).padStart(2, '0');
+      const s = String(left % 60).padStart(2, '0');
+      timerEl.textContent = `${m}:${s} دقيقة`;
+    };
+    tick();
+    const iv = setInterval(tick, 1000);
+  }
+  if ($('#dd-eval-yes', el)) {
+    $('#dd-eval-yes', el).onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        await api(`/deals/${d.id}/evaluate`, { method: 'POST', body: { eligible: true, reason: 'المنشأة مناسبة ومؤهلة للتمويل' } });
+        toast('تم توثيق الرد: المنشأة مناسبة ومؤهلة ✓');
+        renderDealDetail(el, id);
+      } catch (err) { fail(err); e.currentTarget.disabled = false; }
+    };
+  }
+  if ($('#dd-eval-no', el)) {
+    $('#dd-eval-no', el).onclick = () => {
+      sheet({
+        title: 'توضيح سبب عدم الأهلية',
+        body: `<form class="stack" id="ev-no-form">
+          <div class="field"><label>اذكر سبب عدم أهلية المنشأة *</label>
+            <textarea class="input" id="ev-no-reason" required placeholder="مثلاً: عمر السجل أقل من المطلوب، تعثرات قائمة، لا توجد نقاط بيع أو إيرادات كافية…"></textarea>
+          </div>
+          <button class="btn danger lg block" type="submit">${icon('check')} حفظ وإرسال التقييم للمدير</button>
+        </form>`,
+        onMount: (sEl, close) => {
+          $('#ev-no-form', sEl).onsubmit = async (e) => {
+            e.preventDefault();
+            try {
+              await api(`/deals/${d.id}/evaluate`, { method: 'POST', body: { eligible: false, reason: $('#ev-no-reason', sEl).value.trim() } });
+              toast('تم تسجيل عدم الأهلية وإبلاغ الإدارة');
+              close();
+              renderDealDetail(el, id);
+            } catch (err) { fail(err); }
+          };
+        },
+      });
     };
   }
   // قائمة التحقق من المستندات (تُحفظ تلقائياً مع المعاملة وتنتقل عند التحويل)

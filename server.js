@@ -1412,15 +1412,51 @@ app.post('/api/deals/:id/accept', auth, wrap((req, res) => {
       req.user.id, d.client_name || d.company || d.phone, d.phone, d.company || null, d.city || null, d.admin_notes || null, req.user.id);
     contactId = cr.lastInsertRowid;
   }
-  q.run("UPDATE deals SET status = 'in_progress', accepted_at = ?, deadline_at = ?, contact_id = ? WHERE id = ?", at, deadline, contactId, d.id);
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  const evalDeadline = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  details.eval_deadline_at = evalDeadline;
+  q.run("UPDATE deals SET status = 'in_progress', accepted_at = ?, deadline_at = ?, contact_id = ?, details_json = ? WHERE id = ?", at, deadline, contactId, JSON.stringify(details), d.id);
   recordEstablishment({
     name: d.company || d.client_name || d.phone, owner_name: d.company ? d.client_name : null,
     phone: d.phone && d.phone !== '—' ? d.phone : null, city: d.city, source: 'deal',
     contact_id: contactId, deal_id: d.id, registered_by: req.user.id,
   });
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    d.id, req.user.id, 'accepted', `تم الاستلام بواسطة ${req.user.full_name} — بدأت مهلة ${sla} أيام`);
-  logActivity(req.user.id, 'deal_accept', `استلام معاملة: ${Deals.dealLabel(d)} (مهلة ${sla} أيام)`);
+    d.id, req.user.id, 'accepted', `تم الاستلام بواسطة ${req.user.full_name} — بدأت مهلة ${sla} أيام + مهلة الرد على الأهلية خلال ساعة واحدة`);
+  logActivity(req.user.id, 'deal_accept', `استلام معاملة: ${Deals.dealLabel(d)} (مهلة ${sla} أيام + تقييم خلال ساعة)`);
+  const evalTimeAr = new Intl.DateTimeFormat('ar-SA', { timeZone: getSettings().timezone || 'Asia/Riyadh', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(evalDeadline));
+  Deals.notifyEmployee(
+    req.user.id,
+    `⏱️ تنبيه عاجل: الرد خلال ساعة واحدة — ${Deals.dealLabel(d)}`,
+    `تم استلام المعاملة وبدأ العد التنازلي الآن!\nيجب عليك فحص المنشأة ومرفقاتها والرد خلال ساعة واحدة فقط (قبل ${evalTimeAr}):\nهل المنشأة مناسبة ومؤهلة للتمويل أم لا؟`,
+    'urgent',
+    pushAnnouncement,
+    d.created_by || null,
+  );
+  res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)), eval_deadline_at: evalDeadline });
+}));
+app.post('/api/deals/:id/evaluate', auth, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const eligible = req.body?.eligible === true || req.body?.eligible === 'true';
+  const reason = String(req.body?.reason || '').trim();
+  if (!eligible && !reason) return bad(res, 'يرجى كتابة سبب عدم الأهلية');
+  const at = nowIso();
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  const withinHour = details.eval_deadline_at ? Date.now() <= new Date(details.eval_deadline_at).getTime() : true;
+  details.eval_result = eligible ? 'eligible' : 'not_eligible';
+  details.eval_reason = reason || (eligible ? 'المنشأة مناسبة ومؤهلة للتمويل' : '');
+  details.eval_at = at;
+  details.eval_by = req.user.full_name;
+  details.eval_within_hour = withinHour;
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  const verdictTxt = eligible ? 'مناسبة ومؤهلة للتمويل ✓' : `غير مؤهلة (${reason})`;
+  const slaTag = withinHour ? 'خلال الساعة' : 'بعد انتهاء مهلة الساعة';
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'evaluated', `تقييم الأهلية الأولي (${slaTag}): ${verdictTxt}`);
+  logActivity(req.user.id, 'deal_evaluate', `تقييم أهلية معاملة ${Deals.dealLabel(d)}: ${verdictTxt} (${slaTag})`);
   res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
 }));
 app.put('/api/deals/:id', auth, wrap((req, res) => {
@@ -1678,10 +1714,11 @@ app.post('/api/admin/deals', admin, wrap((req, res) => {
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
     deal.id, req.user.id, 'assigned', `توزيع عشوائي عادل إلى ${chosen.full_name} (عبئه الحالي: ${chosen.active_load})`);
   logActivity(req.user.id, 'deal_assign', `توزيع معاملة (${label}) عشوائياً وعادلاً إلى ${chosen.full_name}`);
+  const filesCount = Number(b.files_count) || 0;
   Deals.notifyEmployee(
     chosen.id,
     `معاملة جديدة مسندة إليك`,
-    `تم اختيارك لاستلام معاملة جديدة:\n• ${label}${phone ? `\n• الجوال: ${phone}` : ''}${b.admin_notes ? `\n• ملاحظة: ${b.admin_notes}` : ''}\n\nادخل على قسم "المعاملات" واضغط "تم الاستلام" وسجّل بيانات المعاملة ليبدأ العد التنازلي (10 أيام).`,
+    `تم اختيارك لاستلام معاملة جديدة:\n• ${label}${phone ? `\n• الجوال: ${phone}` : ''}${filesCount ? `\n• المرفقات المرفوعة مع الطلب: ${filesCount} ملف` : ''}${b.admin_notes ? `\n• ملاحظة: ${b.admin_notes}` : ''}\n\nادخل على قسم "المعاملات" واضغط "تم الاستلام" ليبدأ العد التنازلي (10 أيام) — وتذكّر: يجب عليك الرد خلال ساعة واحدة من الاستلام هل المنشأة مناسبة ومؤهلة أم لا!`,
     'urgent',
     pushAnnouncement,
     req.user.id,
