@@ -810,11 +810,28 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
   const attBase = Math.min(15, Math.round((presentDays / workDaysRef) * 15));
   const attScore = Math.max(0, attBase - lateDays * 2 - earlyDays * 2);
 
-  // 5. التواصل وإضافة المنشآت والوسطاء والعروض (15 نقطة)
+  // 5. التواصل الموثّق بصورة مع العملاء والوسطاء (السابقين والجدد) وحداثة آخر تواصل (15 نقطة)
   const touches = q.get('SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND created_at >= ?', userId, sinceIso).n;
+  const verifiedTouches = q.get("SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND created_at >= ? AND proof_file IS NOT NULL AND proof_file != ''", userId, sinceIso).n;
+  const brokerTouches = q.get("SELECT COUNT(*) n FROM interactions i JOIN contacts c ON c.id = i.contact_id WHERE i.user_id = ? AND i.created_at >= ? AND c.type = 'broker'", userId, sinceIso).n;
   const offers = q.get("SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND type = 'offer' AND created_at >= ?", userId, sinceIso).n;
   const newContacts = q.get('SELECT COUNT(*) n FROM contacts WHERE owner_id = ? AND created_at >= ?', userId, sinceIso).n;
-  const commScore = Math.min(15, Math.round(Math.min(7, (touches / Math.max(1, (s.daily_call_target || 15) * 3)) * 7) + Math.min(5, newContacts * 1.1) + Math.min(3, offers * 1.2)));
+  const allOwned = q.all("SELECT type, last_contact_at, created_at FROM contacts WHERE owner_id = ? AND archived = 0 AND status NOT IN ('funded','rejected','lost','inactive')", userId);
+  const bDays = Number(s.broker_followup_days) || 3;
+  const cDays = Number(s.client_followup_days) || 2;
+  let staleBrokers = 0, staleClients = 0;
+  for (const c of allOwned) {
+    const gap = daysBetween(c.last_contact_at || c.created_at, tz);
+    if (c.type === 'broker' && gap >= bDays) staleBrokers++;
+    else if (c.type !== 'broker' && gap >= cDays) staleClients++;
+  }
+  const effectiveTouches = verifiedTouches + Math.floor((touches - verifiedTouches) * 0.4);
+  const rawComm = Math.min(7, (effectiveTouches / Math.max(1, (s.daily_call_target || 15) * 2)) * 7)
+    + Math.min(4, newContacts * 1.0)
+    + Math.min(2, brokerTouches * 0.8)
+    + Math.min(2, offers * 1.0);
+  const stalePenalty = Math.min(5, staleBrokers * 1.5 + staleClients * 0.7);
+  const commScore = Math.max(0, Math.min(15, Math.round(rawComm - stalePenalty)));
 
   // 6. التقارير اليومية (15 نقطة)
   const reportsCount = q.get('SELECT COUNT(*) n FROM reports WHERE user_id = ? AND date BETWEEN ? AND ?', userId, fromDate, today).n;
@@ -838,8 +855,8 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
   else if (evalLate > 0) weaknesses.push(`تأخر في الرد على الأهلية خلال ساعة (${evalLate} مرة)`);
   if (attScore >= 12) strengths.push(`انضباط ممتاز في الحضور (${presentDays} يوم)`);
   else weaknesses.push(`الحضور والتأخير يحتاج تحسناً (حضور ${presentDays} يوم · تأخير ${lateDays})`);
-  if (commScore >= 11) strengths.push(`نشاط عالٍ في التواصل وإضافة المنشآت (${touches} تواصل · ${newContacts} منشأة/جهة)`);
-  else weaknesses.push(`ضعف في التواصل اليومي وإضافة المنشآت (${touches} تواصل فقط)`);
+  if (commScore >= 11) strengths.push(`تواصل منتظم وموثّق بصور الاتصال (${verifiedTouches} موثّق · ${brokerTouches} تواصل وسطاء · ${newContacts} جديد)`);
+  else weaknesses.push(`التواصل ومتابعة العملاء/الوسطاء يحتاج تحسناً (موثّق بصورة: ${verifiedTouches}/${touches}${staleBrokers ? ` · وسطاء متأخرون: ${staleBrokers}` : ''}${staleClients ? ` · عملاء متأخرون: ${staleClients}` : ''})`);
   if (repScore >= 11) strengths.push(`التزام برفع التقارير اليومية (${reportsCount} تقرير)`);
   else weaknesses.push(`قلة رفع التقارير اليومية (${reportsCount} تقرير خلال ${days} يوماً)`);
 
@@ -852,7 +869,7 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
       quality: { score: qualityScore, max: 15, successful: successfulCount, rejected: rejectedCount, incomplete: incompleteCount, successRate },
       evalSpeed: { score: evalScore, max: 10, onTime: evalOnTime, total: evalTotal },
       attendance: { score: attScore, max: 15, presentDays, lateDays, earlyDays },
-      communication: { score: commScore, max: 15, touches, newContacts, offers },
+      communication: { score: commScore, max: 15, touches, verifiedTouches, brokerTouches, newContacts, offers, staleBrokers, staleClients },
       reports: { score: repScore, max: 15, count: reportsCount },
       discipline: { score: disciplineScore, max: 10, tasksDone, annRead },
     },
@@ -886,7 +903,7 @@ function buildEmployeeSupervisorReport(emp, today, s) {
     `  2) نتائج وجودة الطلبات: ${b.quality.score}/${b.quality.max} (ناجحة: ${b.quality.successful} · مرفوضة: ${b.quality.rejected} · ناقصة: ${b.quality.incomplete}${b.quality.successRate !== null ? ` · نسبة النجاح: ${b.quality.successRate}%` : ''})`,
     `  3) سرعة الرد على الأهلية خلال ساعة: ${b.evalSpeed.score}/${b.evalSpeed.max}`,
     `  4) الحضور والانضباط: ${b.attendance.score}/${b.attendance.max} (حضور: ${b.attendance.presentDays} يوم · تأخير: ${b.attendance.lateDays})`,
-    `  5) التواصل والمنشآت والعروض: ${b.communication.score}/${b.communication.max} (${b.communication.touches} تواصل · ${b.communication.newContacts} جهة)`,
+    `  5) التواصل الموثّق (عملاء ووسطاء سابقين وجدد): ${b.communication.score}/${b.communication.max} (موثّق بصورة: ${b.communication.verifiedTouches}/${b.communication.touches} · وسطاء: ${b.communication.brokerTouches} · جدد: ${b.communication.newContacts}${b.communication.staleBrokers || b.communication.staleClients ? ` · متأخر عن متابعة: ${b.communication.staleBrokers} وسيط و${b.communication.staleClients} عميل` : ''})`,
     `  6) التقارير اليومية: ${b.reports.score}/${b.reports.max} (${b.reports.count} تقرير)`,
     `  7) المهام والاطلاع على التعاميم: ${b.discipline.score}/${b.discipline.max}`,
     `• حالة اليوم: ${attLine} · التقرير اليومي: ${rep ? 'تم الرفع ✓' : 'لم يُرفع بعد'} · معاملات جارية: ${prog.length + pend.length}`,
