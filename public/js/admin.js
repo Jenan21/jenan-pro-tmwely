@@ -1265,9 +1265,12 @@ export async function renderAnnouncements(el) {
         <p class="small" style="white-space:pre-wrap">${esc(a.body)}</p>
         <div class="spread xs muted">
           <span>${fmtDT(a.created_at)}</span>
-          <span class="badge ${a.readers.length >= a.target_count && a.target_count > 0 ? 'ok' : ''}">اطّلع عليه: ${a.readers.length} / ${a.target_count}</span>
+          <span class="badge ${a.readers.length >= a.target_count && a.target_count > 0 ? 'ok' : 'warn'}">اطّلع عليه: ${a.readers.length} / ${a.target_count}</span>
         </div>
-        ${a.readers.length ? `<div class="xs muted">قرأه: ${a.readers.map((r) => `${esc(r.full_name)} (${fmtTime(r.read_at)})`).join(' · ')}</div>` : ''}
+        <div class="row wrap" style="gap:6px;padding-top:6px;border-top:1px dashed var(--silver-200)">
+          ${a.readers.map((r) => `<span class="badge ok">${icon('check', 'sm')} تم الاطلاع · ${esc(r.full_name)} (${fmtTime(r.read_at)})</span>`).join('')}
+          ${(a.unread_users || []).map((u) => `<span class="badge danger">⏳ لم يطّلع بعد · ${esc(u.full_name)}</span>`).join('')}
+        </div>
       </section>`).join('') : `<div class="card">${empty('bell', 'لم ترسل أي تعميم بعد', 'أرسل أول تعميم وسيظهر فوراً على شاشة الموظفين')}</div>`}
   </div>`;
 

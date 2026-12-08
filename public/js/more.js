@@ -562,22 +562,37 @@ export async function renderInstall(el) {
 }
 
 export async function renderMyAnnouncements(el) {
-  setTitle('التعاميم والتوجيهات', 'الرسائل المرسلة لك من الإدارة');
+  setTitle('التعاميم والتوجيهات', 'الرسائل المرسلة لك من الإدارة وسجل الاطلاع');
   const { rows } = await api('/announcements');
   el.innerHTML = `<div class="stack">
     <button class="btn ghost sm" style="align-self:flex-start" id="ma2-back">${icon('right', 'sm')} رجوع</button>
     ${rows.length ? rows.map((a) => `
-      <section class="card stack" style="gap:6px">
-        <div class="row wrap" style="gap:6px">
-          <strong>${esc(a.title)}</strong>
-          ${a.priority === 'urgent' ? '<span class="badge danger">عاجل</span>' : '<span class="badge aqua">تعميم</span>'}
-          ${a.target_user_id ? '<span class="badge navy">خاص بك</span>' : ''}
+      <section class="card stack" style="gap:8px">
+        <div class="spread wrap" style="gap:6px">
+          <div class="row wrap" style="gap:6px">
+            <strong>${esc(a.title)}</strong>
+            ${a.priority === 'urgent' ? '<span class="badge danger">عاجل</span>' : '<span class="badge aqua">تعميم</span>'}
+            ${a.target_user_id ? '<span class="badge navy">خاص بك</span>' : ''}
+          </div>
+          ${a.read_at
+            ? `<span class="badge ok">${icon('check', 'sm')} تم الاطلاع (${fmtDT(a.read_at)})</span>`
+            : `<button type="button" class="btn ok sm" data-ack-an="${a.id}">${icon('check', 'sm')} تأكيد: تم الاطلاع</button>`}
         </div>
         <p class="small" style="white-space:pre-wrap">${esc(a.body)}</p>
         <div class="xs muted">${esc(a.author_name || 'المدير')} · ${fmtDT(a.created_at)}</div>
       </section>`).join('') : `<div class="card">${empty('bell', 'لا توجد تعاميم حالياً')}</div>`}
   </div>`;
   $('#ma2-back', el).onclick = () => go('#/more');
+  $$('[data-ack-an]', el).forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api(`/announcements/${b.dataset.ackAn}/read`, { method: 'POST' });
+        toast('تم توثيق اطلاعك على التعميم بنجاح ✓');
+        renderMyAnnouncements(el);
+      } catch (err) { fail(err); b.disabled = false; }
+    };
+  });
 }
 
 export async function renderLetters(el) {

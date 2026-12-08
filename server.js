@@ -1334,7 +1334,7 @@ app.post('/api/announcements/:id/read', auth, wrap((req, res) => {
   res.json({ ok: true });
 }));
 app.get('/api/admin/announcements', admin, (req, res) => {
-  const totalActive = q.get("SELECT COUNT(*) n FROM users WHERE role = 'employee' AND active = 1 AND approval_status = 'approved'").n;
+  const activeEmps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND active = 1 AND approval_status = 'approved' ORDER BY full_name");
   const rows = q.all(`
     SELECT a.*, t.full_name AS target_name, u.full_name AS author_name
     FROM announcements a
@@ -1342,8 +1342,13 @@ app.get('/api/admin/announcements', admin, (req, res) => {
     LEFT JOIN users u ON u.id = a.created_by
     ORDER BY a.created_at DESC LIMIT 100`);
   for (const r of rows) {
-    r.readers = q.all('SELECT u.full_name, ar.read_at FROM announcement_reads ar JOIN users u ON u.id = ar.user_id WHERE ar.announcement_id = ? ORDER BY ar.read_at DESC', r.id);
-    r.target_count = r.target_user_id ? 1 : totalActive;
+    r.readers = q.all('SELECT u.id AS user_id, u.full_name, ar.read_at FROM announcement_reads ar JOIN users u ON u.id = ar.user_id WHERE ar.announcement_id = ? ORDER BY ar.read_at DESC', r.id);
+    const readIds = new Set(r.readers.map((x) => x.user_id));
+    const targeted = r.target_user_id
+      ? activeEmps.filter((e) => e.id === r.target_user_id)
+      : activeEmps;
+    r.unread_users = targeted.filter((e) => !readIds.has(e.id));
+    r.target_count = r.target_user_id ? 1 : activeEmps.length;
   }
   res.json({ rows });
 });
