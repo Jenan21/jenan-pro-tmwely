@@ -1225,9 +1225,11 @@ export async function renderAnnouncements(el) {
 }
 
 export async function renderEstablishments(el) {
-  setTitle('قسم المنشآت المسجلة', 'كل منشأة يسجلها الموظفون تلقائياً (الاسم والجوال وسبب عدم الإكمال)');
+  setTitle('إدارة المنشآت المسجلة والشركات والعملاء', 'قاعدة بيانات المنشآت، بحث متقدم، وتوزيع العملاء على الموظفين');
   let qStr = '';
   let empId = '';
+  let srcFilter = 'all';
+  let selectedId = null;
   const srcLabel = { contact: 'جهات الاتصال', deal: 'المعاملات', recommend: 'أداة الترشيح' };
 
   const load = async () => {
@@ -1236,75 +1238,163 @@ export async function renderEstablishments(el) {
     if (empId) qs.set('employee', empId);
     const d = await api(`/admin/establishments${qs.toString() ? '?' + qs : ''}`);
     const csvQs = new URLSearchParams(qs); csvQs.set('format', 'csv');
+    const allRows = d.rows || [];
+    const emps = d.employees || [];
+    const monthPrefix = localDate(0).slice(0, 7);
+    const withDeal = allRows.filter((r) => r.deal_id || r.source === 'deal').length;
+    const thisMonth = allRows.filter((r) => String(r.created_at || '').startsWith(monthPrefix)).length;
+    const incompleteCount = allRows.filter((r) => r.incomplete_reason).length;
 
-    el.innerHTML = `<div class="stack">
-      <div class="spread wrap" style="gap:8px">
-        <button class="btn ghost sm" id="es-back">${icon('right', 'sm')} رجوع</button>
-        <div class="row wrap" style="gap:6px">
-          <button class="btn outline sm" id="es-copy">${icon('copy', 'sm')} نسخ الأسماء والأرقام</button>
-          <a class="btn ok sm" href="/api/admin/establishments?${csvQs}">${icon('download', 'sm')} تصدير Excel (CSV)</a>
-        </div>
+    const rows = allRows.filter((r) => {
+      if (srcFilter === 'incomplete') return !!r.incomplete_reason;
+      if (srcFilter !== 'all') return r.source === srcFilter;
+      return true;
+    });
+    if (rows.length && !rows.some((x) => x.id === selectedId)) selectedId = rows[0].id;
+
+    el.innerHTML = `<div class="stack adm-exec">
+      <div class="usr-kpi-grid">
+        <div class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي المنشآت المسجلة</div><div class="adm-kpi-v"><b class="num">${allRows.length}</b> منشأة</div><div class="adm-kpi-s">كل منشأة يسجلها الموظفون تلقائياً</div></div></div>
+        <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('chart')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">المنشآت النشطة تمويلياً</div><div class="adm-kpi-v"><b class="num">${withDeal}</b> منشأة</div><div class="adm-kpi-s">طلبات تمويل جارية ومكتملة</div></div></div>
+        <div class="adm-kpi"><div class="adm-kpi-ic kpi-att">${icon('users')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">مضافة هذا الشهر</div><div class="adm-kpi-v"><b class="num">${thisMonth}</b> منشأة جديدة</div><div class="adm-kpi-s">نمو مستمر في قاعدة العملاء</div></div></div>
+        <a href="/api/admin/establishments?${csvQs}" class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('download')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تصدير Excel (CSV)</div><div class="adm-kpi-v"><b>جاهز للتحميل</b></div><div class="adm-kpi-s">تصدير تقارير البيانات متاح</div></div></a>
+        <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('alert')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">بها نواقص / متابعة</div><div class="adm-kpi-v"><b class="num" style="color:${incompleteCount ? 'var(--warn)' : 'var(--ok)'}">${incompleteCount}</b> منشأة</div><div class="adm-kpi-s">بانتظار الاستكمال أو الإسناد</div></div></div>
       </div>
 
-      <section class="card row wrap" style="gap:10px">
-        <div class="field grow">
-          <label>بحث بالاسم أو الجوال أو السبب</label>
-          <input class="input" id="es-q" value="${esc(qStr)}" placeholder="ابحث باسم المنشأة، العميل، الجوال، أو سبب عدم الإكمال…">
+      <section class="split-layout">
+        <div class="split-main card stack" style="gap:12px">
+          <div class="spread wrap" style="gap:8px">
+            <h3>${icon('briefcase')} دليل المنشآت والشركات المسجلة (${rows.length})</h3>
+            <div class="row wrap" style="gap:6px">
+              <button class="btn outline sm" id="es-copy">${icon('copy', 'sm')} نسخ الأرقام</button>
+              <a class="adm-op-btn" style="width:auto" href="/api/admin/establishments?${csvQs}">⬇ تصدير Excel</a>
+            </div>
+          </div>
+          <div class="seg" id="es-tabs">
+            <button data-s="all" class="${srcFilter === 'all' ? 'on' : ''}">الكل (${allRows.length})</button>
+            <button data-s="deal" class="${srcFilter === 'deal' ? 'on' : ''}">المعاملات (${allRows.filter((r) => r.source === 'deal').length})</button>
+            <button data-s="contact" class="${srcFilter === 'contact' ? 'on' : ''}">جهات الاتصال (${allRows.filter((r) => r.source === 'contact').length})</button>
+            <button data-s="recommend" class="${srcFilter === 'recommend' ? 'on' : ''}">الترشيح (${allRows.filter((r) => r.source === 'recommend').length})</button>
+            <button data-s="incomplete" class="${srcFilter === 'incomplete' ? 'on' : ''}">نواقص (${incompleteCount})</button>
+          </div>
+          <div class="adm-pop-toolbar">
+            <input class="pl-inp adm-pop-search" id="es-q" value="${esc(qStr)}" placeholder="🔍 بحث باسم المنشأة، العميل، الجوال، أو سبب عدم الإكمال…">
+            <select class="pl-inp adm-pop-search" id="es-emp" style="width:auto;min-width:165px">
+              <option value="">كل الموظفين</option>
+              ${emps.map((u) => `<option value="${u.id}" ${String(u.id) === String(empId) ? 'selected' : ''}>${esc(u.full_name)}</option>`).join('')}
+            </select>
+          </div>
+          ${rows.length ? `<div class="table-wrap"><table class="t">
+            <thead><tr><th>المنشأة</th><th>رقم الجوال</th><th>الموظف</th><th>الحالة</th></tr></thead>
+            <tbody id="es-tb">${rows.map((r) => `<tr class="clickable ${r.id === selectedId ? 'row-selected' : ''}" data-sel-es="${r.id}">
+              <td><b>${esc(r.name)}</b><div class="xs muted">${esc(r.city || r.owner_name || srcLabel[r.source] || '')}</div></td>
+              <td class="ltr">${r.phone ? esc(r.phone) : '—'}</td>
+              <td class="small">${esc(r.registered_by_name || '—')}</td>
+              <td>${r.incomplete_reason ? `<span class="badge warn">${esc(r.incomplete_reason.slice(0, 22))}</span>` : '<span class="badge ok">مسجلة</span>'}</td>
+            </tr>`).join('')}</tbody>
+          </table></div>` : empty('briefcase', 'لا توجد منشآت مسجلة مطابقة', 'فور تسجيل أي موظف لمنشأة جديدة ستظهر هنا مباشرة بالاسم والجوال')}
         </div>
-        <div class="field" style="min-width:180px">
-          <label>تصفية حسب الموظف المسجّل</label>
-          <select class="input" id="es-emp">
-            <option value="">كل الموظفين</option>
-            ${(d.employees || []).map((u) => `<option value="${u.id}" ${String(u.id) === String(empId) ? 'selected' : ''}>${esc(u.full_name)}</option>`).join('')}
-          </select>
-        </div>
-      </section>
 
-      <section class="card">
-        <div class="card-h">
-          <h2>${icon('briefcase')} المنشآت (${d.rows.length})</h2>
-          <span class="xs muted">تُضاف تلقائياً فور تسجيل أي منشأة جديدة من الموظفين</span>
-        </div>
-        ${d.rows.length ? `<div class="table-wrap"><table class="t">
-          <thead><tr><th>اسم المنشأة</th><th>رقم الجوال</th><th>سبب عدم إكمال الملف</th><th>سجّلها الموظف</th><th>تاريخ التسجيل</th><th>إجراء</th></tr></thead>
-          <tbody>${d.rows.map((r) => `<tr>
-            <td>
-              <b>${esc(r.name)}</b>
-              ${r.owner_name ? `<div class="xs muted">${esc(r.owner_name)}</div>` : ''}
-              ${r.city ? `<div class="xs muted">${esc(r.city)}</div>` : ''}
-            </td>
-            <td class="ltr">${r.phone ? `<b>${esc(r.phone)}</b>` : '<span class="muted">—</span>'}</td>
-            <td class="xs">${r.incomplete_reason ? `<span class="badge warn">${esc(r.incomplete_reason)}</span>` : '<span class="muted">—</span>'}</td>
-            <td class="small">${esc(r.registered_by_name || '—')}<div class="xs muted">${srcLabel[r.source] || r.source}</div></td>
-            <td class="xs muted">${fmtDT(r.created_at)}</td>
-            <td>
-              <div class="row" style="gap:4px">
-                ${r.phone ? `<a class="iconbtn call" href="${telLink(r.phone)}" title="اتصال">${icon('phone', 'sm')}</a>` : ''}
-                ${r.phone ? `<a class="iconbtn wa" target="_blank" rel="noopener" href="${waLink(r.phone)}" title="واتساب">${icon('wa', 'sm')}</a>` : ''}
-                ${r.deal_id ? `<a class="btn ghost sm" href="#/deal/${r.deal_id}">المعاملة</a>` : r.contact_id ? `<a class="btn ghost sm" href="#/contact/${r.contact_id}">الملف</a>` : ''}
-                <button class="iconbtn" style="color:var(--danger)" data-del-es="${r.id}" title="حذف">${icon('trash', 'sm')}</button>
-              </div>
-            </td>
-          </tr>`).join('')}</tbody>
-        </table></div>` : empty('briefcase', 'لا توجد منشآت مسجلة بعد', 'فور تسجيل أي موظف لمنشأة جديدة ستظهر هنا مباشرة بالاسم والجوال')}
+        <aside class="split-detail stack" id="es-detail-col" style="gap:12px"></aside>
       </section>
     </div>`;
 
-    $('#es-back', el).onclick = () => go('#/admin');
+    const paintDetail = () => {
+      const col = $('#es-detail-col', el);
+      const r = rows.find((x) => x.id === selectedId) || rows[0];
+      if (!r) {
+        col.innerHTML = `<div class="card">${empty('briefcase', 'اختر منشأة من الجدول', 'ستظهر هنا تفاصيل المنشأة كاملة مع خيار إسنادها لموظف مسؤول.')}</div>`;
+        return;
+      }
+      col.innerHTML = `
+        <div class="card stack" style="gap:12px">
+          <div class="spread" style="gap:8px">
+            <div>
+              <div class="xs muted">#EST-${r.id} · ${esc(srcLabel[r.source] || r.source)}</div>
+              <h3 style="margin-top:2px">${esc(r.name)}</h3>
+            </div>
+            ${r.incomplete_reason ? '<span class="badge warn">نواقص</span>' : '<span class="badge ok">مسجلة</span>'}
+          </div>
+          <div class="adm-pop-grid2">
+            <div class="adm-pop-stat"><span>المالك / المسؤول</span><b>${esc(r.owner_name || '—')}</b></div>
+            <div class="adm-pop-stat"><span>المدينة</span><b>${esc(r.city || '—')}</b></div>
+            <div class="adm-pop-stat"><span>رقم الجوال</span><b class="ltr">${esc(r.phone || '—')}</b></div>
+            <div class="adm-pop-stat"><span>الموظف المسجّل</span><b>${esc(r.registered_by_name || '—')}</b></div>
+          </div>
+          ${r.incomplete_reason ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">سبب عدم إكمال الملف / النواقص</div><div class="small" style="margin-top:3px;color:var(--warn)">${esc(r.incomplete_reason)}</div></div>` : ''}
+          <div class="xs muted">تاريخ التسجيل: ${fmtDT(r.created_at)}</div>
+          <div class="row wrap" style="gap:6px">
+            ${r.phone ? `<a class="btn outline sm grow" href="${telLink(r.phone)}">📞 اتصال</a>` : ''}
+            ${r.phone ? `<a class="btn ok sm grow" target="_blank" rel="noopener" href="${waLink(r.phone)}">💬 واتساب</a>` : ''}
+            ${r.deal_id ? `<a class="btn sm grow" href="#/deal/${r.deal_id}">📂 فتح المعاملة</a>` : r.contact_id ? `<a class="btn sm grow" href="#/contact/${r.contact_id}">📂 فتح الملف</a>` : ''}
+            <button type="button" class="btn ghost sm" style="color:var(--danger)" id="es-del-one">${icon('trash', 'sm')}</button>
+          </div>
+        </div>
+
+        <div class="card stack" style="gap:10px">
+          <div class="card-h" style="margin-bottom:0"><h3>إسناد وتوزيع المنشأة لموظف مسؤول</h3></div>
+          <form class="stack" id="es-assign-form" style="gap:9px">
+            <div class="pl-field">
+              <label class="pl-flabel">اختر الموظف المسؤول عن المتابعة</label>
+              <select class="pl-inp adm-pop-search" id="es-assign-emp" required>
+                <option value="">— اختر موظفاً —</option>
+                ${emps.map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
+              </select>
+            </div>
+            <input class="pl-inp adm-pop-search" id="es-assign-note" placeholder="ملاحظة للموظف (اختياري): مثلاً استكمال الأوراق والتواصل اليوم…">
+            <button type="submit" class="pl-submit-btn" id="es-assign-btn">👥 حفظ وإسناد المنشأة للموظف</button>
+            <div class="pl-sec-note">💡 سيتم إشعار الموظف فوراً بالمنشأة المسندة إليه عبر حسابه</div>
+          </form>
+        </div>`;
+
+      $('#es-del-one', col).onclick = async () => {
+        if (!await confirmBox(`حذف "${r.name}" من كشف المنشآت؟`, 'حذف', true)) return;
+        try { await api(`/admin/establishments/${r.id}`, { method: 'DELETE' }); toast('تم حذف المنشأة'); load(); } catch (err) { fail(err); }
+      };
+      $('#es-assign-form', col).onsubmit = async (e) => {
+        e.preventDefault();
+        const uid = Number($('#es-assign-emp', col).value);
+        if (!uid) return toast('اختر موظفاً أولاً', 'err');
+        const empObj = emps.find((x) => x.id === uid);
+        const btn = $('#es-assign-btn', col); btn.disabled = true;
+        try {
+          const note = $('#es-assign-note', col).value.trim();
+          await api('/admin/announcements', {
+            method: 'POST',
+            body: {
+              title: `إسناد متابعة منشأة: ${r.name}`,
+              body: `تم إسناد متابعة المنشأة "${r.name}"${r.phone ? ' (جوال: ' + r.phone + ')' : ''}${r.city ? ' — ' + r.city : ''} إليك.${note ? '\nملاحظة المدير: ' + note : ''}`,
+              priority: 'urgent',
+              target_user_id: uid,
+            },
+          });
+          toast(`تم إسناد المنشأة وإشعار ${empObj?.full_name || 'الموظف'} فوراً ✓`);
+          $('#es-assign-note', col).value = '';
+        } catch (err) { fail(err); } finally { btn.disabled = false; }
+      };
+    };
+
+    paintDetail();
+
+    $$('[data-sel-es]', el).forEach((tr) => {
+      tr.onclick = () => {
+        selectedId = Number(tr.dataset.selEs);
+        $$('[data-sel-es]', el).forEach((x) => x.classList.toggle('row-selected', Number(x.dataset.selEs) === selectedId));
+        paintDetail();
+      };
+    });
+    $$('#es-tabs button', el).forEach((b) => {
+      b.onclick = () => { srcFilter = b.dataset.s; load(); };
+    });
     $('#es-copy', el).onclick = () => {
-      if (!d.rows.length) return toast('لا توجد بيانات للنسخ', 'err');
-      const txt = d.rows.map((r, i) => `${i + 1}. ${r.name}${r.phone ? ' — ' + r.phone : ''}${r.incomplete_reason ? ' (' + r.incomplete_reason + ')' : ''}`).join('\n');
+      if (!rows.length) return toast('لا توجد بيانات للنسخ', 'err');
+      const txt = rows.map((r, i) => `${i + 1}. ${r.name}${r.phone ? ' — ' + r.phone : ''}${r.incomplete_reason ? ' (' + r.incomplete_reason + ')' : ''}`).join('\n');
       copyText(txt);
+      toast('تم نسخ الأسماء والأرقام ✓');
     };
     let tmr;
     $('#es-q', el).oninput = (e) => { qStr = e.target.value; clearTimeout(tmr); tmr = setTimeout(load, 260); };
     $('#es-emp', el).onchange = (e) => { empId = e.target.value; load(); };
-    $$('[data-del-es]', el).forEach((b) => {
-      b.onclick = async () => {
-        if (!await confirmBox('حذف هذه المنشأة من كشف المنشآت؟', 'حذف', true)) return;
-        try { await api(`/admin/establishments/${b.dataset.delEs}`, { method: 'DELETE' }); toast('تم الحذف'); load(); } catch (err) { fail(err); }
-      };
-    });
   };
   await load();
 }
