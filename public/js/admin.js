@@ -80,7 +80,7 @@ export async function renderOverview(el) {
               <p>إسناد تلقائي ومتابعة مهل 10 و7 أيام</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/admin/deals">⚡ بدء التوزيع / متابعة</a>
+          <button type="button" class="adm-op-btn" data-pop="deals">⚡ بدء التوزيع / متابعة</button>
         </article>
 
         <article class="adm-op-card">
@@ -91,7 +91,7 @@ export async function renderOverview(el) {
               <p>تسجيل تلقائي، بحث، وتصدير Excel</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/admin/establishments">📊 عرض المنشآت</a>
+          <button type="button" class="adm-op-btn" data-pop="est">📊 عرض المنشآت</button>
         </article>
 
         <article class="adm-op-card">
@@ -102,7 +102,7 @@ export async function renderOverview(el) {
               <p>إضافة جهة أو تعديل الشروط — يتحدث فوراً عند الموظفين</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/guide">🏛 إدارة الجهات</a>
+          <button type="button" class="adm-op-btn" data-pop="banks">🏛 إدارة الجهات</button>
         </article>
 
         <article class="adm-op-card">
@@ -113,7 +113,7 @@ export async function renderOverview(el) {
               <p>إرسال تعميم للجميع أو لموظف محدد</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/admin/announcements">📣 إرسال تعميم</a>
+          <button type="button" class="adm-op-btn" data-pop="ann">📣 إرسال تعميم</button>
         </article>
       </section>
 
@@ -127,7 +127,7 @@ export async function renderOverview(el) {
               <p>ماذا أنجز كل موظف وماذا سيفعل</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/admin/reports">📋 عرض التقارير</a>
+          <button type="button" class="adm-op-btn" data-pop="reports">📋 عرض التقارير</button>
         </article>
 
         <article class="adm-op-card">
@@ -138,7 +138,7 @@ export async function renderOverview(el) {
               <p>متابعة وتصدير حضور الفريق — الدوام 8:30</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/admin/attendance">🕒 سجل الحضور</a>
+          <button type="button" class="adm-op-btn" data-pop="att">🕒 سجل الحضور</button>
         </article>
 
         <article class="adm-op-card">
@@ -149,54 +149,54 @@ export async function renderOverview(el) {
               <p>كل الحركات لحظة بلحظة</p>
             </div>
           </div>
-          <a class="adm-op-btn" href="#/admin/activity">📈 عرض السجل</a>
+          <button type="button" class="adm-op-btn" data-pop="activity">📈 عرض السجل</button>
         </article>
       </section>
 
       <div class="adm-sec-h">الأدوات الذكية والإعدادات (المزيد)</div>
       <section class="adm-tools-grid">
-        <a class="adm-tool-card" href="#/recommend">
+        <button type="button" class="adm-tool-card" data-pop="recommend">
           <div class="adm-tool-ic op-bank">${icon('compass')}</div>
           <div>
             <h3>أداة ترشيح الجهات التمويلية</h3>
             <p>ترشيح الجهة الأنسب لأي منشأة</p>
           </div>
-        </a>
-        <a class="adm-tool-card" href="#/calculator">
+        </button>
+        <button type="button" class="adm-tool-card" data-pop="calc">
           <div class="adm-tool-ic op-calc">${icon('calc')}</div>
           <div>
             <h3>حاسبة التمويل الاحترافية</h3>
             <p>احسب القسط، المبلغ الصافي، وإجمالي الفائدة</p>
           </div>
-        </a>
-        <a class="adm-tool-card" href="#/letters">
+        </button>
+        <button type="button" class="adm-tool-card" data-pop="letters">
           <div class="adm-tool-ic op-pdf">${icon('file')}</div>
           <div>
             <h3>مولّد الخطابات الذكي</h3>
             <p>تجهيز عروض التمويل والمستندات — نسخ + طباعة PDF</p>
           </div>
-        </a>
-        <a class="adm-tool-card" href="#/tips">
+        </button>
+        <button type="button" class="adm-tool-card" data-pop="tips">
           <div class="adm-tool-ic op-tip">${icon('spark')}</div>
           <div>
             <h3>أفكار التسويق والإعلانات الجاهزة</h3>
             <p>نصائح لرفع الإنتاجية + قوالب جاهزة</p>
           </div>
-        </a>
-        <a class="adm-tool-card" href="#/admin/settings">
+        </button>
+        <button type="button" class="adm-tool-card" data-pop="settings">
           <div class="adm-tool-ic op-set">${icon('settings')}</div>
           <div>
             <h3>إعدادات الموقع والدوام والتنبيهات</h3>
             <p>إحداثيات المكتب وساعات الدوام 8:30</p>
           </div>
-        </a>
-        <a class="adm-tool-card" href="#/install">
+        </button>
+        <button type="button" class="adm-tool-card" data-pop="install">
           <div class="adm-tool-ic op-inst">${icon('download')}</div>
           <div>
             <h3>تثبيت التطبيق على الجوال والكمبيوتر</h3>
             <p>آيفون، أندرويد، ويندوز، ماك</p>
           </div>
-        </a>
+        </button>
       </section>
 
       <div class="adm-sec-h">الموظفون (${d.employees.length}) — اضغط على أي موظف لعرض معاملاته وتفاصيله</div>
@@ -249,8 +249,253 @@ export async function renderOverview(el) {
       </section>
     </div>`;
 
+    const openAdminPopup = async (kind) => {
+      document.getElementById('adm-pop-ov')?.remove();
+      const ov = document.createElement('div');
+      ov.id = 'adm-pop-ov';
+      ov.className = 'adm-pop-backdrop';
+      const closePop = () => ov.remove();
+
+      const buildModal = (title, sub, icCls, icName, bodyHtml) => {
+        ov.innerHTML = `
+        <div class="adm-pop" role="dialog" aria-modal="true">
+          <div class="adm-pop-head">
+            <div class="adm-pop-ht">
+              <div class="adm-op-ic ${icCls}">${icon(icName)}</div>
+              <div>
+                <h2>${title}</h2>
+                <p>${sub}</p>
+              </div>
+            </div>
+            <button type="button" class="adm-pop-close" id="adm-pop-x" aria-label="إغلاق">✕</button>
+          </div>
+          <div class="adm-pop-body">${bodyHtml}</div>
+        </div>`;
+        document.body.appendChild(ov);
+        $('#adm-pop-x', ov).onclick = closePop;
+        ov.onclick = (e) => { if (e.target === ov) closePop(); };
+      };
+
+      try {
+        if (kind === 'deals') {
+          buildModal(
+            'توزيع المعاملات العشوائي العادل',
+            'إسناد تلقائي عادل ومتوازن • مهل الإنجاز: 7 إلى 10 أيام',
+            'op-spark', 'spark',
+            `<div class="adm-pop-chips">
+              <div class="adm-pop-chip">📋 المعاملات الجارية: <b>${activeDeals}</b></div>
+              <div class="adm-pop-chip">👥 الموظفون المتاحون: <b>${d.activeCount}</b></div>
+            </div>
+            <div class="adm-pop-table-wrap"><table class="adm-pop-table">
+              <thead><tr><th>الموظف</th><th>تحت التجهيز</th><th>تم تقديمها</th><th>الحالة</th></tr></thead>
+              <tbody>${d.employees.length ? d.employees.map((r) => {
+                const ds = r.dealStats || { pending: 0, in_progress: 0, completed: 0 };
+                return `<tr><td><b>${esc(r.user.full_name)}</b></td><td class="num">${ds.pending + ds.in_progress}</td><td class="num" style="color:var(--ok)">${ds.completed}</td><td>${r.attendance?.check_in_at ? '<span class="badge ok">متواجد</span>' : '<span class="badge warn">غير مسجل</span>'}</td></tr>`;
+              }).join('') : '<tr><td colspan="4" class="muted">لا يوجد موظفون مسجلون بعد</td></tr>'}</tbody>
+            </table></div>
+            <button type="button" class="pl-submit-btn" id="pop-go-deals">⚡ توزيع المعاملات الآن</button>
+            <div class="pl-sec-note">✅ تم تقديم ${t.dealsCompleted || 0} معاملة بنجاح · المهل تُراقب تلقائياً</div>`
+          );
+          $('#pop-go-deals', ov).onclick = () => { closePop(); go('#/admin/deals'); };
+        } else if (kind === 'est') {
+          const estRes = await api('/admin/establishments').catch(() => ({ rows: d.recentEstablishments || [] }));
+          const rows = estRes.rows || d.recentEstablishments || [];
+          const renderRows = (list) => list.length ? list.slice(0, 12).map((e) => `<tr>
+            <td><b>${esc(e.name)}</b></td>
+            <td class="ltr">${e.phone ? esc(e.phone) : '—'}</td>
+            <td>${esc(e.registered_by_name || '—')}</td>
+            <td>${e.incomplete_reason ? `<span class="badge warn">${esc(e.incomplete_reason)}</span>` : '<span class="badge ok">مسجلة</span>'}</td>
+          </tr>`).join('') : '<tr><td colspan="4" class="muted">لا توجد نتائج مطابقة</td></tr>';
+          buildModal(
+            'المنشآت المسجلة (الاسم والجوال)',
+            `إجمالي المنشآت المسجلة: ${d.establishmentsCount || rows.length} منشأة`,
+            'op-est', 'briefcase',
+            `<div class="adm-pop-toolbar">
+              <input class="pl-inp adm-pop-search" id="pop-est-q" placeholder="🔍 ابحث باسم المنشأة أو الجوال…">
+              <button type="button" class="adm-op-btn" id="pop-est-open">📂 السجل الكامل وتصدير Excel</button>
+            </div>
+            <div class="adm-pop-table-wrap"><table class="adm-pop-table">
+              <thead><tr><th>المنشأة</th><th>رقم الجوال</th><th>الموظف</th><th>الحالة</th></tr></thead>
+              <tbody id="pop-est-tb">${renderRows(rows)}</tbody>
+            </table></div>`
+          );
+          $('#pop-est-q', ov).oninput = (e) => {
+            const qv = e.target.value.trim().toLowerCase();
+            $('#pop-est-tb', ov).innerHTML = renderRows(qv ? rows.filter((x) => `${x.name} ${x.phone || ''} ${x.registered_by_name || ''}`.toLowerCase().includes(qv)) : rows);
+          };
+          $('#pop-est-open', ov).onclick = () => { closePop(); go('#/admin/establishments'); };
+        } else if (kind === 'banks') {
+          const pRes = await api('/products?all=1').catch(() => ({ products: [] }));
+          const prods = pRes.products || [];
+          const paintProd = (p) => p ? `
+            <div class="adm-pop-grid3">
+              <div class="adm-pop-stat"><span>الجهة / البنك</span><b>${esc(p.bank || p.name)}</b></div>
+              <div class="adm-pop-stat"><span>الحد الأقصى</span><b>${p.maxAmount ? Number(p.maxAmount).toLocaleString('en-US') + ' ريال' : 'حسب التقييم'}</b></div>
+              <div class="adm-pop-stat"><span>النسبة السنوية</span><b>${p.rate ? p.rate + '%' : 'تنافسية'}</b></div>
+            </div>
+            ${p.docs?.length ? `<div class="adm-pop-docs"><b>الوثائق المطلوبة:</b> ${p.docs.slice(0, 5).map((doc) => `<span class="badge aqua">${esc(doc)}</span>`).join(' ')}</div>` : ''}
+          ` : '<p class="small muted">اختر جهة تمويل لعرض شروطها.</p>';
+          buildModal(
+            'إدارة جهات التمويل والشروط',
+            'تعديل الشروط وإضافة جهة تمويل — يتحدث فوراً لدى الموظفين والمرشد',
+            'op-bank', 'compass',
+            `<div class="pl-field">
+              <label class="pl-flabel">جهة التمويل (${prods.length} جهة)</label>
+              <select class="pl-inp adm-pop-search" id="pop-bank-sel">${prods.map((p, idx) => `<option value="${idx}">${esc(p.name || p.bank)}</option>`).join('')}</select>
+            </div>
+            <div id="pop-bank-info">${paintProd(prods[0])}</div>
+            <button type="button" class="pl-submit-btn" id="pop-go-guide">💾 تعديل الشروط وإدارة الجهات فوراً</button>`
+          );
+          if ($('#pop-bank-sel', ov)) $('#pop-bank-sel', ov).onchange = (e) => { $('#pop-bank-info', ov).innerHTML = paintProd(prods[Number(e.target.value)]); };
+          $('#pop-go-guide', ov).onclick = () => { closePop(); go('#/guide'); };
+        } else if (kind === 'ann') {
+          buildModal(
+            'التعاميم والرسائل الفورية',
+            'إرسال تعميم مباشر يظهر فوراً على شاشة الفريق أو لموظف محدد',
+            'op-ann', 'bell',
+            `<form class="pl-form" id="pop-ann-form">
+              <div class="adm-pop-grid2">
+                <div class="pl-field">
+                  <label class="pl-flabel">المستهدفون</label>
+                  <select class="pl-inp adm-pop-search" id="pop-ann-target">
+                    <option value="">👥 جميع الموظفين</option>
+                    ${d.employees.map((r) => `<option value="${r.user.id}">👤 ${esc(r.user.full_name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="pl-field">
+                  <label class="pl-flabel">الأولوية</label>
+                  <select class="pl-inp adm-pop-search" id="pop-ann-prio">
+                    <option value="normal">عادي</option>
+                    <option value="urgent">🚨 عاجل</option>
+                  </select>
+                </div>
+              </div>
+              <div class="pl-field">
+                <label class="pl-flabel">عنوان التعميم</label>
+                <input class="pl-inp adm-pop-search" id="pop-ann-title" required placeholder="مثلاً: تحديث شروط الجهات التمويلية للربع الحالي">
+              </div>
+              <div class="pl-field">
+                <label class="pl-flabel">نص التعميم</label>
+                <textarea class="pl-inp adm-pop-search" id="pop-ann-body" rows="3" required placeholder="اكتب تفاصيل التعميم هنا…"></textarea>
+              </div>
+              <button type="submit" class="pl-submit-btn" id="pop-ann-send">📣 إرسال التعميم فوراً</button>
+              <button type="button" class="adm-op-btn" id="pop-ann-all">سجل التعاميم السابقة</button>
+            </form>`
+          );
+          $('#pop-ann-all', ov).onclick = () => { closePop(); go('#/admin/announcements'); };
+          $('#pop-ann-form', ov).onsubmit = async (e) => {
+            e.preventDefault();
+            const btn = $('#pop-ann-send', ov); btn.disabled = true;
+            try {
+              await api('/admin/announcements', {
+                method: 'POST',
+                body: {
+                  title: $('#pop-ann-title', ov).value.trim(),
+                  body: $('#pop-ann-body', ov).value.trim(),
+                  priority: $('#pop-ann-prio', ov).value,
+                  target_user_id: $('#pop-ann-target', ov).value || null,
+                },
+              });
+              toast('تم إرسال التعميم الفوري بنجاح ✓');
+              closePop();
+            } catch (err) { fail(err); btn.disabled = false; }
+          };
+        } else if (kind === 'reports') {
+          const rRes = await api(`/admin/reports?date=${date}`).catch(() => ({ rows: [] }));
+          const reps = rRes.rows || [];
+          buildModal(
+            'التقارير اليومية للموظفين',
+            `تقارير يوم ${fmtDate(date)} • إجمالي التقارير: ${reps.length}`,
+            'op-rep', 'file',
+            `<div class="stack" style="gap:8px;max-height:280px;overflow-y:auto">
+              ${reps.length ? reps.map((r) => `<div class="adm-pop-item">
+                <div class="spread"><b>${esc(r.full_name || r.username || 'موظف')}</b><span class="badge ok">مكتمل</span></div>
+                <p class="xs muted" style="margin-top:4px">${esc((r.summary || r.accomplished || r.notes || 'تم رفع التقرير اليومي').slice(0, 140))}</p>
+              </div>`).join('') : '<p class="small muted" style="text-align:center;padding:18px 0">لم يُرفع أي تقرير يومي لهذا التاريخ بعد.</p>'}
+            </div>
+            <button type="button" class="pl-submit-btn" id="pop-go-rep">📋 فتح صفحة التقارير الكاملة</button>`
+          );
+          $('#pop-go-rep', ov).onclick = () => { closePop(); go('#/admin/reports'); };
+        } else if (kind === 'calc' || kind === 'letters') {
+          buildModal(
+            'حاسبة التمويل الاحترافية ومولّد الخطابات',
+            'حساب فوري للقسط وإجمالي الفائدة مع تجهيز خطابات PDF',
+            'op-calc', 'calc',
+            `<div class="adm-pop-grid3">
+              <div class="pl-field"><label class="pl-flabel">مبلغ التمويل (ريال)</label><input class="pl-inp adm-pop-search ltr" type="number" id="pc-amt" value="500000" min="10000" step="10000"></div>
+              <div class="pl-field"><label class="pl-flabel">فترة السداد (أشهر)</label><input class="pl-inp adm-pop-search ltr" type="number" id="pc-m" value="60" min="6" max="120"></div>
+              <div class="pl-field"><label class="pl-flabel">نسبة الفائدة (%)</label><input class="pl-inp adm-pop-search ltr" type="number" id="pc-r" value="3.2" min="0" max="30" step="0.1"></div>
+            </div>
+            <div class="adm-pop-calc-res">
+              <div><span>القسط الشهري التقريبي</span><b id="pc-mon" class="num">9,667 ريال</b></div>
+              <div><span>إجمالي الفائدة</span><b id="pc-int" class="num">80,000 ريال</b></div>
+            </div>
+            <div class="adm-pop-grid2">
+              <button type="button" class="pl-submit-btn" id="pop-go-let">📄 فتح مولّد الخطابات PDF</button>
+              <button type="button" class="adm-op-btn" id="pop-go-calc">🧮 فتح الحاسبة الكاملة</button>
+            </div>`
+          );
+          const recalc = () => {
+            const amt = Math.max(0, Number($('#pc-amt', ov).value) || 0);
+            const m = Math.max(1, Number($('#pc-m', ov).value) || 1);
+            const r = Math.max(0, Number($('#pc-r', ov).value) || 0);
+            const totalInt = amt * (r / 100) * (m / 12);
+            const monthly = (amt + totalInt) / m;
+            $('#pc-mon', ov).textContent = `${Math.round(monthly).toLocaleString('en-US')} ريال`;
+            $('#pc-int', ov).textContent = `${Math.round(totalInt).toLocaleString('en-US')} ريال`;
+          };
+          ['#pc-amt', '#pc-m', '#pc-r'].forEach((s) => { $(s, ov).oninput = recalc; });
+          recalc();
+          $('#pop-go-let', ov).onclick = () => { closePop(); go('#/letters'); };
+          $('#pop-go-calc', ov).onclick = () => { closePop(); go('#/calculator'); };
+        } else if (kind === 'att') {
+          buildModal(
+            'سجل الحضور والانصراف اليوم',
+            `الحاضرون اليوم: ${t.present} من ${d.activeCount} موظف • الدوام 8:30 ص`,
+            'op-att', 'pin',
+            `<div class="stack" style="gap:6px;max-height:260px;overflow-y:auto">
+              ${d.employees.length ? d.employees.map((r) => `<div class="adm-pop-item spread">
+                <b>${esc(r.user.full_name)}</b>
+                ${r.attendance?.check_in_at ? `<span class="badge ok">حاضر ${fmtTime(r.attendance.check_in_at)}</span>` : '<span class="badge warn">لم يحضر</span>'}
+              </div>`).join('') : '<p class="small muted">لا يوجد موظفون بعد.</p>'}
+            </div>
+            <button type="button" class="pl-submit-btn" id="pop-go-att">🕒 فتح سجل الحضور الكامل والتصدير</button>`
+          );
+          $('#pop-go-att', ov).onclick = () => { closePop(); go('#/admin/attendance'); };
+        } else if (kind === 'activity') {
+          const aRes = await api('/admin/activity?limit=15').catch(() => ({ rows: [] }));
+          const acts = aRes.rows || [];
+          buildModal(
+            'سجل النشاط المباشر',
+            'آخر الحركات والإجراءات داخل النظام لحظة بلحظة',
+            'op-act', 'chart',
+            `<div class="stack" style="gap:6px;max-height:280px;overflow-y:auto">
+              ${acts.length ? acts.slice(0, 12).map((a) => `<div class="adm-pop-item">
+                <div class="spread"><b>${esc(a.full_name || a.username || 'النظام')}</b><span class="xs muted">${fmtDT(a.created_at)}</span></div>
+                <div class="xs muted" style="margin-top:2px">${esc(a.details || a.action || '')}</div>
+              </div>`).join('') : '<p class="small muted">لا توجد حركات مسجلة بعد.</p>'}
+            </div>
+            <button type="button" class="pl-submit-btn" id="pop-go-act">📈 فتح سجل النشاط الكامل</button>`
+          );
+          $('#pop-go-act', ov).onclick = () => { closePop(); go('#/admin/activity'); };
+        } else {
+          const routeMap = {
+            recommend: { t: 'أداة ترشيح الجهات التمويلية', s: 'فحص الأهلية وترشيح الجهة الأنسب لأي منشأة فوراً', ic: 'op-bank', n: 'compass', h: '#/recommend', b: '🧭 فتح أداة الترشيح الآن' },
+            tips: { t: 'أفكار التسويق والإعلانات الجاهزة', s: 'قوالب إعلانية ونصائح عملية لرفع مبيعات الفريق', ic: 'op-tip', n: 'spark', h: '#/tips', b: '💡 فتح أفكار التسويق' },
+            settings: { t: 'إعدادات الموقع والدوام والتنبيهات', s: 'تحديد إحداثيات المكتب وساعات الدوام وصلاحيات المرشد', ic: 'op-set', n: 'settings', h: '#/admin/settings', b: '⚙️ فتح إعدادات النظام' },
+            install: { t: 'تثبيت التطبيق على الجوال والكمبيوتر', s: 'خطوات التثبيت المباشر على آيفون، أندرويد، ويندوز، وماك', ic: 'op-inst', n: 'download', h: '#/install', b: '📱 فتح دليل التثبيت' },
+          }[kind];
+          if (routeMap) {
+            buildModal(routeMap.t, routeMap.s, routeMap.ic, routeMap.n, `<button type="button" class="pl-submit-btn" id="pop-go-gen">${routeMap.b}</button>`);
+            $('#pop-go-gen', ov).onclick = () => { closePop(); go(routeMap.h); };
+          }
+        }
+      } catch (err) { fail(err); }
+    };
+
     $('#ad-date', el).onchange = (e) => { date = e.target.value || localDate(0); load(); };
     $$('[data-emp]', el).forEach((c) => { c.onclick = () => go(`#/admin/emp/${c.dataset.emp}`); });
+    $$('[data-pop]', el).forEach((b) => { b.onclick = () => openAdminPopup(b.dataset.pop); });
   };
   await load();
 }
