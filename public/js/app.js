@@ -861,7 +861,16 @@ applyTheme(localStorage.getItem('jenan_theme') || 'light');
 
 function renderShell() {
   const isAdmin = state.me.role === 'admin';
-  const nav = isAdmin ? NAV_ADMIN : NAV_EMP;
+  const perms = state.me.permissions || {};
+  const extraEmpNav = [];
+  if (!isAdmin) {
+    if (perms.manage_deals) extraEmpNav.push(['#/admin/deals', 'spark', 'توزيع المعاملات']);
+    if (perms.manage_establishments) extraEmpNav.push(['#/admin/establishments', 'briefcase', 'كل المنشآت المسجلة']);
+    if (perms.manage_users) extraEmpNav.push(['#/admin/users', 'users', 'إدارة الموظفين']);
+    if (perms.send_announcements) extraEmpNav.push(['#/admin/announcements', 'bell', 'إرسال التعاميم']);
+    if (perms.view_attendance) extraEmpNav.push(['#/admin/attendance', 'pin', 'حضور الفريق']);
+  }
+  const nav = isAdmin ? NAV_ADMIN : [...NAV_EMP, ...extraEmpNav];
   const showInstallBtn = !isStandalone();
   const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
   const robotSvg = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -1235,11 +1244,14 @@ async function route() {
       case 'announcements': mod = 'more'; fn = 'renderMyAnnouncements'; break;
       case 'password': mod = 'more'; fn = 'renderPassword'; break;
       case 'install': mod = 'more'; fn = 'renderInstall'; break;
-      case 'admin':
-        if (!isAdmin) { go('#/home'); return; }
+      case 'admin': {
+        const p = state.me.permissions || {};
+        const permMap = { deals: p.manage_deals, users: p.manage_users, establishments: p.manage_establishments, announcements: p.send_announcements, attendance: p.view_attendance, reports: p.view_attendance };
+        if (!isAdmin && !permMap[parts[1]]) { go('#/home'); return; }
         if (parts[1] === 'deals') { mod = 'deals'; fn = 'renderAdminDeals'; break; }
         mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
         break;
+      }
       default: go(isAdmin ? '#/admin' : '#/home'); return;
     }
     const m = await VIEWS[mod]();

@@ -213,6 +213,7 @@ CREATE INDEX IF NOT EXISTS idx_est_created ON establishments(created_at DESC);
 
 // ترقية آمنة لقاعدة البيانات الحالية إن وُجدت
 try { db.exec("ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'"); } catch { /* exists */ }
+try { db.exec('ALTER TABLE users ADD COLUMN permissions_json TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE attendance ADD COLUMN late_minutes INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE attendance ADD COLUMN early_leave_minutes INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE contacts ADD COLUMN funded_at TEXT'); } catch { /* exists */ }
@@ -377,6 +378,7 @@ async function syncFromCloud() {
         fs.writeFileSync(DB_PATH, r.rows[0].data);
         db = new DatabaseSync(DB_PATH);
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+        try { db.exec('ALTER TABLE users ADD COLUMN permissions_json TEXT'); } catch { /* exists */ }
         lastCloudUpdatedAt = new Date(r.rows[0].updated_at).toISOString();
       }
     } catch (e) {

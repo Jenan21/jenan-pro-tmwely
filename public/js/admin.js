@@ -900,18 +900,19 @@ export async function renderUsers(el) {
       const statusBadge = u.approval_status === 'rejected'
         ? '<span class="badge danger">مرفوض</span>'
         : !u.active ? '<span class="badge warn">موقوف</span>' : '';
+      const extraPerms = u.role === 'admin' ? 0 : ['manage_deals', 'manage_establishments', 'manage_products', 'send_announcements', 'view_attendance', 'manage_users'].filter((k) => u.permissions?.[k]).length;
       return `<tr class="clickable ${u.id === selectedUid ? 'row-selected' : ''}" data-sel-u="${u.id}">
-        <td><b>${esc(u.full_name)}</b> ${statusBadge}<div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ''}</div></td>
+        <td><b>${esc(u.full_name)}</b> ${statusBadge}${extraPerms ? ` <span class="badge aqua">${extraPerms} صلاحيات إضافية</span>` : ''}<div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ''}</div></td>
         <td>${attBadge}</td>
         <td class="num">${ds.pending + ds.in_progress + ds.completed}</td>
         <td>${rep ? '<span class="badge ok">تم الرفع</span>' : '<span class="badge warn">بانتظار</span>'}</td>
-        <td><div class="row" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل</button></div></td>
+        <td><div class="row" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل وصلاحيات</button>${u.role !== 'admin' ? `<button type="button" class="iconbtn" data-du="${u.id}" title="حذف الموظف" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}</div></td>
       </tr>`;
     }).join('') : '<tr><td colspan="5" class="muted">لا توجد نتائج مطابقة</td></tr>';
 
     $$('[data-sel-u]', tb).forEach((tr) => {
       tr.onclick = (e) => {
-        if (e.target.closest('[data-eu],[data-approve]')) return;
+        if (e.target.closest('[data-eu],[data-du],[data-approve]')) return;
         selectedUid = Number(tr.dataset.selU);
         $$('[data-sel-u]', tb).forEach((r) => r.classList.toggle('row-selected', Number(r.dataset.selU) === selectedUid));
         paintPreview();
@@ -924,6 +925,14 @@ export async function renderUsers(el) {
       };
     });
     $$('[data-eu]', tb).forEach((b) => { b.onclick = () => openUser(rows.find((x) => x.id === Number(b.dataset.eu))); });
+    $$('[data-du]', tb).forEach((b) => {
+      b.onclick = async () => {
+        const target = rows.find((x) => x.id === Number(b.dataset.du));
+        if (!target) return;
+        if (!(await confirmBox(`هل تريد حذف الموظف «${target.full_name}» نهائياً؟ (ستُنقل معاملاته ومنشآته لحساب المدير ولن تضيع البيانات)`, 'حذف الموظف نهائياً', true))) return;
+        try { await api(`/admin/users/${target.id}`, { method: 'DELETE' }); toast(`تم حذف حساب ${target.full_name} بنجاح`); renderUsers(el); } catch (e) { fail(e); }
+      };
+    });
   };
 
   $('#us-search', el).oninput = (e) => { searchQ = e.target.value; paintTable(); };
@@ -985,32 +994,70 @@ export async function renderUsers(el) {
     };
   });
 
+  const PERM_LIST = [
+    ['manage_deals', 'توزيع وإدارة معاملات الفريق', 'توزيع عشوائي، سحب وتحويل، ومتابعة كل المعاملات'],
+    ['manage_establishments', 'عرض وإدارة جميع المنشآت', 'الاطلاع على كل المنشآت المسجلة وتصدير Excel'],
+    ['manage_products', 'إدارة جهات التمويل والشروط', 'إضافة أو تعديل فوائد وشروط الجهات التمويلية'],
+    ['send_announcements', 'إرسال تعاميم ورسائل للفريق', 'إرسال تعاميم عاجلة ورسائل خاصة ومتابعة من اطلع عليها'],
+    ['view_attendance', 'الاطلاع على حضور وتقارير الفريق', 'عرض سجل الحضور والانصراف والتقارير اليومية للفريق'],
+    ['manage_users', 'إدارة الموظفين واعتماد الحسابات', 'اعتماد الطلبات المعلقة وإضافة أو تعديل الموظفين'],
+    ['use_letters', 'استخدام مولّد الخطابات والـ PDF', 'تجهيز وطباعة خطابات طلب التمويل الرسمية'],
+    ['use_recommend', 'استخدام أداة الترشيح والحاسبة', 'اختبار أهلية المنشآت وحساب الأقساط'],
+    ['add_deals', 'إضافة منشآت ومعاملات جديدة', 'تسجيل منشآت جديدة بمهلة 10 أيام'],
+  ];
+
   const openUser = (u = null) => {
+    const p = u?.permissions || { manage_deals: false, manage_establishments: false, manage_products: false, send_announcements: false, view_attendance: false, manage_users: false, use_letters: true, use_recommend: true, add_deals: true };
     sheet({
-      title: u ? `تعديل: ${esc(u.full_name)}` : 'إنشاء حساب موظف جديد',
+      title: u ? `تعديل وصلاحيات: ${esc(u.full_name)}` : 'إضافة موظف جديد وتحديد صلاحياته',
+      wide: true,
       body: `<form class="stack" id="uf-form">
         <div class="field"><label>الاسم الكامل *</label><input class="input" id="uf-name" required value="${esc(u?.full_name || '')}" placeholder="مثلاً: أحمد العتيبي"></div>
         ${!u ? `<div class="field"><label>اسم المستخدم (إنجليزي بدون مسافات) *</label><input class="input ltr" id="uf-user" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="ahmed"></div>` : ''}
         <div class="form-grid two">
           <div class="field"><label>رقم الجوال</label><input class="input ltr" id="uf-phone" value="${esc(u?.phone || '')}" placeholder="05xxxxxxxx"></div>
-          <div class="field"><label>الصلاحية</label>
-            <select class="input" id="uf-role"><option value="employee" ${u?.role !== 'admin' ? 'selected' : ''}>موظف</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>مدير</option></select>
+          <div class="field"><label>الدور الرئيسي</label>
+            <select class="input" id="uf-role"><option value="employee" ${u?.role !== 'admin' ? 'selected' : ''}>موظف (بصلاحيات مخصصة)</option><option value="admin" ${u?.role === 'admin' ? 'selected' : ''}>مدير (كامل الصلاحيات)</option></select>
           </div>
         </div>
         <div class="field"><label>${u ? 'كلمة مرور جديدة (اتركه فارغاً للإبقاء على الحالية)' : 'كلمة المرور (6 أحرف فأكثر) *'}</label>
           <input class="input ltr" id="uf-pass" type="text" ${u ? '' : 'required'} minlength="6" placeholder="••••••">
         </div>
-        ${u ? `<div class="toggle-row"><div><div class="t">الحساب نشط</div><div class="d">إيقاف الحساب يمنع تسجيل الدخول فوراً</div></div><label class="switch"><input type="checkbox" id="uf-act" ${u.active ? 'checked' : ''}><span></span></label></div>` : ''}
-        <button class="btn lg block" type="submit">${icon('check')} حفظ</button>
+        ${u ? `<div class="toggle-row"><div><div class="t">الحساب نشط ومعتمد</div><div class="d">إيقاف الحساب يمنع تسجيل الدخول فوراً</div></div><label class="switch"><input type="checkbox" id="uf-act" ${u.active ? 'checked' : ''}><span></span></label></div>` : ''}
+        <div id="uf-perms-wrap" class="card flat stack ${u?.role === 'admin' ? 'hidden' : ''}" style="gap:8px;background:var(--aqua-50);border:1px solid var(--aqua-200)">
+          <div style="font-weight:700;color:var(--navy-900)">🔐 صلاحيات الموظف المخصصة (اختر ما تريد منحه له)</div>
+          <div class="stack" style="gap:6px">
+            ${PERM_LIST.map(([k, title, desc]) => `
+              <label class="toggle-row" style="cursor:pointer;padding:6px 4px">
+                <div><div class="t" style="font-size:.88rem">${esc(title)}</div><div class="d">${esc(desc)}</div></div>
+                <span class="switch"><input type="checkbox" data-perm="${k}" ${p[k] ? 'checked' : ''}><span></span></span>
+              </label>`).join('')}
+          </div>
+        </div>
+        <div class="row wrap" style="gap:8px">
+          <button class="btn lg grow" type="submit">${icon('check')} حفظ البيانات والصلاحيات</button>
+          ${u && u.role !== 'admin' ? `<button type="button" class="btn danger lg" id="uf-del">${icon('trash', 'sm')} حذف الموظف</button>` : ''}
+        </div>
       </form>`,
       onMount: (sEl, close) => {
+        $('#uf-role', sEl).onchange = (e) => {
+          $('#uf-perms-wrap', sEl).classList.toggle('hidden', e.target.value === 'admin');
+        };
+        if ($('#uf-del', sEl)) {
+          $('#uf-del', sEl).onclick = async () => {
+            if (!(await confirmBox(`هل تريد حذف الموظف «${u.full_name}» نهائياً؟ (ستُنقل معاملاته ومنشآته لحساب المدير)`, 'حذف نهائي', true))) return;
+            try { await api(`/admin/users/${u.id}`, { method: 'DELETE' }); toast('تم حذف الموظف بنجاح'); close(); renderUsers(el); } catch (err) { fail(err); }
+          };
+        }
         $('#uf-form', sEl).onsubmit = async (e) => {
           e.preventDefault();
           try {
-            const body = { full_name: $('#uf-name', sEl).value, phone: $('#uf-phone', sEl).value, role: $('#uf-role', sEl).value, password: $('#uf-pass', sEl).value || undefined };
+            const permissions = {};
+            $$('[data-perm]', sEl).forEach((cb) => { permissions[cb.dataset.perm] = cb.checked; });
+            const body = { full_name: $('#uf-name', sEl).value, phone: $('#uf-phone', sEl).value, role: $('#uf-role', sEl).value, password: $('#uf-pass', sEl).value || undefined, permissions };
             if (u) { body.active = $('#uf-act', sEl).checked; await api(`/admin/users/${u.id}`, { method: 'PUT', body }); }
             else { body.username = $('#uf-user', sEl).value; await api('/admin/users', { method: 'POST', body }); }
-            toast(u ? 'تم التحديث' : 'تم إنشاء الحساب بنجاح');
+            toast(u ? 'تم حفظ التعديلات والصلاحيات ✓' : 'تم إضافة الموظف وصلاحياته بنجاح ✓');
             close(); renderUsers(el);
           } catch (err) { fail(err); }
         };

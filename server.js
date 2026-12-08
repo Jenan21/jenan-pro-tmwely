@@ -51,7 +51,41 @@ function haversine(lat1, lng1, lat2, lng2) {
 }
 const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
-const publicUser = (u) => u && ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, phone: u.phone, active: !!u.active, approval_status: u.approval_status || 'approved', onboarded: !!u.onboarded, must_change_password: !!u.must_change_password, created_at: u.created_at, last_login_at: u.last_login_at });
+const DEFAULT_PERMS = {
+  manage_deals: false,
+  manage_establishments: false,
+  manage_products: false,
+  send_announcements: false,
+  view_attendance: false,
+  manage_users: false,
+  use_letters: true,
+  use_recommend: true,
+  add_deals: true,
+};
+function parsePerms(u) {
+  if (!u) return { ...DEFAULT_PERMS };
+  if (u.role === 'admin') {
+    const all = {};
+    for (const k of Object.keys(DEFAULT_PERMS)) all[k] = true;
+    return all;
+  }
+  let raw = {};
+  try { raw = u.permissions_json ? JSON.parse(u.permissions_json) : {}; } catch { raw = {}; }
+  const out = { ...DEFAULT_PERMS };
+  for (const k of Object.keys(DEFAULT_PERMS)) {
+    if (k in raw) out[k] = !!raw[k];
+  }
+  return out;
+}
+function sanitizePerms(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = { ...DEFAULT_PERMS };
+  for (const k of Object.keys(DEFAULT_PERMS)) {
+    if (k in raw) out[k] = !!raw[k];
+  }
+  return JSON.stringify(out);
+}
+const publicUser = (u) => u && ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, phone: u.phone, active: !!u.active, approval_status: u.approval_status || 'approved', onboarded: !!u.onboarded, must_change_password: !!u.must_change_password, permissions: parsePerms(u), created_at: u.created_at, last_login_at: u.last_login_at });
 
 const SESSION_SECRET = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || 'jenan-pro-secret-key-2026';
 function signSession(userId, expMs) {
@@ -88,6 +122,11 @@ app.use((req, res, next) => {
 });
 const auth = (req, res, next) => (req.user ? next() : bad(res, 'يرجى تسجيل الدخول', 401));
 const admin = (req, res, next) => (!req.user ? bad(res, 'يرجى تسجيل الدخول', 401) : req.user.role === 'admin' ? next() : bad(res, 'هذه الصفحة للمدير فقط', 403));
+const requirePerm = (perm) => (req, res, next) => {
+  if (!req.user) return bad(res, 'يرجى تسجيل الدخول', 401);
+  if (req.user.role === 'admin' || parsePerms(req.user)[perm]) return next();
+  return bad(res, 'ليس لديك صلاحية لهذا الإجراء — راجع المدير', 403);
+};
 
 const loginAttempts = new Map();
 app.post('/api/login', wrap((req, res) => {
@@ -967,7 +1006,7 @@ function notifyAllProductsUpdate(title, body, actorId) {
   const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', r.lastInsertRowid);
   if (ann) pushAnnouncement(ann);
 }
-app.post('/api/admin/products', admin, wrap((req, res) => {
+app.post('/api/admin/products', requirePerm('manage_products'), wrap((req, res) => {
   const b = req.body || {};
   const p = F.saveProduct(null, b);
   logActivity(req.user.id, 'product_add', `إضافة جهة تمويلية: ${p.entity} — ${p.product}`);
@@ -980,7 +1019,7 @@ app.post('/api/admin/products', admin, wrap((req, res) => {
   }
   res.json({ product: p });
 }));
-app.put('/api/admin/products/:id', admin, wrap((req, res) => {
+app.put('/api/admin/products/:id', requirePerm('manage_products'), wrap((req, res) => {
   const existing = F.getProduct(req.params.id);
   if (!existing) return bad(res, 'الجهة غير موجودة', 404);
   const b = req.body || {};
@@ -996,7 +1035,7 @@ app.put('/api/admin/products/:id', admin, wrap((req, res) => {
   }
   res.json({ product: p });
 }));
-app.delete('/api/admin/products/:id', admin, wrap((req, res) => {
+app.delete('/api/admin/products/:id', requirePerm('manage_products'), wrap((req, res) => {
   const existing = F.getProduct(req.params.id);
   if (!existing) return bad(res, 'الجهة غير موجودة', 404);
   F.deleteProduct(existing.id);
@@ -1050,7 +1089,7 @@ app.get('/api/recommendations', auth, (req, res) => {
 });
 
 // ---------- لوحة المدير ----------
-app.get('/api/admin/establishments', admin, wrap((req, res) => {
+app.get('/api/admin/establishments', requirePerm('manage_establishments'), wrap((req, res) => {
   const where = ['1=1'], params = [];
   if (req.query.employee) { where.push('e.registered_by = ?'); params.push(Number(req.query.employee)); }
   if (req.query.q) {
@@ -1116,12 +1155,12 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const adminBriefing = A.computeAdminBriefing(s);
   res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
 }));
-app.get('/api/admin/requests', admin, (req, res) => {
+app.get('/api/admin/requests', requirePerm('manage_users'), (req, res) => {
   const registrations = q.all("SELECT * FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC").map(publicUser);
   const resets = q.all(`SELECT r.*, u.username, u.full_name, u.phone FROM password_reset_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' ORDER BY r.created_at DESC`);
   res.json({ registrations, resets });
 });
-app.post('/api/admin/users/:id/approve', admin, wrap((req, res) => {
+app.post('/api/admin/users/:id/approve', requirePerm('manage_users'), wrap((req, res) => {
   const u = q.get('SELECT * FROM users WHERE id = ?', Number(req.params.id));
   if (!u) return bad(res, 'غير موجود', 404);
   q.run("UPDATE users SET approval_status = 'approved', active = 1 WHERE id = ?", u.id);
@@ -1130,7 +1169,7 @@ app.post('/api/admin/users/:id/approve', admin, wrap((req, res) => {
   logActivity(req.user.id, 'user_approve', `الموافقة على تسجيل: ${u.full_name}`);
   res.json({ user: publicUser(q.get('SELECT * FROM users WHERE id = ?', u.id)) });
 }));
-app.post('/api/admin/users/:id/reject', admin, wrap((req, res) => {
+app.post('/api/admin/users/:id/reject', requirePerm('manage_users'), wrap((req, res) => {
   const u = q.get('SELECT * FROM users WHERE id = ?', Number(req.params.id));
   if (!u) return bad(res, 'غير موجود', 404);
   q.run("UPDATE users SET approval_status = 'rejected', active = 0 WHERE id = ?", u.id);
@@ -1179,24 +1218,27 @@ app.get('/api/admin/employee/:id', admin, wrap((req, res) => {
     activity: q.all("SELECT * FROM activity WHERE user_id = ? AND action NOT IN ('recommend', 'login', 'password', 'settings', 'letter_template') ORDER BY created_at DESC LIMIT 100", u.id),
   });
 }));
-app.get('/api/admin/users', admin, (req, res) => res.json({ rows: q.all('SELECT * FROM users ORDER BY role, full_name').map(publicUser) }));
-app.post('/api/admin/users', admin, wrap((req, res) => {
+app.get('/api/admin/users', requirePerm('manage_users'), (req, res) => res.json({ rows: q.all('SELECT * FROM users ORDER BY role, full_name').map(publicUser) }));
+app.post('/api/admin/users', requirePerm('manage_users'), wrap((req, res) => {
   const b = req.body || {};
   const username = String(b.username || '').trim();
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) return bad(res, 'اسم المستخدم: 3 أحرف إنجليزية/أرقام على الأقل بدون مسافات');
   if (!b.full_name) return bad(res, 'الاسم الكامل مطلوب');
   if (!b.password || String(b.password).length < 6) return bad(res, 'كلمة المرور 6 أحرف على الأقل');
   if (q.get('SELECT id FROM users WHERE username = ?', username)) return bad(res, 'اسم المستخدم مستخدم مسبقاً');
-  const role = b.role === 'admin' ? 'admin' : 'employee';
-  const r = q.run('INSERT INTO users(username, password_hash, full_name, role, phone, onboarded) VALUES(?, ?, ?, ?, ?, ?)', username, hashPassword(b.password), String(b.full_name).trim(), role, b.phone || null, role === 'admin' ? 1 : 0);
+  const role = req.user.role === 'admin' && b.role === 'admin' ? 'admin' : 'employee';
+  const permsJson = role === 'admin' ? null : sanitizePerms(b.permissions);
+  const r = q.run('INSERT INTO users(username, password_hash, full_name, role, phone, onboarded, permissions_json) VALUES(?, ?, ?, ?, ?, ?, ?)',
+    username, hashPassword(b.password), String(b.full_name).trim(), role, b.phone || null, role === 'admin' ? 1 : 0, permsJson);
   logActivity(req.user.id, 'user_add', `إنشاء حساب: ${b.full_name}`);
   res.json({ user: publicUser(q.get('SELECT * FROM users WHERE id = ?', r.lastInsertRowid)) });
 }));
-app.put('/api/admin/users/:id', admin, wrap((req, res) => {
+app.put('/api/admin/users/:id', requirePerm('manage_users'), wrap((req, res) => {
   const u = q.get('SELECT * FROM users WHERE id = ?', Number(req.params.id));
   if (!u) return bad(res, 'غير موجود', 404);
   const b = req.body || {};
   if (u.id === req.user.id && b.active === false) return bad(res, 'لا يمكنك إيقاف حسابك');
+  if (u.role === 'admin' && req.user.role !== 'admin') return bad(res, 'لا يمكنك تعديل حساب المدير', 403);
   if (b.password) {
     if (String(b.password).length < 6) return bad(res, 'كلمة المرور 6 أحرف على الأقل');
     q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), u.id);
@@ -1208,10 +1250,11 @@ app.put('/api/admin/users/:id', admin, wrap((req, res) => {
   if (b.active === true && nextApproval !== 'approved' && !validStatuses.includes(b.approval_status)) {
     nextApproval = 'approved';
   }
-  q.run('UPDATE users SET full_name = ?, phone = ?, active = ?, role = ?, approval_status = ? WHERE id = ?',
+  const nextRole = (u.id === req.user.id || req.user.role !== 'admin') ? u.role : (b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : u.role);
+  const nextPerms = b.permissions !== undefined ? (nextRole === 'admin' ? null : sanitizePerms(b.permissions)) : u.permissions_json;
+  q.run('UPDATE users SET full_name = ?, phone = ?, active = ?, role = ?, approval_status = ?, permissions_json = ? WHERE id = ?',
     String(b.full_name || u.full_name).trim(), b.phone ?? u.phone, nextActive,
-    u.id === req.user.id ? u.role : (b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : u.role),
-    nextApproval, u.id);
+    nextRole, nextApproval, nextPerms, u.id);
   if (nextApproval === 'approved' && nextActive) {
     const uname = String(u.username || '').toLowerCase();
     for (const k of loginAttempts.keys()) { if (k.endsWith(`|${uname}`)) loginAttempts.delete(k); }
@@ -1219,7 +1262,32 @@ app.put('/api/admin/users/:id', admin, wrap((req, res) => {
   if (b.active === false || nextApproval !== 'approved') q.run('DELETE FROM sessions WHERE user_id = ?', u.id);
   res.json({ user: publicUser(q.get('SELECT * FROM users WHERE id = ?', u.id)) });
 }));
-app.get('/api/admin/attendance', admin, wrap((req, res) => {
+app.delete('/api/admin/users/:id', requirePerm('manage_users'), wrap((req, res) => {
+  const u = q.get('SELECT * FROM users WHERE id = ?', Number(req.params.id));
+  if (!u) return bad(res, 'الموظف غير موجود', 404);
+  if (u.id === req.user.id) return bad(res, 'لا يمكنك حذف حسابك الشخصي');
+  if (u.role === 'admin') {
+    if (req.user.role !== 'admin') return bad(res, 'لا يمكنك حذف حساب المدير', 403);
+    const adminCnt = q.get("SELECT COUNT(*) n FROM users WHERE role = 'admin'").n;
+    if (adminCnt <= 1) return bad(res, 'لا يمكن حذف المدير الوحيد في النظام');
+  }
+  const fallbackOwner = req.user.id;
+  q.run('UPDATE contacts SET owner_id = ? WHERE owner_id = ?', fallbackOwner, u.id);
+  q.run('UPDATE contacts SET created_by = NULL WHERE created_by = ?', u.id);
+  q.run('UPDATE deals SET assigned_to = ? WHERE assigned_to = ?', fallbackOwner, u.id);
+  q.run('UPDATE deals SET previous_owner_id = NULL WHERE previous_owner_id = ?', u.id);
+  q.run('UPDATE deals SET created_by = NULL WHERE created_by = ?', u.id);
+  q.run('UPDATE deal_files SET uploaded_by = NULL WHERE uploaded_by = ?', u.id);
+  q.run('UPDATE deal_history SET user_id = NULL WHERE user_id = ?', u.id);
+  q.run('UPDATE interactions SET user_id = ? WHERE user_id = ?', fallbackOwner, u.id);
+  q.run('UPDATE recommendations SET user_id = ? WHERE user_id = ?', fallbackOwner, u.id);
+  q.run('UPDATE establishments SET registered_by = NULL WHERE registered_by = ?', u.id);
+  q.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+  q.run('DELETE FROM users WHERE id = ?', u.id);
+  logActivity(req.user.id, 'user_delete', `حذف حساب الموظف: ${u.full_name} (@${u.username})`);
+  res.json({ ok: true });
+}));
+app.get('/api/admin/attendance', requirePerm('view_attendance'), wrap((req, res) => {
   const to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : today();
   const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : A.addDays(to, -6);
   const params = [from, to];
@@ -1251,7 +1319,7 @@ app.get('/api/admin/activity', admin, (req, res) => {
     ),
   });
 });
-app.get('/api/admin/reports', admin, (req, res) => {
+app.get('/api/admin/reports', requirePerm('view_attendance'), (req, res) => {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today();
   res.json({ date: d, rows: q.all('SELECT r.*, u.full_name FROM reports r JOIN users u ON u.id = r.user_id WHERE r.date = ? ORDER BY u.full_name', d) });
 });
@@ -1348,7 +1416,7 @@ app.post('/api/announcements/:id/read', auth, wrap((req, res) => {
   q.run('INSERT OR IGNORE INTO announcement_reads(announcement_id, user_id, read_at) VALUES(?, ?, ?)', id, req.user.id, nowIso());
   res.json({ ok: true });
 }));
-app.get('/api/admin/announcements', admin, (req, res) => {
+app.get('/api/admin/announcements', requirePerm('send_announcements'), (req, res) => {
   const activeEmps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND active = 1 AND approval_status = 'approved' ORDER BY full_name");
   const rows = q.all(`
     SELECT a.*, t.full_name AS target_name, u.full_name AS author_name
@@ -1367,7 +1435,7 @@ app.get('/api/admin/announcements', admin, (req, res) => {
   }
   res.json({ rows });
 });
-app.post('/api/admin/announcements', admin, wrap((req, res) => {
+app.post('/api/admin/announcements', requirePerm('send_announcements'), wrap((req, res) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
   const body = String(b.body || '').trim();
@@ -1386,7 +1454,7 @@ app.post('/api/admin/announcements', admin, wrap((req, res) => {
   pushAnnouncement(ann);
   res.json({ announcement: ann });
 }));
-app.delete('/api/admin/announcements/:id', admin, (req, res) => {
+app.delete('/api/admin/announcements/:id', requirePerm('send_announcements'), (req, res) => {
   q.run('DELETE FROM announcements WHERE id = ?', Number(req.params.id));
   res.json({ ok: true });
 });
@@ -1709,7 +1777,7 @@ app.delete('/api/deals/:id/files/:fid', auth, wrap((req, res) => {
 }));
 
 // إدارة توزيع المعاملات وبيان الموظفين (للمدير)
-app.get('/api/admin/deals', admin, wrap((req, res) => {
+app.get('/api/admin/deals', requirePerm('manage_deals'), wrap((req, res) => {
   Deals.processDealTimers(pushAnnouncement);
   const empId = Number(req.query.employee) || 0;
   const where = empId ? ' WHERE d.assigned_to = ?' : '';
@@ -1742,7 +1810,7 @@ app.get('/api/admin/deals', admin, wrap((req, res) => {
   }
   res.json({ rows, fairness: Deals.getFairnessStats() });
 }));
-app.post('/api/admin/deals', admin, wrap((req, res) => {
+app.post('/api/admin/deals', requirePerm('manage_deals'), wrap((req, res) => {
   const b = req.body || {};
   const phone = String(b.phone || '').trim();
   const company = String(b.company || '').trim() || null;
@@ -1771,14 +1839,14 @@ app.post('/api/admin/deals', admin, wrap((req, res) => {
   );
   res.json({ deal: Deals.enrichDeal(deal), chosen });
 }));
-app.post('/api/admin/deals/:id/reassign', admin, wrap((req, res) => {
+app.post('/api/admin/deals/:id/reassign', requirePerm('manage_deals'), wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
   if (!d) return bad(res, 'غير موجود', 404);
   const next = Deals.reassignDeal(d, req.user.id, pushAnnouncement, false, req.body?.target_user_id || null);
   if (!next) return bad(res, 'لا يوجد موظف آخر متاح لتحويل المعاملة إليه');
   res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)), next });
 }));
-app.post('/api/admin/deals/:id/missing-docs', admin, wrap((req, res) => {
+app.post('/api/admin/deals/:id/missing-docs', requirePerm('manage_deals'), wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
   if (!d) return bad(res, 'غير موجود', 404);
   const docs = Array.isArray(req.body?.docs)
