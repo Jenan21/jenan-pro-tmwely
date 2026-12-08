@@ -686,7 +686,8 @@ export async function renderLetters(el) {
         <h2>${icon('spark')} 2. معاينة الخطاب الجاهز</h2>
         <div class="row wrap" style="gap:6px">
           <button type="button" class="btn sm" id="lt-copy">${icon('copy', 'sm')} نسخ النص</button>
-          <button type="button" class="btn ok sm" id="lt-print">${icon('file', 'sm')} طباعة / حفظ PDF رسمي</button>
+          <button type="button" class="btn ok sm" id="lt-save-pdf">${icon('download', 'sm')} حفظ ملف PDF</button>
+          <button type="button" class="btn outline sm" id="lt-print">${icon('file', 'sm')} طباعة</button>
         </div>
       </div>
       <textarea class="input" id="lt-preview" style="min-height:320px;line-height:1.95;font-size:.94rem;background:var(--silver-50)"></textarea>
@@ -827,22 +828,69 @@ export async function renderLetters(el) {
     $(id, el).onchange = renderPreview;
   });
   $('#lt-copy', el).onclick = () => copyText($('#lt-preview', el).value);
-  $('#lt-print', el).onclick = () => {
+  const buildLetterHtmlFragment = () => {
     const txt = $('#lt-preview', el).value;
     const purposeText = buildPurposeTextTable();
     const htmlBody = txt.includes(purposeText)
       ? txt.split(purposeText).map((part) => `<div style="white-space:pre-wrap">${esc(part)}</div>`).join(buildPurposeHtmlTable())
-      : `<pre>${esc(txt)}</pre>`;
+      : `<div style="white-space:pre-wrap">${esc(txt)}</div>`;
+    return `<div dir="rtl" style="font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;padding:28px 34px;color:#0f172a;line-height:2;font-size:14.5px;background:#fff">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #071a28;padding-bottom:12px;margin-bottom:24px">
+        <img src="${LOGO_SRC}" alt="جنان برو" style="height:46px">
+        <div style="text-align:left"><b>جنان برو للاستشارات التمويلية</b><div style="font-size:12px;color:#64748b">${esc(todayStr)}</div></div>
+      </div>
+      ${htmlBody}
+    </div>`;
+  };
+  const openPrintWindow = () => {
     const w = window.open('', '_blank', 'width=850,height=950');
     if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
     w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب طلب تمويل — جنان برو</title>
-      <style>body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;padding:40px 48px;color:#0f172a;line-height:2;font-size:15px}
-      .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #071a28;padding-bottom:14px;margin-bottom:28px}
-      .hdr img{height:46px}pre{white-space:pre-wrap;font-family:inherit;margin:0}</style></head>
-      <body><div class="hdr"><img src="${LOGO_SRC}" alt="جنان برو"><div><b>جنان برو للاستشارات التمويلية</b><div style="font-size:12px;color:#64748b">${esc(todayStr)}</div></div></div>
-      ${htmlBody}<script>window.onload=()=>window.print();</script></body></html>`);
+      <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+      <style>body{margin:0;background:#fff}@media print{@page{margin:12mm}}</style></head>
+      <body>${buildLetterHtmlFragment()}<script>window.onload=()=>setTimeout(()=>window.print(),250);</script></body></html>`);
     w.document.close();
   };
+  const loadHtml2Pdf = () => new Promise((resolve, reject) => {
+    if (window.html2pdf) return resolve(window.html2pdf);
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    s.onload = () => (window.html2pdf ? resolve(window.html2pdf) : reject(new Error('تعذر تحميل مكتبة PDF')));
+    s.onerror = () => reject(new Error('تعذر تحميل مكتبة PDF'));
+    document.head.appendChild(s);
+  });
+  $('#lt-save-pdf', el).onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.textContent = 'جارٍ تجهيز ملف PDF…';
+    const estName = ($('#lt-est', el).value.trim() || 'منشأة').replace(/[\\/:*?"<>|]+/g, '-');
+    const filename = `خطاب-طلب-تمويل-${estName}.pdf`;
+    let host = null;
+    try {
+      const h2p = await loadHtml2Pdf();
+      host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;z-index:-1';
+      host.innerHTML = buildLetterHtmlFragment();
+      document.body.appendChild(host);
+      await h2p().set({
+        margin: [8, 8, 8, 8],
+        filename,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, letterRendering: false },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      }).from(host.firstElementChild).save();
+      toast('تم حفظ ملف PDF على جهازك بنجاح ✓');
+    } catch {
+      toast('تعذر التحميل المباشر — سيتم فتح نافذة الطباعة لحفظ PDF', 'info');
+      openPrintWindow();
+    } finally {
+      if (host) host.remove();
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  };
+  $('#lt-print', el).onclick = openPrintWindow;
   if ($('#lt-del-tpl', el)) {
     $('#lt-del-tpl', el).onclick = async () => {
       if (!(await confirmBox('حذف هذا القالب نهائياً؟', 'حذف', true))) return;
