@@ -25,9 +25,10 @@ function statusInfo(d) {
   if (d.status === 'completed') return { cls: 'ok', text: 'تم تقديم الطلب' };
   if (d.status === 'cancelled') return { cls: '', text: 'ملغاة' };
   const days = d.days_left ?? 0;
-  if (days <= 2) return { cls: 'danger', text: `تحت التجهيز · باقي ${days} يوم` };
-  if (days <= (d.sla_days >= 10 ? 5 : 3)) return { cls: 'warn', text: `تحت التجهيز · باقي ${days} أيام` };
-  return { cls: 'aqua', text: `تحت التجهيز · باقي ${days} أيام` };
+  const sla = d.sla_days || 10;
+  if (days <= 2) return { cls: 'danger', text: `⏱️ باقي ${days} يوم من ${sla}` };
+  if (days <= (sla >= 10 ? 5 : 3)) return { cls: 'warn', text: `⏱️ باقي ${days} أيام من ${sla}` };
+  return { cls: 'aqua', text: `⏱️ باقي ${days} أيام من ${sla}` };
 }
 
 function dealCardHtml(d, isAdmin) {
@@ -91,6 +92,7 @@ export async function renderMyDeals(el) {
       <div class="split-main card stack" style="gap:10px">
         <div class="adm-pop-toolbar">
           <input class="pl-inp adm-pop-search" id="md-search" placeholder="🔍 بحث برقم المعاملة، اسم المنشأة، أو الجوال…">
+          <button type="button" class="btn sm" id="md-add-deal">${icon('plus', 'sm')} إضافة منشأة جديدة (مهلة 10 أيام)</button>
         </div>
         <div class="stack" id="md-list" style="gap:8px"></div>
       </div>
@@ -180,6 +182,82 @@ export async function renderMyDeals(el) {
     b.onclick = () => { filter = b.dataset.f; $$('#md-tabs button', el).forEach((x) => x.classList.toggle('on', x === b)); paint(); };
   });
   $('#md-search', el).oninput = (e) => { qStr = e.target.value; paint(); };
+  if ($('#md-add-deal', el)) {
+    $('#md-add-deal', el).onclick = () => {
+      let addFiles = [];
+      sheet({
+        title: 'إضافة منشأة جديدة بسجل المعاملات (مهلة 10 أيام)',
+        wide: true,
+        body: `<form class="stack" id="md-new-form">
+          <div class="banner info">${icon('clock', 'sm')}<span>بمجرد إضافة المنشأة يبدأ العد التنازلي <b>(10 أيام)</b> أمامك، وعند انتهاء المهلة دون إكمالها تُحوَّل تلقائياً مع مرفقاتها كاملة لموظف آخر.</span></div>
+          <div class="form-grid two">
+            <div class="field"><label>اسم المنشأة / الشركة *</label><input class="input" id="mn-comp" required placeholder="مؤسسة أو شركة…"></div>
+            <div class="field"><label>رقم التواصل *</label><input class="input ltr" id="mn-phone" type="tel" required placeholder="05xxxxxxxx"></div>
+          </div>
+          <div class="form-grid two">
+            <div class="field"><label>اسم العميل / المسؤول</label><input class="input" id="mn-name" placeholder="الاسم"></div>
+            <div class="field"><label>المدينة</label><input class="input" id="mn-city" placeholder="الرياض، جدة…"></div>
+          </div>
+          <div class="form-grid two">
+            <div class="field"><label>نوع التمويل / الجهة المرشحة</label><input class="input" id="mn-type" placeholder="نقاط بيع، إقرارات، تأجير…"></div>
+            <div class="field"><label>المبلغ المطلوب (ريال)</label><input class="input ltr" type="number" id="mn-amt" placeholder="500000"></div>
+          </div>
+          <div class="field"><label>ملاحظات وتفاصيل</label><textarea class="input" id="mn-notes" style="min-height:60px" placeholder="تفاصيل أولية عن المنشأة…"></textarea></div>
+          <div class="card flat stack" style="gap:6px;background:var(--aqua-50);border:1px dashed var(--aqua-400)">
+            <div class="spread wrap" style="gap:8px">
+              <span class="small" style="font-weight:700">📎 مرفقات المنشأة (اختياري)</span>
+              <label class="btn outline sm" style="cursor:pointer">${icon('download', 'sm')} اختيار ملفات
+                <input type="file" id="mn-files" class="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt">
+              </label>
+            </div>
+            <div id="mn-files-list" class="row wrap" style="gap:6px"><span class="xs muted">بدون مرفقات</span></div>
+          </div>
+          <button class="btn ok lg block" type="submit" id="mn-save">${icon('check')} إضافة المنشأة وبدء العد التنازلي (10 أيام)</button>
+        </form>`,
+        onMount: (sEl, close) => {
+          const paintF = () => {
+            const box = $('#mn-files-list', sEl);
+            box.innerHTML = addFiles.length
+              ? addFiles.map((f, i) => `<span class="badge aqua" style="gap:4px">${esc(f.name)} <button type="button" data-rm-mn="${i}" style="border:0;background:none;color:var(--danger);cursor:pointer;font-weight:800">✕</button></span>`).join('')
+              : '<span class="xs muted">بدون مرفقات</span>';
+            $$('[data-rm-mn]', box).forEach((b) => { b.onclick = () => { addFiles.splice(Number(b.dataset.rmMn), 1); paintF(); }; });
+          };
+          $('#mn-files', sEl).onchange = (e) => {
+            for (const f of [...(e.target.files || [])]) {
+              if (f.size > 10 * 1024 * 1024) { toast(`"${f.name}" أكبر من 10 ميجابايت`, 'err'); continue; }
+              addFiles.push(f);
+            }
+            e.target.value = '';
+            paintF();
+          };
+          const toDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+          $('#md-new-form', sEl).onsubmit = async (e) => {
+            e.preventDefault();
+            const btn = $('#mn-save', sEl); btn.disabled = true;
+            try {
+              const r = await api('/deals', {
+                method: 'POST',
+                body: {
+                  company: $('#mn-comp', sEl).value, phone: $('#mn-phone', sEl).value, client_name: $('#mn-name', sEl).value,
+                  city: $('#mn-city', sEl).value, financing_type: $('#mn-type', sEl).value, requested_amount: $('#mn-amt', sEl).value,
+                  employee_notes: $('#mn-notes', sEl).value,
+                },
+              });
+              for (const f of addFiles) {
+                try {
+                  const dataUrl = await toDataUrl(f);
+                  await api(`/deals/${r.deal.id}/files`, { method: 'POST', body: { name: f.name, mime: f.type, data: dataUrl } });
+                } catch { /* ignore individual file err */ }
+              }
+              toast('تمت إضافة المنشأة بنجاح — بدأ العد التنازلي (10 أيام) ✓');
+              close();
+              renderMyDeals(el);
+            } catch (err) { fail(err); btn.disabled = false; }
+          };
+        },
+      });
+    };
+  }
   paint();
 }
 

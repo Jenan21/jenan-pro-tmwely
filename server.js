@@ -398,15 +398,30 @@ app.post('/api/contacts', auth, wrap((req, res) => {
   const r = q.run(`INSERT INTO contacts(owner_id, type, name, phone, company, city, status, broker_id, notes, next_followup, funded_at, funded_90_notified, incomplete_reason, created_by)
     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`, owner, p.type, p.name, p.phone, p.company, p.city, statusVal, p.broker_id, p.notes, p.next_followup, fundedAt, incReason, req.user.id);
   const cid = r.lastInsertRowid;
+  let createdDealId = null;
   if (p.type === 'client' || p.type === 'company' || p.company) {
+    const ownerUser = q.get('SELECT id, full_name, role FROM users WHERE id = ?', owner);
+    if (ownerUser && ownerUser.role === 'employee' && !['funded', 'rejected', 'lost', 'inactive'].includes(statusVal)) {
+      const at = nowIso();
+      const dl = Deals.plusDaysIso(10);
+      const dr = q.run(
+        `INSERT INTO deals(client_name, phone, company, city, admin_notes, status, assigned_to, contact_id, assigned_at, accepted_at, deadline_at, sla_days, created_by)
+         VALUES(?, ?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, 10, ?)`,
+        p.name, p.phone || '—', p.company || null, p.city || null, p.notes || null,
+        owner, cid, at, at, dl, req.user.id,
+      );
+      createdDealId = dr.lastInsertRowid;
+      q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+        createdDealId, req.user.id, 'created', `إضافة منشأة جديدة بواسطة ${ownerUser.full_name} — بدأ العد التنازلي (10 أيام)`);
+    }
     recordEstablishment({
       name: p.company || p.name, owner_name: p.company ? p.name : null,
-      phone: p.phone, city: p.city, source: 'contact', contact_id: cid, registered_by: req.user.id,
+      phone: p.phone, city: p.city, source: 'contact', contact_id: cid, deal_id: createdDealId, registered_by: req.user.id,
       incomplete_reason: incReason,
     });
   }
-  logActivity(req.user.id, 'contact_add', `إضافة ${({ client: 'عميل', broker: 'وسيط', company: 'جهة', other: 'جهة اتصال' })[p.type]}: ${p.name}`);
-  res.json({ contact: q.get(`${CONTACT_SELECT} WHERE c.id = ?`, cid) });
+  logActivity(req.user.id, 'contact_add', `إضافة ${({ client: 'عميل', broker: 'وسيط', company: 'جهة', other: 'جهة اتصال' })[p.type]}: ${p.company || p.name}${createdDealId ? ' (بدأت مهلة 10 أيام)' : ''}`);
+  res.json({ contact: q.get(`${CONTACT_SELECT} WHERE c.id = ?`, cid), deal_id: createdDealId });
 }));
 app.get('/api/contacts/:id', auth, wrap((req, res) => {
   const c = q.get(`${CONTACT_SELECT} WHERE c.id = ?`, Number(req.params.id));
@@ -1397,6 +1412,37 @@ app.get('/api/deals/:id', auth, wrap((req, res) => {
   const files = q.all('SELECT f.*, u.full_name AS uploader_name FROM deal_files f LEFT JOIN users u ON u.id = f.uploaded_by WHERE f.deal_id = ? ORDER BY f.created_at DESC', d.id);
   const history = q.all('SELECT h.*, u.full_name AS user_name FROM deal_history h LEFT JOIN users u ON u.id = h.user_id WHERE h.deal_id = ? ORDER BY h.created_at DESC', d.id);
   res.json({ deal: Deals.enrichDeal(d), files, history });
+}));
+app.post('/api/deals', auth, wrap((req, res) => {
+  const b = req.body || {};
+  const phone = String(b.phone || '').trim();
+  const company = String(b.company || '').trim() || null;
+  const clientName = String(b.client_name || '').trim() || null;
+  if (!phone && !company && !clientName) return bad(res, 'أدخل اسم المنشأة أو رقم التواصل');
+  const at = nowIso();
+  const deadline = Deals.plusDaysIso(10);
+  const cr = q.run(
+    `INSERT INTO contacts(owner_id, type, name, phone, company, city, status, notes, created_by) VALUES(?, 'client', ?, ?, ?, ?, 'new', ?, ?)`,
+    req.user.id, clientName || company || phone, phone || null, company, String(b.city || '').trim() || null, String(b.employee_notes || '').trim() || null, req.user.id,
+  );
+  const contactId = cr.lastInsertRowid;
+  const r = q.run(
+    `INSERT INTO deals(client_name, phone, company, city, financing_type, requested_amount, employee_notes, status, assigned_to, contact_id, assigned_at, accepted_at, deadline_at, sla_days, created_by)
+     VALUES(?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, 10, ?)`,
+    clientName, phone || '—', company, String(b.city || '').trim() || null,
+    String(b.financing_type || '').trim() || null, Number(b.requested_amount) || null,
+    String(b.employee_notes || '').trim() || null, req.user.id, contactId, at, at, deadline, req.user.id,
+  );
+  const deal = q.get(`${DEAL_SELECT} WHERE d.id = ?`, r.lastInsertRowid);
+  recordEstablishment({
+    name: company || clientName || phone, owner_name: company ? clientName : null,
+    phone: phone || null, city: String(b.city || '').trim() || null, source: 'deal',
+    contact_id: contactId, deal_id: deal.id, registered_by: req.user.id,
+  });
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    deal.id, req.user.id, 'created', `إضافة منشأة جديدة بواسطة ${req.user.full_name} — بدأ العد التنازلي (10 أيام)`);
+  logActivity(req.user.id, 'contact_add', `إضافة منشأة جديدة بسجل المعاملات: ${Deals.dealLabel(deal)} (مهلة 10 أيام)`);
+  res.json({ deal: Deals.enrichDeal(deal) });
 }));
 app.post('/api/deals/:id/accept', auth, wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
