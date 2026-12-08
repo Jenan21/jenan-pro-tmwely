@@ -753,8 +753,96 @@ function findMentionedEmployee(qNorm, history = []) {
   return null;
 }
 
+/** تقييم شامل لأداء الموظف من جميع الجوانب خلال آخر N يوماً (افتراضياً 15 يوماً) */
+function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
+  const tz = s.timezone || 'Asia/Riyadh';
+  const today = tzDate(new Date(), tz);
+  const fromDate = addDays(today, -(days - 1));
+  const sinceIso = dayStartIso(fromDate, tz);
+
+  // 1. المعاملات والإنجاز والالتزام بالمهل (25 نقطة)
+  const completedDeals = q.get("SELECT COUNT(*) n FROM deals WHERE assigned_to = ? AND status = 'completed' AND completed_at >= ?", userId, sinceIso).n;
+  const activeDeals = q.all("SELECT status, deadline_at, details_json FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress')", userId);
+  const overdueDeals = activeDeals.filter((d) => d.status === 'in_progress' && d.deadline_at && new Date(d.deadline_at).getTime() < Date.now()).length;
+  const lostByTimeout = q.get("SELECT COUNT(*) n FROM deal_history WHERE action = 'reassigned' AND details LIKE '%انتهاء المهلة%' AND created_at >= ? AND deal_id IN (SELECT id FROM deals WHERE previous_owner_id = ?)", sinceIso, userId).n;
+  const dealsScore = Math.max(0, Math.min(25, completedDeals * 7 + (activeDeals.length > 0 && overdueDeals === 0 ? 6 : 0) - overdueDeals * 6 - lostByTimeout * 8));
+
+  // 2. سرعة الرد على تقييم الأهلية خلال ساعة (15 نقطة)
+  const recentDeals = q.all('SELECT details_json FROM deals WHERE assigned_to = ? AND accepted_at >= ?', userId, sinceIso);
+  let evalTotal = 0, evalOnTime = 0, evalLate = 0;
+  for (const d of recentDeals) {
+    let det = {};
+    try { det = d.details_json ? JSON.parse(d.details_json) : {}; } catch { det = {}; }
+    if (det.eval_result) {
+      evalTotal++;
+      if (det.eval_within_hour) evalOnTime++; else evalLate++;
+    } else if (det.eval_deadline_at && Date.now() > new Date(det.eval_deadline_at).getTime()) {
+      evalTotal++;
+      evalLate++;
+    }
+  }
+  const evalScore = evalTotal === 0 ? 10 : Math.round((evalOnTime / evalTotal) * 15);
+
+  // 3. الحضور والانضباط (15 نقطة)
+  const attRows = q.all('SELECT check_in_at, late_minutes, early_leave_minutes FROM attendance WHERE user_id = ? AND date BETWEEN ? AND ?', userId, fromDate, today);
+  const presentDays = attRows.filter((a) => a.check_in_at).length;
+  const lateDays = attRows.filter((a) => (a.late_minutes || 0) > 0).length;
+  const earlyDays = attRows.filter((a) => (a.early_leave_minutes || 0) > 0).length;
+  const workDaysRef = Math.max(1, Math.min(days, 11));
+  const attBase = Math.min(15, Math.round((presentDays / workDaysRef) * 15));
+  const attScore = Math.max(0, attBase - lateDays * 2 - earlyDays * 2);
+
+  // 4. التواصل وإضافة المنشآت والوسطاء والعروض (20 نقطة)
+  const touches = q.get('SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND created_at >= ?', userId, sinceIso).n;
+  const offers = q.get("SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND type = 'offer' AND created_at >= ?", userId, sinceIso).n;
+  const newContacts = q.get('SELECT COUNT(*) n FROM contacts WHERE owner_id = ? AND created_at >= ?', userId, sinceIso).n;
+  const commScore = Math.min(20, Math.round(Math.min(10, (touches / Math.max(1, (s.daily_call_target || 15) * 3)) * 10) + Math.min(6, newContacts * 1.2) + Math.min(4, offers * 1.5)));
+
+  // 5. التقارير اليومية (15 نقطة)
+  const reportsCount = q.get('SELECT COUNT(*) n FROM reports WHERE user_id = ? AND date BETWEEN ? AND ?', userId, fromDate, today).n;
+  const repScore = Math.min(15, Math.round((reportsCount / workDaysRef) * 15));
+
+  // 6. إنجاز المهام والاطلاع على التعاميم (10 نقاط)
+  const tasksDone = q.get('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND date BETWEEN ? AND ? AND done = 1', userId, fromDate, today).n;
+  const annRead = q.get('SELECT COUNT(*) n FROM announcement_reads WHERE user_id = ? AND read_at >= ?', userId, sinceIso).n;
+  const disciplineScore = Math.min(10, Math.min(6, tasksDone) + Math.min(4, annRead * 2));
+
+  const totalScore = Math.max(0, Math.min(100, dealsScore + evalScore + attScore + commScore + repScore + disciplineScore));
+  const grade = totalScore >= 85 ? 'ممتاز' : totalScore >= 70 ? 'جيد جداً' : totalScore >= 55 ? 'جيد' : totalScore >= 40 ? 'مقبول' : 'يحتاج تطوير';
+
+  const strengths = [];
+  const weaknesses = [];
+  if (dealsScore >= 18) strengths.push(`إنجاز قوي للمعاملات (${completedDeals} مقدّمة)`);
+  else if (overdueDeals > 0 || lostByTimeout > 0) weaknesses.push(`تأخر في مهل المعاملات (متأخرة: ${overdueDeals}، مسحوبة: ${lostByTimeout})`);
+  if (evalTotal > 0 && evalOnTime === evalTotal) strengths.push('سرعة استجابة ممتازة لتقييم الأهلية خلال ساعة');
+  else if (evalLate > 0) weaknesses.push(`تأخر في الرد على الأهلية خلال ساعة (${evalLate} مرة)`);
+  if (attScore >= 12) strengths.push(`انضباط ممتاز في الحضور (${presentDays} يوم)`);
+  else weaknesses.push(`الحضور والتأخير يحتاج تحسناً (حضور ${presentDays} يوم · تأخير ${lateDays})`);
+  if (commScore >= 14) strengths.push(`نشاط عالٍ في التواصل وإضافة المنشآت (${touches} تواصل · ${newContacts} منشأة/جهة)`);
+  else weaknesses.push(`ضعف في التواصل اليومي وإضافة المنشآت (${touches} تواصل فقط)`);
+  if (repScore >= 11) strengths.push(`التزام برفع التقارير اليومية (${reportsCount} تقرير)`);
+  else weaknesses.push(`قلة رفع التقارير اليومية (${reportsCount} تقرير خلال ${days} يوماً)`);
+
+  return {
+    days,
+    totalScore,
+    grade,
+    breakdown: {
+      deals: { score: dealsScore, max: 25, completed: completedDeals, overdue: overdueDeals, lostByTimeout },
+      evalSpeed: { score: evalScore, max: 15, onTime: evalOnTime, total: evalTotal },
+      attendance: { score: attScore, max: 15, presentDays, lateDays, earlyDays },
+      communication: { score: commScore, max: 20, touches, newContacts, offers },
+      reports: { score: repScore, max: 15, count: reportsCount },
+      discipline: { score: disciplineScore, max: 10, tasksDone, annRead },
+    },
+    strengths,
+    weaknesses,
+  };
+}
+
 function buildEmployeeSupervisorReport(emp, today, s) {
   const ev = computeEvaluation(emp.id, today, s);
+  const comp15 = computeComprehensiveScore(emp.id, 15, s);
   const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', emp.id, today);
   const rep = q.get('SELECT * FROM reports WHERE user_id = ? AND date = ?', emp.id, today);
   const deals = q.all("SELECT company, client_name, status, deadline_at FROM deals WHERE assigned_to = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 30", emp.id);
@@ -768,13 +856,20 @@ function buildEmployeeSupervisorReport(emp, today, s) {
     : att.late_minutes > 0
       ? `حضر متأخراً (${att.late_minutes} دقيقة)`
       : 'حاضر في الموعد ✓';
+  const b = comp15.breakdown;
   const advice = [
-    `تقرير إشرافي مباشر — ${emp.full_name} (@${emp.username}) [${statusAr}]:`,
-    `• التقييم اليومي: ${ev.score}/100 (${ev.grade})`,
-    `• الحضور اليوم: ${attLine}`,
-    `• التقرير اليومي: ${rep ? `تم الرفع ✓${rep.done_text ? ` (${String(rep.done_text).slice(0, 70)})` : ''}` : 'لم يُرفع بعد'}`,
-    `• المعاملات: بانتظار الاستلام (${pend.length}) · قيد التجهيز (${prog.length}) · مقدّمة (${comp.length})${overdue.length ? ` · ⚠️ متأخرة (${overdue.length})` : ''}`,
-    overdue.length ? `• معاملات تجاوزت المهلة: ${overdue.map((x) => x.company || x.client_name).join('، ')}` : null,
+    `تقرير إشرافي شامل — ${emp.full_name} (@${emp.username}) [${statusAr}]:`,
+    `• التقييم الشامل (آخر 15 يوماً): ${comp15.totalScore}/100 (${comp15.grade}) | تقييم اليوم: ${ev.score}/100`,
+    `• تفصيل التقييم من جميع الجوانب:`,
+    `  1) إنجاز المعاملات والمهل: ${b.deals.score}/${b.deals.max} (مقدّمة: ${b.deals.completed} · متأخرة: ${b.deals.overdue})`,
+    `  2) سرعة الرد على الأهلية خلال ساعة: ${b.evalSpeed.score}/${b.evalSpeed.max}`,
+    `  3) الحضور والانضباط: ${b.attendance.score}/${b.attendance.max} (حضور: ${b.attendance.presentDays} يوم · تأخير: ${b.attendance.lateDays})`,
+    `  4) التواصل والمنشآت والعروض: ${b.communication.score}/${b.communication.max} (${b.communication.touches} تواصل · ${b.communication.newContacts} جهة)`,
+    `  5) التقارير اليومية: ${b.reports.score}/${b.reports.max} (${b.reports.count} تقرير)`,
+    `  6) المهام والاطلاع على التعاميم: ${b.discipline.score}/${b.discipline.max}`,
+    `• حالة اليوم: ${attLine} · التقرير اليومي: ${rep ? 'تم الرفع ✓' : 'لم يُرفع بعد'} · معاملات جارية: ${prog.length + pend.length}`,
+    comp15.strengths.length ? `• نقاط القوة: ${comp15.strengths.join(' | ')}` : null,
+    comp15.weaknesses.length ? `• نقاط التحسين: ${comp15.weaknesses.join(' | ')}` : null,
   ].filter(Boolean).join('\n');
   const steps = [];
   if (emp.approval_status !== 'approved' || !emp.active) {
@@ -784,7 +879,7 @@ function buildEmployeeSupervisorReport(emp, today, s) {
     if (overdue.length) steps.push(`يمكنك كتابة: «نبه ${emp.full_name}: يرجى سرعة إنجاز المعاملات المتأخرة».`);
     if (!rep) steps.push(`ذكّره برفع التقرير اليومي قبل نهاية الدوام.`);
   }
-  return { matched: true, title: `تقرير إشرافي — ${emp.full_name}`, advice, steps, script: '' };
+  return { matched: true, title: `تقييم شامل — ${emp.full_name}`, advice, steps, script: '' };
 }
 
 function buildTeamLeaderboard(today, s) {
@@ -793,7 +888,7 @@ function buildTeamLeaderboard(today, s) {
     const pending = q.all("SELECT full_name FROM users WHERE role = 'employee' AND approval_status = 'pending'");
     return {
       matched: true,
-      title: 'تقييم الفريق اليوم',
+      title: 'تقييم الفريق الشامل',
       advice: pending.length
         ? `لا يوجد موظفون نشطون حالياً، لكن يوجد ${pending.length} طلب تسجيل بانتظار موافقتك: ${pending.map((p) => p.full_name).join('، ')}.`
         : 'لا يوجد موظفون مسجلون ونشطون في النظام حالياً.',
@@ -803,24 +898,25 @@ function buildTeamLeaderboard(today, s) {
   }
   const rows = emps.map((e) => {
     const ev = computeEvaluation(e.id, today, s);
+    const comp15 = computeComprehensiveScore(e.id, 15, s);
     const att = q.get('SELECT check_in_at, late_minutes FROM attendance WHERE user_id = ? AND date = ?', e.id, today);
     const rep = q.get('SELECT id FROM reports WHERE user_id = ? AND date = ?', e.id, today);
     const activeDeals = q.get("SELECT COUNT(*) n FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress')", e.id).n;
-    return { e, ev, att, rep: !!rep, activeDeals };
-  }).sort((a, b) => b.ev.score - a.ev.score);
+    return { e, ev, comp15, att, rep: !!rep, activeDeals };
+  }).sort((a, b) => b.comp15.totalScore - a.comp15.totalScore || b.ev.score - a.ev.score);
 
   const lines = rows.map((r, i) => {
     const attTxt = !r.att?.check_in_at ? 'غائب' : r.att.late_minutes > 0 ? `متأخر ${r.att.late_minutes}د` : 'حاضر';
-    return `${i + 1}. ${r.e.full_name} — ${r.ev.score}/100 (${r.ev.grade}) · ${attTxt} · معاملات نشطة: ${r.activeDeals} · التقرير: ${r.rep ? '✓' : '✗'}`;
+    return `${i + 1}. ${r.e.full_name} — شامل 15 يوم: ${r.comp15.totalScore}/100 (${r.comp15.grade}) · اليوم: ${r.ev.score}/100 · ${attTxt} · معاملات نشطة: ${r.activeDeals} · التقرير: ${r.rep ? '✓' : '✗'}`;
   });
   const top = rows[0];
   const low = rows[rows.length - 1];
-  const advice = `تقييم وترتيب الفريق اليوم (${today}):\n\n${lines.join('\n')}\n\n• الأعلى أداءً: ${top.e.full_name} (${top.ev.score}/100)${rows.length > 1 ? `\n• يحتاج متابعة: ${low.e.full_name} (${low.ev.score}/100)` : ''}`;
+  const advice = `التقييم الشامل وترتيب الفريق (جميع الجوانب — آخر 15 يوماً + اليوم ${today}):\n\n${lines.join('\n')}\n\n• الأفضل تقييماً (أولوية التوزيع بعد 15 يوم): ${top.e.full_name} (${top.comp15.totalScore}/100)${rows.length > 1 ? `\n• يحتاج متابعة وتوجيه: ${low.e.full_name} (${low.comp15.totalScore}/100)` : ''}`;
   const steps = [
-    `اسأل عن أي موظف بالتفصيل: «تقرير ${top.e.full_name}».`,
-    rows.length > 1 && low.ev.score < 50 ? `وجّه تنبيهاً فورياً: «نبه ${low.e.full_name}: يرجى رفع وتيرة التواصل ومتابعة المعاملات اليوم».` : 'يمكنك إرسال تعميم تحفيزي: «أرسل تعميم: شكراً للفريق على أدائكم المميز اليوم».',
+    `للتفصيل الكامل من جميع الجوانب اكتب: «تقرير ${top.e.full_name}».`,
+    rows.length > 1 && low.comp15.totalScore < 55 ? `وجّه تنبيهاً فورياً: «نبه ${low.e.full_name}: يرجى رفع وتيرة التواصل وإنجاز المعاملات ورفع التقرير اليومي».` : 'يمكنك إرسال تعميم تحفيزي: «أرسل تعميم: شكراً للفريق على أدائكم المميز».',
   ];
-  return { matched: true, title: 'تقييم الفريق اليوم', advice, steps, script: '' };
+  return { matched: true, title: 'التقييم الشامل للفريق (15 يوماً)', advice, steps, script: '' };
 }
 
 function tryChatRecommendation(qNorm) {
@@ -1367,7 +1463,7 @@ function computeAdminBriefing(s = getSettings()) {
 }
 
 module.exports = {
-  computeAlerts, dayStats, computeEvaluation, generateDailyTasks, computeRobotBriefing, computeAdminBriefing,
+  computeAlerts, dayStats, computeEvaluation, computeComprehensiveScore, generateDailyTasks, computeRobotBriefing, computeAdminBriefing,
   askMentor, normAr, findMentionedEmployee, COACH_QA, getDealMissingDocs, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES,
   tzDate, tzHour, addDays, dayStartIso, daysBetween,
 };

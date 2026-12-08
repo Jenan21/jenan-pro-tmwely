@@ -1808,7 +1808,7 @@ app.get('/api/admin/deals', requirePerm('manage_deals'), wrap((req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="deals_report_${today()}.csv"`);
     return res.send('\uFEFF' + lines.join('\n'));
   }
-  res.json({ rows, fairness: Deals.getFairnessStats() });
+  res.json({ rows, fairness: Deals.getFairnessStats(), distribution: Deals.getDistributionStatus() });
 }));
 app.post('/api/admin/deals', requirePerm('manage_deals'), wrap((req, res) => {
   const b = req.body || {};
@@ -1825,9 +1825,12 @@ app.post('/api/admin/deals', requirePerm('manage_deals'), wrap((req, res) => {
     String(b.admin_notes || '').trim() || null, chosen.id, req.user.id);
   const deal = q.get(`${DEAL_SELECT} WHERE d.id = ?`, r.lastInsertRowid);
   const label = Deals.dealLabel(deal);
+  const modeTag = chosen.distribution_mode === 'merit_15d'
+    ? `اختيار الأفضل تقييماً (${chosen.score_15d}/100 — بعد 15 يوماً)`
+    : `توزيع عشوائي عادل (عبئه الحالي: ${chosen.active_load})`;
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    deal.id, req.user.id, 'assigned', `توزيع عشوائي عادل إلى ${chosen.full_name} (عبئه الحالي: ${chosen.active_load})`);
-  logActivity(req.user.id, 'deal_assign', `توزيع معاملة (${label}) عشوائياً وعادلاً إلى ${chosen.full_name}`);
+    deal.id, req.user.id, 'assigned', `${modeTag} إلى ${chosen.full_name}`);
+  logActivity(req.user.id, 'deal_assign', `توزيع معاملة (${label}) إلى ${chosen.full_name} — ${modeTag}`);
   const filesCount = Number(b.files_count) || 0;
   Deals.notifyEmployee(
     chosen.id,

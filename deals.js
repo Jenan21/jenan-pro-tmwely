@@ -17,9 +17,27 @@ function dealLabel(d) {
   return [d.company, d.client_name, d.phone].filter(Boolean).slice(0, 2).join(' — ') || `معاملة #${d.id}`;
 }
 
-/** اختيار موظف نشط بشكل عادل وعشوائي */
+/** حالة محرك التوزيع: عشوائي عادل أول 15 يوماً، ثم أولوية للأفضل تقييماً تلقائياً */
+function getDistributionStatus() {
+  const firstEmp = q.get("SELECT MIN(created_at) AS first_at FROM users WHERE role = 'employee' AND approval_status = 'approved'");
+  const firstDeal = q.get('SELECT MIN(created_at) AS first_at FROM deals');
+  const refIso = [firstEmp?.first_at, firstDeal?.first_at].filter(Boolean).sort()[0] || null;
+  const teamAgeDays = refIso ? Math.max(0, Math.floor((Date.now() - new Date(refIso).getTime()) / DAY_MS)) : 0;
+  const meritActive = teamAgeDays >= 15;
+  return {
+    mode: meritActive ? 'merit_15d' : 'fair_random',
+    team_age_days: teamAgeDays,
+    days_until_merit: Math.max(0, 15 - teamAgeDays),
+    label: meritActive
+      ? 'الأولوية للأفضل تقييماً (بعد 15 يوماً) ✓'
+      : `توزيع عشوائي عادل (يتفعّل «الأفضل تقييماً» بعد ${Math.max(1, 15 - teamAgeDays)} يوم)`,
+  };
+}
+
+/** اختيار موظف نشط: عشوائي عادل أول 15 يوماً، ثم الأفضل تقييماً من جميع الجوانب بعد 15 يوماً */
 function pickFairRandomEmployee(excludeIds = []) {
   const since30 = new Date(Date.now() - 30 * DAY_MS).toISOString();
+  const s = getSettings();
   const all = q.all(`
     SELECT u.id, u.full_name, u.username, u.phone,
       (SELECT COUNT(*) FROM deals d WHERE d.assigned_to = u.id AND d.status IN ('pending_accept','in_progress')) AS active_load,
@@ -33,19 +51,33 @@ function pickFairRandomEmployee(excludeIds = []) {
   let pool = all.filter((u) => !excl.has(u.id));
   if (!pool.length) pool = all; // في حال كان هناك موظف واحد فقط
 
-  const minActive = Math.min(...pool.map((u) => u.active_load));
-  pool = pool.filter((u) => u.active_load === minActive);
-  const minRecent = Math.min(...pool.map((u) => u.recent_total));
-  pool = pool.filter((u) => u.recent_total === minRecent);
+  const dist = getDistributionStatus();
+  const scored = pool.map((u) => {
+    const comp = A.computeComprehensiveScore(u.id, 15, s);
+    return { ...u, score_15d: comp.totalScore, grade_15d: comp.grade, distribution_mode: dist.mode, days_until_merit: dist.days_until_merit };
+  });
 
-  const chosen = pool[crypto.randomInt(pool.length)];
-  return chosen;
+  if (dist.mode === 'merit_15d') {
+    let eligible = scored.filter((u) => u.active_load < 10);
+    if (!eligible.length) eligible = scored;
+    const priority = (u) => u.score_15d - (u.active_load * 4);
+    const bestVal = Math.max(...eligible.map(priority));
+    const topPool = eligible.filter((u) => priority(u) >= bestVal - 2);
+    return topPool[crypto.randomInt(topPool.length)];
+  }
+
+  const minActive = Math.min(...scored.map((u) => u.active_load));
+  const lowActive = scored.filter((u) => u.active_load === minActive);
+  const minRecent = Math.min(...lowActive.map((u) => u.recent_total));
+  const finalPool = lowActive.filter((u) => u.recent_total === minRecent);
+  return finalPool[crypto.randomInt(finalPool.length)];
 }
 
-/** بيان عدد المعاملات لكل موظف وعدالة التوزيع للمدير */
+/** بيان عدد المعاملات لكل موظف وعدالة التوزيع والتقييم الشامل (15 يوم) للمدير */
 function getFairnessStats() {
   const since30 = new Date(Date.now() - 30 * DAY_MS).toISOString();
-  return q.all(`
+  const s = getSettings();
+  const rows = q.all(`
     SELECT u.id, u.full_name, u.active,
       (SELECT COUNT(*) FROM deals d WHERE d.assigned_to = u.id AND d.status = 'pending_accept') AS pending_count,
       (SELECT COUNT(*) FROM deals d WHERE d.assigned_to = u.id AND d.status = 'in_progress') AS in_progress_count,
@@ -59,6 +91,10 @@ function getFairnessStats() {
     WHERE u.role = 'employee' AND u.approval_status = 'approved'
     ORDER BY u.active DESC, active_load ASC, u.full_name ASC
   `, since30);
+  return rows.map((r) => {
+    const comp = A.computeComprehensiveScore(r.id, 15, s);
+    return { ...r, score_15d: comp.totalScore, grade_15d: comp.grade };
+  });
 }
 
 /** إرسال تنبيه فوري موجه لموظف محدد فقط (يظهر فوراً عبر SSE ويُحفظ حتى يطلع عليه) */
@@ -229,5 +265,5 @@ function enrichDeal(d) {
 }
 
 module.exports = {
-  pickFairRandomEmployee, getFairnessStats, notifyEmployee, reassignDeal, processDealTimers, enrichDeal, dealLabel, plusDaysIso,
+  pickFairRandomEmployee, getDistributionStatus, getFairnessStats, notifyEmployee, reassignDeal, processDealTimers, enrichDeal, dealLabel, plusDaysIso,
 };

@@ -267,6 +267,7 @@ export async function renderAdminDeals(el) {
   const data = await api('/admin/deals');
   const rows = data.rows;
   const fairness = data.fairness || [];
+  const dist = data.distribution || { mode: 'fair_random', days_until_merit: 15, label: 'توزيع عشوائي عادل' };
   let filter = 'all';
   let empFilter = 0;
   let dealQ = '';
@@ -350,8 +351,8 @@ export async function renderAdminDeals(el) {
             const pill = !f.active ? '<span class="badge danger">موقوف</span>' : pct >= 85 ? '<span class="badge warn">نشط</span>' : '<span class="badge ok">متاح</span>';
             return `<div class="adm-pop-item spread clickable" data-emp-row="${f.id}">
               <div>
-                <b>${esc(f.full_name)}</b>
-                <div class="xs muted">الحمولة: ${load} / ${MAX_CAP} معاملة (${pct}%) · مقدّمة: ${f.completed_count || 0}</div>
+                <b>${esc(f.full_name)}</b> <span class="badge aqua" style="font-size:.72rem">تقييم 15 يوم: ${f.score_15d ?? 0}/100</span>
+                <div class="xs muted">الحمولة: ${load} / ${MAX_CAP} معاملة (${pct}%) · مقدّمة: ${f.completed_count || 0} · ${esc(f.grade_15d || '')}</div>
               </div>
               ${pill}
             </div>`;
@@ -360,9 +361,9 @@ export async function renderAdminDeals(el) {
 
         <div class="card stack" style="gap:8px">
           <div class="card-h" style="margin-bottom:0"><h3>محرك وقواعد التوزيع التلقائي (SLA)</h3></div>
-          <div class="adm-pop-item spread"><span>تفعيل التوزيع التلقائي العادل العشوائي</span><span class="badge ok">مفعّل ✓</span></div>
-          <div class="adm-pop-item spread"><span>معيار الإسناد</span><b>تساوي الحمولات</b></div>
-          <div class="adm-pop-item"><div class="xs muted"><b>قاعدة مهل الإنجاز:</b> مهلة المعاملة 10 أيام • إنذار مبكر بعد 5 أيام • سحب وإعادة إسناد تلقائي بمهلة 7 أيام عند عدم الإكمال.</div></div>
+          <div class="adm-pop-item spread"><span>وضع التوزيع الحالي</span><span class="badge ${dist.mode === 'merit_15d' ? 'ok' : 'aqua'}">${esc(dist.label)}</span></div>
+          <div class="adm-pop-item spread"><span>معيار الإسناد</span><b>${dist.mode === 'merit_15d' ? 'الأفضل تقييماً (15 يوم)' : 'تساوي الحمولات (أول 15 يوم)'}</b></div>
+          <div class="adm-pop-item"><div class="xs muted"><b>القاعدة الذكية:</b> أول 15 يوماً توزيع عشوائي عادل لإتاحة الفرصة للجميع، وبعد مرور 15 يوماً ينتقل تلقائياً لإعطاء الأولوية للأفضل تقييماً من جميع الجوانب (الإنجاز، سرعة الرد خلال ساعة، الحضور، التواصل، التقارير، والمهام) • مهلة الإنجاز 10 أيام • سحب وتحويل تلقائي بمهلة 7 أيام.</div></div>
         </div>
       </aside>
     </section>
