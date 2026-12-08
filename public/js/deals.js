@@ -100,22 +100,36 @@ export async function renderMyDeals(el) {
 
 // ===== شاشة المدير: توزيع المعاملات العشوائي العادل + بيان معاملات كل موظف =====
 export async function renderAdminDeals(el) {
-  setTitle('توزيع المعاملات وبيان الموظفين', 'إسناد عادل ومتابعة ما قُدّم وتحت التجهيز وتواريخها');
+  setTitle('توزيع المعاملات وإدارة الإسناد ومتابعة المهل', 'إدارة التوزيع التلقائي العادل، إسناد المعاملات للموظفين، ومتابعة المهل');
   const data = await api('/admin/deals');
   const rows = data.rows;
   const fairness = data.fairness || [];
   let filter = 'all';
   let empFilter = 0;
+  let dealQ = '';
 
   const totPending = rows.filter((x) => x.status === 'pending_accept').length;
   const totProg = rows.filter((x) => x.status === 'in_progress').length;
   const totDone = rows.filter((x) => x.status === 'completed').length;
+  const activeEmps = fairness.filter((f) => f.active).length || 1;
+  const avgLoad = ((totPending + totProg) / activeEmps).toFixed(1);
+  const nearDue = rows.filter((x) => x.status === 'in_progress' && Number(x.days_left) <= 3 && Number(x.days_left) > 0).length;
+  const overdueDeals = rows.filter((x) => x.status === 'in_progress' && Number(x.days_left) <= 0).length;
+  const MAX_CAP = 15;
 
-  el.innerHTML = `<div class="stack">
+  el.innerHTML = `<div class="stack adm-exec">
+    <div class="usr-kpi-grid">
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي المعاملات الموزعة</div><div class="adm-kpi-v"><b class="num">${rows.length}</b> معاملة</div><div class="adm-kpi-s">إسناد عادل ومتوازن بين الفريق</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('spark')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">بانتظار الاستلام الفوري</div><div class="adm-kpi-v"><b class="num">${totPending}</b> معاملة</div><div class="adm-kpi-s">تحت التجهيز: ${totProg} · مقدّمة: ${totDone}</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-att">${icon('users')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">متوسط حمولة الموظف</div><div class="adm-kpi-v"><b class="num">${avgLoad}</b> معاملة / موظف</div><div class="adm-kpi-s">معدل توزيع عادل متكافئ</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('bell')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تقترب من المهلة</div><div class="adm-kpi-v"><b class="num">${nearDue}</b> معاملة</div><div class="adm-kpi-s">تنبيهات المتابعة للموظفين</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('alert')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تجاوز المهلة (10 أيام)</div><div class="adm-kpi-v"><b class="num" style="color:${overdueDeals ? 'var(--danger)' : 'var(--ok)'}">${overdueDeals}</b> معاملة متأخرة</div><div class="adm-kpi-s">${overdueDeals ? 'يتطلب سحب وإعادة إسناد' : 'الالتزام الكامل بمهل الإنجاز'}</div></div></div>
+    </div>
+
     <form class="card stack" id="ad-dl-form">
       <div class="card-h">
         <h2>${icon('spark')} توزيع معاملة جديدة (عشوائي + عادل)</h2>
-        <span class="badge aqua">تلقائي</span>
+        <span class="badge aqua">إسناد تلقائي فوري</span>
       </div>
       <p class="xs muted">أدخل رقم التواصل أو معلومات المنشأة — سيختار النظام تلقائياً وبشكل عشوائي وعادل الموظف الأقل عبئاً، ويرسلها له فوراً (مهلة 10 أيام، تنبيه عند 5 أيام، وسحب وتحويل تلقائي بمهلة 7 أيام عند عدم الإكمال).</p>
       <div class="form-grid two">
@@ -126,56 +140,22 @@ export async function renderAdminDeals(el) {
         <div class="field"><label>اسم العميل / المسؤول</label><input class="input" id="dl-name" placeholder="الاسم"></div>
         <div class="field"><label>نوع التمويل / النشاط</label><input class="input" id="dl-type" placeholder="نقاط بيع، إقرارات، مؤسسات، مقاولات…"></div>
       </div>
-      <div class="field"><label>معلومات إضافية للموظف</label><textarea class="input" id="dl-notes" style="min-height:68px" placeholder="أي تفاصيل أولية عن المنشأة أو طلب العميل…"></textarea></div>
-      <button class="btn lg block" type="submit" id="dl-submit">${icon('spark')} اختيار موظف عشوائياً وعادلاً وإرسال المعاملة</button>
+      <div class="field"><label>معلومات إضافية للموظف</label><textarea class="input" id="dl-notes" style="min-height:60px" placeholder="أي تفاصيل أولية عن المنشأة أو طلب العميل…"></textarea></div>
+      <button class="pl-submit-btn" type="submit" id="dl-submit">⚡ اختيار موظف عشوائياً وعادلاً وإرسال المعاملة</button>
     </form>
-
-    <div class="kpis">
-      <div class="kpi"><div class="l">بانتظار الاستلام</div><div class="v num">${totPending}</div></div>
-      <div class="kpi"><div class="l">تحت التجهيز</div><div class="v num" style="color:var(--aqua-700)">${totProg}</div></div>
-      <div class="kpi"><div class="l">تم تقديمها</div><div class="v num" style="color:var(--ok)">${totDone}</div></div>
-      <div class="kpi"><div class="l">إجمالي المعاملات</div><div class="v num">${rows.length}</div></div>
-    </div>
-
-    ${fairness.length ? `<section class="card">
-      <div class="card-h">
-        <h3>${icon('chart')} بيان عدد المعاملات لكل موظف (اضغط على الموظف للتصفية)</h3>
-        <a class="btn ok sm" id="dl-csv" href="/api/admin/deals?format=csv">${icon('download', 'sm')} تصدير Excel</a>
-      </div>
-      <div class="table-wrap"><table class="t">
-        <thead><tr>
-          <th>الموظف</th>
-          <th>بانتظار الاستلام</th>
-          <th>تحت التجهيز</th>
-          <th>تم تقديمها</th>
-          <th>الإجمالي</th>
-          <th>آخر تاريخ استلام</th>
-          <th>آخر تاريخ تقديم</th>
-        </tr></thead>
-        <tbody>
-          ${fairness.map((f) => `<tr class="clickable" data-emp-row="${f.id}">
-            <td><b>${esc(f.full_name)}</b>${!f.active ? ' <span class="badge danger">موقوف</span>' : ''}</td>
-            <td class="num">${f.pending_count ? `<span class="badge warn">${f.pending_count}</span>` : '0'}</td>
-            <td class="num"><span class="badge ${f.in_progress_count ? 'aqua' : ''}">${f.in_progress_count}</span></td>
-            <td class="num"><span class="badge ${f.completed_count ? 'ok' : ''}">${f.completed_count}</span></td>
-            <td class="num"><b>${f.total_count}</b></td>
-            <td class="xs">${f.last_accepted_at ? fmtDT(f.last_accepted_at) : '—'}</td>
-            <td class="xs">${f.last_submitted_at ? fmtDT(f.last_submitted_at) : '—'}</td>
-          </tr>`).join('')}
-        </tbody>
-      </table></div>
-    </section>` : `<div class="banner">${icon('users', 'sm')}<span>لا يوجد موظفون نشطون حالياً — اعتمد أو أضف موظفين من قسم الموظفين أولاً.</span></div>`}
 
     <section class="split-layout">
       <div class="split-main card stack" style="gap:10px">
         <div class="spread wrap" style="gap:8px">
           <h3>${icon('list')} كشف المعاملات (اختر معاملة لعرض تفاصيلها وإرسال تعليمات يساراً)</h3>
-          <div class="row" style="gap:8px">
-            <select class="input" id="dl-emp-sel" style="width:auto;min-width:170px">
-              <option value="0">كل الموظفين (${rows.length})</option>
-              ${fairness.map((f) => `<option value="${f.id}">${esc(f.full_name)} (${f.total_count})</option>`).join('')}
-            </select>
-          </div>
+          <a class="adm-op-btn" style="width:auto" id="dl-csv" href="/api/admin/deals?format=csv">⬇ تصدير Excel</a>
+        </div>
+        <div class="adm-pop-toolbar">
+          <input class="pl-inp adm-pop-search" id="dl-search" placeholder="🔍 بحث باسم المنشأة، العميل، الجوال، أو الموظف…">
+          <select class="pl-inp adm-pop-search" id="dl-emp-sel" style="width:auto;min-width:170px">
+            <option value="0">كل الموظفين (${rows.length})</option>
+            ${fairness.map((f) => `<option value="${f.id}">${esc(f.full_name)} (${f.total_count})</option>`).join('')}
+          </select>
         </div>
         <div class="seg" id="dl-tabs">
           <button data-f="all" class="on">الكل (${rows.length})</button>
@@ -186,7 +166,32 @@ export async function renderAdminDeals(el) {
         <div id="dl-table-wrap"></div>
       </div>
 
-      <aside class="split-detail card stack" id="dl-detail-pane" style="gap:12px"></aside>
+      <aside class="split-detail stack" style="gap:12px">
+        <div class="card stack" id="dl-detail-pane" style="gap:12px"></div>
+
+        <div class="card stack" style="gap:10px">
+          <div class="card-h" style="margin-bottom:0"><h3>حمولة الموظفين الحالية والقدرة الاستيعابية</h3></div>
+          ${fairness.length ? fairness.map((f) => {
+            const load = (f.pending_count || 0) + (f.in_progress_count || 0);
+            const pct = Math.min(100, Math.round((load / MAX_CAP) * 100));
+            const pill = !f.active ? '<span class="badge danger">موقوف</span>' : pct >= 85 ? '<span class="badge warn">نشط</span>' : '<span class="badge ok">متاح</span>';
+            return `<div class="adm-pop-item spread clickable" data-emp-row="${f.id}">
+              <div>
+                <b>${esc(f.full_name)}</b>
+                <div class="xs muted">الحمولة: ${load} / ${MAX_CAP} معاملة (${pct}%) · مقدّمة: ${f.completed_count || 0}</div>
+              </div>
+              ${pill}
+            </div>`;
+          }).join('') : '<p class="xs muted">لا يوجد موظفون نشطون حالياً.</p>'}
+        </div>
+
+        <div class="card stack" style="gap:8px">
+          <div class="card-h" style="margin-bottom:0"><h3>محرك وقواعد التوزيع التلقائي (SLA)</h3></div>
+          <div class="adm-pop-item spread"><span>تفعيل التوزيع التلقائي العادل العشوائي</span><span class="badge ok">مفعّل ✓</span></div>
+          <div class="adm-pop-item spread"><span>معيار الإسناد</span><b>تساوي الحمولات</b></div>
+          <div class="adm-pop-item"><div class="xs muted"><b>قاعدة مهل الإنجاز:</b> مهلة المعاملة 10 أيام • إنذار مبكر بعد 5 أيام • سحب وإعادة إسناد تلقائي بمهلة 7 أيام عند عدم الإكمال.</div></div>
+        </div>
+      </aside>
     </section>
   </div>`;
 
@@ -263,9 +268,11 @@ export async function renderAdminDeals(el) {
 
   const paint = () => {
     const byEmp = empFilter ? rows.filter((x) => Number(x.assigned_to) === empFilter) : rows;
-    const list = filter === 'all' ? byEmp : byEmp.filter((x) => x.status === filter);
+    const bySt = filter === 'all' ? byEmp : byEmp.filter((x) => x.status === filter);
+    const qv = dealQ.trim().toLowerCase();
+    const list = qv ? bySt.filter((x) => `${x.id} ${x.company || ''} ${x.client_name || ''} ${x.phone || ''} ${x.assigned_name || ''} ${x.financing_type || ''}`.toLowerCase().includes(qv)) : bySt;
     $('#dl-csv', el)?.setAttribute('href', empFilter ? `/api/admin/deals?format=csv&employee=${empFilter}` : '/api/admin/deals?format=csv');
-    $$('[data-emp-row]', el).forEach((tr) => { tr.style.background = Number(tr.dataset.empRow) === empFilter ? 'var(--aqua-50)' : ''; });
+    $$('[data-emp-row]', el).forEach((tr) => { tr.style.borderColor = Number(tr.dataset.empRow) === empFilter ? '#0ea5e9' : ''; });
 
     if (list.length && !list.some((x) => x.id === selectedDealId)) selectedDealId = list[0].id;
 
@@ -304,6 +311,7 @@ export async function renderAdminDeals(el) {
     };
   });
   $('#dl-emp-sel', el).onchange = (e) => { empFilter = Number(e.target.value) || 0; paint(); };
+  $('#dl-search', el).oninput = (e) => { dealQ = e.target.value; paint(); };
   $$('#dl-tabs button', el).forEach((b) => {
     b.onclick = () => { filter = b.dataset.f; $$('#dl-tabs button', el).forEach((x) => x.classList.toggle('on', x === b)); paint(); };
   });
