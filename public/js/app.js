@@ -12,12 +12,70 @@ export let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredInstall = e;
-  document.getElementById('top-install')?.classList.remove('hidden');
+  document.querySelectorAll('#top-install, #pl-install-btn, #pl-install-cta').forEach((el) => el.classList.remove('hidden'));
 });
 window.addEventListener('appinstalled', () => {
   deferredInstall = null;
-  document.getElementById('top-install')?.classList.add('hidden');
+  document.querySelectorAll('#top-install, #pl-install-btn, #pl-install-cta').forEach((el) => el.classList.add('hidden'));
+  toast('تم تثبيت تطبيق جنان برو على جهازك بنجاح ✓');
 });
+
+async function triggerAppInstall() {
+  if (deferredInstall) {
+    deferredInstall.prompt();
+    const res = await deferredInstall.userChoice;
+    if (res?.outcome === 'accepted') deferredInstall = null;
+    return;
+  }
+  const ua = navigator.userAgent || '';
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isDesktop = !isIOS && !isAndroid;
+  sheet({
+    title: 'تثبيت تطبيق جنان برو على جهازك',
+    body: `<div class="stack" style="gap:12px">
+      <div class="row" style="gap:12px;align-items:center;background:var(--aqua-50);padding:12px;border-radius:14px">
+        <img src="/icons/icon-192.png" alt="جنان برو" style="width:56px;height:56px;border-radius:14px;box-shadow:var(--shadow-1)">
+        <div>
+          <div style="font-weight:800;font-size:1rem;color:var(--navy-900)">جنان برو — Jenan PRO</div>
+          <div class="xs muted">يعمل كأيقونة تطبيق مستقل على الشاشة الرئيسية بدون الحاجة لمتجر التطبيقات</div>
+        </div>
+      </div>
+
+      <div class="card flat stack" style="gap:6px;${isIOS ? 'border:2px solid var(--aqua-500);background:var(--aqua-50)' : ''}">
+        <div style="font-weight:700">📱 آيفون وآيباد (Safari) ${isIOS ? '<span class="badge aqua">جهازك الحالي</span>' : ''}</div>
+        <ol class="small" style="margin:0;padding-right:18px;line-height:1.8">
+          <li>افتح الرابط في متصفح <b>Safari</b> (وليس داخل واتساب).</li>
+          <li>اضغط على زر <b>المشاركة ⬆️</b> أسفل الشاشة.</li>
+          <li>اختر <b>«إضافة إلى الصفحة الرئيسية» (Add to Home Screen)</b> ثم اضغط <b>«إضافة»</b>.</li>
+        </ol>
+      </div>
+
+      <div class="card flat stack" style="gap:6px;${isAndroid ? 'border:2px solid var(--aqua-500);background:var(--aqua-50)' : ''}">
+        <div style="font-weight:700">🤖 أندرويد (Chrome / Edge) ${isAndroid ? '<span class="badge aqua">جهازك الحالي</span>' : ''}</div>
+        <ol class="small" style="margin:0;padding-right:18px;line-height:1.8">
+          <li>اضغط على القائمة <b>⋮</b> أعلى المتصفح.</li>
+          <li>اختر <b>«تثبيت التطبيق» (Install app)</b> أو <b>«إضافة إلى الشاشة الرئيسية»</b>.</li>
+        </ol>
+      </div>
+
+      <div class="card flat stack" style="gap:6px;${isDesktop ? 'border:2px solid var(--aqua-500);background:var(--aqua-50)' : ''}">
+        <div style="font-weight:700">💻 كمبيوتر (ويندوز / ماك — Chrome أو Edge) ${isDesktop ? '<span class="badge aqua">جهازك الحالي</span>' : ''}</div>
+        <ol class="small" style="margin:0;padding-right:18px;line-height:1.8">
+          <li>اضغط على أيقونة <b>التثبيت ⊕</b> الموجودة في شريط العنوان أعلى المتصفح.</li>
+          <li>أو من القائمة <b>⋮ ← حفظ ومشاركة ← تثبيت الصفحة كتطبيق</b>، وستظهر أيقونة جنان برو على سطح المكتب!</li>
+        </ol>
+      </div>
+
+      <button type="button" class="btn outline block" id="inst-copy-url">${icon('copy', 'sm')} نسخ رابط التطبيق لفتحه في Safari أو إرساله للفريق</button>
+    </div>`,
+    onMount: (sEl) => {
+      $('#inst-copy-url', sEl).onclick = () => {
+        navigator.clipboard?.writeText(location.origin).then(() => toast('تم نسخ رابط التطبيق ✓')).catch(() => toast(location.origin));
+      };
+    },
+  });
+}
 window.addEventListener('jenan:logout', () => { stopAnnouncements(); state.me = null; renderLogin(); });
 // توجيه مباشر مضمون لكل روابط وأيقونات التطبيق حتى داخل إطارات المعاينة
 document.addEventListener('click', (e) => {
@@ -82,10 +140,15 @@ function renderLogin(mode = 'login', openModal = false) {
           <img class="pl-logo" src="${LOGO_SRC}" alt="جنان برو">
           <span class="pl-brand-sub">مرشدك الذكي في التسويق والمبيعات والحلول التمويلية</span>
         </div>
-        <button type="button" class="pl-portal-btn" id="pl-portal-btn">
-          <span class="pl-key-em" aria-hidden="true">🔑</span>
-          <span>بوابة الدخول</span>
-        </button>
+        <div class="row" style="gap:8px;align-items:center">
+          <button type="button" class="btn chrome sm ${isStandalone() ? 'hidden' : ''}" id="pl-install-btn" title="تثبيت التطبيق كأيقونة على جهازك">
+            ${icon('download', 'sm')} <span>تثبيت التطبيق</span>
+          </button>
+          <button type="button" class="pl-portal-btn" id="pl-portal-btn">
+            <span class="pl-key-em" aria-hidden="true">🔑</span>
+            <span>بوابة الدخول</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -107,6 +170,10 @@ function renderLogin(mode = 'login', openModal = false) {
             <span class="pl-hint-dot" aria-hidden="true"></span>
             <span>اضغط لفتح نافذة الدخول المنبثقة</span>
           </div>
+
+          <button type="button" class="btn outline sm ${isStandalone() ? 'hidden' : ''}" id="pl-install-cta" style="margin-top:8px;align-self:flex-start;background:rgba(255,255,255,.85)">
+            ${icon('download', 'sm')} <span>تحميل وتثبيت التطبيق (آيفون · أندرويد · كمبيوتر)</span>
+          </button>
 
           <div class="pl-guide-pill">
             <span class="pl-guide-bot">${miniBotSvg}</span>
@@ -386,6 +453,8 @@ function renderLogin(mode = 'login', openModal = false) {
 
   $('#pl-portal-btn').onclick = openAuth;
   $('#pl-open-auth').onclick = openAuth;
+  if ($('#pl-install-btn')) $('#pl-install-btn').onclick = triggerAppInstall;
+  if ($('#pl-install-cta')) $('#pl-install-cta').onclick = triggerAppInstall;
   $('#pl-modal-close').onclick = closeAuth;
   modal.onclick = (e) => { if (e.target === modal) closeAuth(); };
 
@@ -736,7 +805,8 @@ function renderShell() {
         </form>
         <div class="top-secure" title="اتصال آمن ومشفّر">🔒 النظام آمن ومتصل</div>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
-        ${isAdmin ? `<button type="button" class="top-add-btn" id="top-add-deal">+ إضافة معاملة</button>` : `<button class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق">${icon('download', 'sm')} تثبيت</button>`}
+        <button type="button" class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق كأيقونة على جهازك">${icon('download', 'sm')} تثبيت التطبيق</button>
+        ${isAdmin ? `<button type="button" class="top-add-btn" id="top-add-deal">+ إضافة معاملة</button>` : ''}
         <button class="avatar" id="avatar-btn" title="${esc(state.me.full_name)}">${esc(state.me.full_name.trim()[0] || '؟')}</button>
       </header>
       <main class="main" id="view"></main>
@@ -750,7 +820,7 @@ function renderShell() {
   $('#avatar-btn').onclick = () => go('#/more');
   if ($('#side-user-btn')) $('#side-user-btn').onclick = () => go('#/more');
   if ($('#top-add-deal')) $('#top-add-deal').onclick = () => go('#/admin/deals');
-  if ($('#top-install')) $('#top-install').onclick = async () => { if (!deferredInstall) return go('#/install'); deferredInstall.prompt(); await deferredInstall.userChoice; };
+  if ($('#top-install')) $('#top-install').onclick = triggerAppInstall;
   if ($('#top-search-form')) {
     $('#top-search-form').onsubmit = (e) => {
       e.preventDefault();
