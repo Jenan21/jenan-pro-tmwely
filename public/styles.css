@@ -1174,34 +1174,41 @@ html[data-theme="dark"] .btn.ghost { color: #cbd5e1; }
   color: #64748b;
 }
 
-/* نافذة الدخول والتسجيل المنبثقة */
+/* نافذة الدخول والتسجيل المنبثقة — تصميم فاتح وأنيق مطابق للموك أب */
 .pl-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(7, 26, 40, .58);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(12, 35, 64, .48);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: grid;
   place-items: center;
-  padding: 18px;
-  animation: fadeIn .18s ease;
+  padding: 20px;
+  overflow-y: auto;
+  animation: fadeIn .2s ease;
 }
 .pl-modal {
   width: 100%;
-  max-width: 440px;
-  max-height: 92vh;
-  overflow-y: auto;
-  background: #ffffff;
-  color: #0f2544;
-  border-radius: 24px;
-  padding: 26px 24px 24px;
+  max-width: 470px;
+  background: linear-gradient(180deg, #f4fbff 0%, #e5f5fc 100%);
+  color: #0c2340;
+  border-radius: 26px;
+  padding: 22px 18px 20px;
   position: relative;
-  border: 1px solid rgba(14, 165, 233, .22);
-  box-shadow: 0 28px 60px -18px rgba(7, 26, 40, .48);
+  border: 1.5px solid rgba(56, 189, 248, .42);
+  box-shadow:
+    0 30px 70px -18px rgba(7, 26, 40, .42),
+    inset 0 2px 0 rgba(255, 255, 255, .95);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  animation: modalPop .24s cubic-bezier(.22, 1, .36, 1);
+}
+.pl-modal.pl-modal-reg { max-width: 590px; }
+@keyframes modalPop {
+  from { opacity: 0; transform: translateY(12px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .pl-modal-close {
   position: absolute;
@@ -1211,48 +1218,255 @@ html[data-theme="dark"] .btn.ghost { color: #cbd5e1; }
   height: 34px;
   border-radius: 10px;
   border: 1px solid rgba(15, 37, 68, .1);
-  background: #f8fafc;
+  background: rgba(255, 255, 255, .85);
   color: #475569;
   font-size: 1rem;
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: background .18s, color .18s;
+  z-index: 5;
+  transition: background .18s, color .18s, transform .18s;
 }
-.pl-modal-close:hover { background: #e2e8f0; color: #0f172a; }
+.pl-modal-close:hover { background: #fff; color: #0c2340; transform: scale(1.06); }
+
+.pl-deco {
+  position: absolute;
+  top: 96px;
+  width: 78px;
+  height: 78px;
+  pointer-events: none;
+  z-index: 4;
+  filter: drop-shadow(0 12px 18px rgba(7, 26, 40, .22));
+  animation: robotFloat 3.6s ease-in-out infinite;
+}
+.pl-deco svg { width: 100%; height: 100%; }
+.pl-deco-left { inset-inline-end: -34px; }
+.pl-deco-right { inset-inline-start: -34px; animation-delay: .8s; }
+@media (max-width: 680px) { .pl-deco { display: none; } }
+
 .pl-modal-head {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   text-align: center;
+  padding-top: 2px;
 }
 .pl-modal-logo {
-  height: 54px;
+  height: 52px;
   width: auto;
-  filter: drop-shadow(0 2px 6px rgba(15, 37, 68, .28));
+  filter: drop-shadow(0 2px 6px rgba(15, 37, 68, .26));
 }
-.pl-modal-head h2 {
-  font-size: 1.15rem;
+.pl-modal-tagline {
+  font-size: .76rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.pl-modal-card {
+  background: rgba(255, 255, 255, .94);
+  border: 1px solid rgba(14, 165, 233, .16);
+  border-radius: 20px;
+  padding: 20px 20px 18px;
+  box-shadow: 0 12px 28px -16px rgba(15, 37, 68, .18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.pl-modal-badge {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  margin-top: -36px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 8px 18px -8px rgba(14, 165, 233, .45);
+  border: 2px solid #e0f2fe;
+}
+.pl-modal-badge svg { width: 34px; height: 34px; }
+.pl-modal-title {
+  font-size: 1.32rem;
   font-weight: 800;
   color: #0c2340;
+  text-align: center;
 }
-.pl-seg {
-  background: #f1f5f9;
+.pl-modal-sub {
+  font-size: .84rem;
+  color: #64748b;
+  text-align: center;
+  margin-bottom: 6px;
 }
-.pl-modal .field label {
+
+.pl-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pl-reg-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+@media (min-width: 560px) {
+  .pl-reg-grid { grid-template-columns: 1fr 1fr; }
+  .pl-span-2 { grid-column: 1 / -1; }
+}
+.pl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pl-flabel {
+  font-size: .78rem;
+  font-weight: 700;
   color: #334155;
-  font-weight: 600;
+  padding-inline-start: 4px;
 }
-.pl-modal .input {
-  background: #f8fafc !important;
-  color: #0f172a !important;
-  box-shadow: inset 0 0 0 1px #cbd5e1 !important;
+.pl-inp-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: #f8fbfe;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 13px;
+  padding-inline: 10px;
+  transition: border-color .18s, box-shadow .18s, background .18s;
 }
-.pl-modal .input:focus {
-  background: #ffffff !important;
-  box-shadow: inset 0 0 0 1.8px #0ea5e9 !important;
+.pl-inp-wrap:focus-within {
+  background: #ffffff;
+  border-color: #0ea5e9;
+  box-shadow: 0 0 0 3.5px rgba(14, 165, 233, .14);
 }
+.pl-inp-ic {
+  color: #64748b;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-inline-end: 8px;
+}
+.pl-inp {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 11px 4px;
+  font-size: .9rem;
+  color: #0f172a;
+  outline: none;
+}
+.pl-inp::placeholder { color: #94a3b8; }
+.pl-select { cursor: pointer; }
+.pl-inp-act {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 4px 6px;
+  font-size: .88rem;
+  border-radius: 8px;
+  transition: color .15s, background .15s;
+}
+.pl-inp-act:hover { color: #0f172a; background: #e2e8f0; }
+
+.pl-strength {
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+  flex-shrink: 0;
+  margin-inline-start: 6px;
+}
+.pl-strength i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  transition: width .2s ease, background .2s ease;
+}
+
+.pl-login-opts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: .84rem;
+}
+.pl-rem, .pl-agree {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: #334155;
+  font-size: .83rem;
+}
+.pl-rem input, .pl-agree input {
+  width: 17px;
+  height: 17px;
+  accent-color: #0284c7;
+  cursor: pointer;
+}
+.pl-agree b { color: #0284c7; font-weight: 700; }
+.pl-link-btn {
+  background: none;
+  border: 0;
+  color: #0284c7;
+  font-weight: 700;
+  cursor: pointer;
+  font-size: .83rem;
+  padding: 2px 4px;
+}
+.pl-link-btn:hover { text-decoration: underline; }
+
+.pl-submit-btn {
+  width: 100%;
+  margin-top: 2px;
+  padding: 13px 18px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #3b82f6 0%, #0ea5e9 52%, #2dd4bf 100%);
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 12px 24px -10px rgba(14, 165, 233, .62);
+  transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+}
+.pl-submit-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.04);
+  box-shadow: 0 16px 28px -10px rgba(14, 165, 233, .72);
+}
+.pl-submit-btn:disabled { opacity: .65; cursor: not-allowed; transform: none; }
+
+.pl-switch {
+  text-align: center;
+  font-size: .85rem;
+  color: #475569;
+  margin-top: 2px;
+}
+.pl-switch button {
+  background: none;
+  border: 0;
+  color: #0284c7;
+  font-weight: 800;
+  cursor: pointer;
+  font-size: .86rem;
+  padding: 2px 4px;
+}
+.pl-switch button:hover { text-decoration: underline; }
+.pl-sec-note {
+  text-align: center;
+  font-size: .75rem;
+  color: #64748b;
+}
+
 @media (max-width: 640px) {
   .pl-brand-sub { display: none; }
   .pl-logo { height: 38px; }
@@ -1260,6 +1474,8 @@ html[data-theme="dark"] .btn.ghost { color: #cbd5e1; }
   .pl-copy { align-items: stretch; text-align: center; }
   .pl-cta-hint { justify-content: center; }
   .pl-cta-btn { padding: 14px 16px; }
+  .pl-modal { padding: 16px 12px 14px; }
+  .pl-modal-card { padding: 18px 14px 14px; }
 }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 

@@ -188,59 +188,191 @@ function renderLogin(mode = 'login', openModal = false) {
     </footer>
 
     <div class="pl-modal-backdrop ${openModal ? '' : 'hidden'}" id="pl-auth-modal" role="dialog" aria-modal="true" aria-labelledby="pl-modal-title">
-      <div class="pl-modal">
+      <div class="pl-modal ${isReg ? 'pl-modal-reg' : 'pl-modal-login'}">
         <button type="button" class="pl-modal-close" id="pl-modal-close" aria-label="إغلاق">✕</button>
+
+        ${isReg ? `
+          <span class="pl-deco pl-deco-left" aria-hidden="true">
+            <svg viewBox="0 0 72 72" fill="none">
+              <rect x="10" y="16" width="52" height="40" rx="10" fill="#e0f2fe" stroke="#0ea5e9" stroke-width="2.5" transform="rotate(-10 36 36)"/>
+              <rect x="14" y="18" width="44" height="10" rx="4" fill="#38bdf8" transform="rotate(-10 36 36)"/>
+              <circle cx="26" cy="40" r="6" fill="#0284c7"/>
+              <path d="M18 52c1.5-5 14.5-5 16 0" stroke="#0284c7" stroke-width="2.6" stroke-linecap="round"/>
+              <rect x="38" y="34" width="16" height="3.5" rx="1.75" fill="#0284c7" transform="rotate(-10 46 36)"/>
+              <rect x="39" y="42" width="12" height="3.5" rx="1.75" fill="#38bdf8" transform="rotate(-10 45 44)"/>
+            </svg>
+          </span>
+          <span class="pl-deco pl-deco-right" aria-hidden="true">
+            <svg viewBox="0 0 72 72" fill="none">
+              <path d="M36 8l22 8v16c0 15-9.5 26-22 32-12.5-6-22-17-22-32V16l22-8z" fill="url(#shG)" stroke="#0284c7" stroke-width="2.4"/>
+              <path d="M26 36l7 7 14-15" stroke="#fff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <defs><linearGradient id="shG" x1="14" y1="8" x2="58" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#bae6fd"/><stop offset="1" stop-color="#0284c7"/></linearGradient></defs>
+            </svg>
+          </span>
+        ` : `
+          <span class="pl-deco pl-deco-left" aria-hidden="true">
+            <svg viewBox="0 0 72 72" fill="none">
+              <circle cx="44" cy="24" r="14" fill="#fde047" stroke="#ca8a04" stroke-width="2.5"/>
+              <circle cx="47" cy="21" r="4.5" fill="#fffbeb" stroke="#ca8a04" stroke-width="2"/>
+              <path d="M34 34L12 56l5 5 5-5 4 4 4-4-4-4 13-13" fill="#facc15" stroke="#ca8a04" stroke-width="2.5" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span class="pl-deco pl-deco-right" aria-hidden="true">${miniBotSvg}</span>
+        `}
+
         <div class="pl-modal-head">
           <img class="pl-modal-logo" src="${LOGO_SRC}" alt="جنان برو">
-          <h2 id="pl-modal-title">${isForgot ? 'استعادة كلمة المرور' : isReg ? 'إنشاء حساب موظف جديد' : 'بوابة دخول الموظفين'}</h2>
+          <span class="pl-modal-tagline">مرشدك الذكي في التسويق والمبيعات والحلول التمويلية</span>
         </div>
 
-        ${!isForgot ? `<div class="seg pl-seg">
-          <button type="button" id="tab-lg" class="${!isReg ? 'on' : ''}">تسجيل الدخول</button>
-          <button type="button" id="tab-rg" class="${isReg ? 'on' : ''}">تسجيل موظف جديد</button>
-        </div>` : ''}
+        <div class="pl-modal-card">
+          <div class="pl-modal-badge" aria-hidden="true">
+            ${isReg ? `
+              <svg viewBox="0 0 48 48" fill="none">
+                <circle cx="24" cy="24" r="20" fill="#10b981"/>
+                <circle cx="24" cy="24" r="16" fill="#34d399"/>
+                <path d="M16 24.5l5.5 5.5 11-12" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            ` : `
+              <svg viewBox="0 0 52 52" fill="none">
+                <path d="M17 22v-6a9 9 0 0 1 18 0v6" stroke="#64748b" stroke-width="3.6" stroke-linecap="round"/>
+                <rect x="11" y="21" width="26" height="22" rx="6" fill="#facc15" stroke="#ca8a04" stroke-width="2"/>
+                <circle cx="24" cy="31" r="2.6" fill="#854d0e"/>
+                <path d="M24 33v4" stroke="#854d0e" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M37 24l9 3.5v6c0 5-3.5 9-9 11-5.5-2-9-6-9-11v-6L37 24z" fill="#0ea5e9" stroke="#fff" stroke-width="2"/>
+                <path d="M33.5 34l2.5 2.5 5-5.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            `}
+          </div>
 
-        ${isForgot ? `
-          <form class="stack" id="fg-form">
-            <p class="xs muted">أدخل اسم المستخدم أو رقم الجوال، وسيصل طلبك للمدير لتعيين كلمة مرور جديدة لك.</p>
-            <div class="field"><label for="fg-id">اسم المستخدم أو رقم الجوال</label>
-              <input class="input ltr" id="fg-id" required placeholder="username أو 05xxxxxxxx"></div>
-            <div class="field"><label for="fg-note">ملاحظة للمدير (اختياري)</label>
-              <input class="input" id="fg-note" placeholder="مثلاً: نسيت كلمة المرور"></div>
-            <button class="btn lg block" id="fg-submit" type="submit">${icon('send', 'sm')} إرسال الطلب للمدير</button>
-            <button class="btn outline sm block" type="button" id="fg-back">العودة لتسجيل الدخول</button>
-          </form>
-        ` : isReg ? `
-          <form class="stack" id="rg-form" autocomplete="on">
-            <p class="xs" style="color:var(--aqua-700)">بعد التسجيل يُرسل طلبك للمدير، وتستطيع الدخول فور موافقته.</p>
-            <div class="field"><label for="rg-name">الاسم الكامل *</label>
-              <input class="input" id="rg-name" name="name" autocomplete="name" required placeholder="مثلاً: محمد القحطاني"></div>
-            <div class="field"><label for="rg-user">اسم المستخدم (إنجليزي بدون مسافات) *</label>
-              <input class="input ltr" id="rg-user" name="username" autocomplete="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="mohammed"></div>
-            <div class="field"><label for="rg-phone">رقم الجوال *</label>
-              <input class="input ltr" id="rg-phone" name="tel" type="tel" autocomplete="tel" required placeholder="05xxxxxxxx"></div>
-            <div class="field"><label for="rg-pass">كلمة المرور (6 أحرف فأكثر) *</label>
-              <input class="input ltr" id="rg-pass" name="new-password" type="password" autocomplete="new-password" minlength="6" required placeholder="••••••••"></div>
-            <div class="field"><label for="rg-pass2">تأكيد كلمة المرور *</label>
-              <input class="input ltr" id="rg-pass2" type="password" autocomplete="new-password" minlength="6" required placeholder="••••••••"></div>
-            <button class="btn lg block" id="rg-submit" type="submit">${icon('users', 'sm')} إرسال طلب التسجيل</button>
-          </form>
-        ` : `
-          <form class="stack" id="login-form" autocomplete="on">
-            <div class="field"><label for="lg-user">اسم المستخدم</label>
-              <input class="input ltr" id="lg-user" name="username" autocomplete="username" autocapitalize="none" required placeholder="username"></div>
-            <div class="field"><label for="lg-pass">كلمة المرور</label>
-              <input class="input ltr" id="lg-pass" name="password" type="password" autocomplete="current-password" required placeholder="••••••••"></div>
-            <div class="spread" style="margin:-2px 0">
-              <label class="row small" style="cursor:pointer;color:var(--ink-2);gap:8px">
-                <input type="checkbox" id="lg-rem" checked style="width:18px;height:18px;accent-color:var(--aqua-500)">
-                <span>حفظ الدخول وتذكرني</span>
+          <h2 class="pl-modal-title" id="pl-modal-title">${isForgot ? 'استعادة كلمة المرور' : isReg ? 'إنشاء حساب موظف جديد' : 'تسجيل الدخول'}</h2>
+          <p class="pl-modal-sub">${isForgot ? 'أدخل اسم المستخدم أو رقم الجوال لإرسال طلب التعيين للمدير' : isReg ? 'يرجى تعبئة البيانات لتقديم طلب تسجيل موظف' : 'مرحباً بك مجدداً، يرجى إدخال بياناتك'}</p>
+
+          ${isForgot ? `
+            <form class="pl-form" id="fg-form">
+              <div class="pl-field">
+                <label class="pl-flabel" for="fg-id">اسم المستخدم أو رقم الجوال</label>
+                <div class="pl-inp-wrap">
+                  <span class="pl-inp-ic">${icon('users', 'sm')}</span>
+                  <input class="pl-inp ltr" id="fg-id" required placeholder="username أو 05xxxxxxxx">
+                </div>
+              </div>
+              <div class="pl-field">
+                <label class="pl-flabel" for="fg-note">ملاحظة للمدير (اختياري)</label>
+                <div class="pl-inp-wrap">
+                  <span class="pl-inp-ic">${icon('send', 'sm')}</span>
+                  <input class="pl-inp" id="fg-note" placeholder="مثلاً: نسيت كلمة المرور">
+                </div>
+              </div>
+              <button class="pl-submit-btn" id="fg-submit" type="submit">${icon('send', 'sm')} <span>إرسال الطلب للمدير</span></button>
+              <div class="pl-switch">تذكرت كلمة المرور؟ <button type="button" id="fg-back">تسجيل الدخول</button></div>
+            </form>
+          ` : isReg ? `
+            <form class="pl-form" id="rg-form" autocomplete="on">
+              <div class="pl-reg-grid">
+                <div class="pl-field">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('users', 'sm')}</span>
+                    <input class="pl-inp" id="rg-name" name="name" autocomplete="name" required placeholder="الاسم الكامل *">
+                  </div>
+                </div>
+                <div class="pl-field">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('briefcase', 'sm')}</span>
+                    <input class="pl-inp ltr" id="rg-user" name="username" autocomplete="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="اسم المستخدم / الرقم الوظيفي *">
+                  </div>
+                </div>
+                <div class="pl-field">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('phone', 'sm')}</span>
+                    <input class="pl-inp ltr" id="rg-phone" name="tel" type="tel" autocomplete="tel" required placeholder="رقم الهاتف * (05xxxxxxxx)">
+                  </div>
+                </div>
+                <div class="pl-field">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('send', 'sm')}</span>
+                    <input class="pl-inp ltr" id="rg-email" name="email" type="email" autocomplete="email" placeholder="البريد الإلكتروني (اختياري)">
+                  </div>
+                </div>
+                <div class="pl-field">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('key', 'sm')}</span>
+                    <input class="pl-inp ltr" id="rg-pass" name="new-password" type="password" autocomplete="new-password" minlength="6" required placeholder="كلمة المرور (6+ أحرف) *">
+                    <span class="pl-strength" id="rg-strength" aria-hidden="true"><i></i></span>
+                  </div>
+                </div>
+                <div class="pl-field">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('grid', 'sm')}</span>
+                    <select class="pl-inp pl-select" id="rg-dept" aria-label="القسم / الإدارة">
+                      <option value="">القسم / الإدارة (اختياري)</option>
+                      <option>المبيعات والحلول التمويلية</option>
+                      <option>التسويق الرقمي</option>
+                      <option>خدمة العملاء</option>
+                      <option>العمليات والمتابعة</option>
+                      <option>الإدارة</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="pl-field pl-span-2">
+                  <div class="pl-inp-wrap">
+                    <span class="pl-inp-ic">${icon('key', 'sm')}</span>
+                    <input class="pl-inp ltr" id="rg-pass2" type="password" autocomplete="new-password" minlength="6" required placeholder="تأكيد كلمة المرور *">
+                  </div>
+                </div>
+              </div>
+
+              <label class="pl-agree">
+                <input type="checkbox" id="rg-agree" checked required>
+                <span>أوافق على <b>الشروط والأحكام</b> و<b>سياسة خصوصية</b> موظفي جنان برو</span>
               </label>
-              <button type="button" id="go-forgot" style="background:none;border:0;color:var(--aqua-700);cursor:pointer;font-size:.82rem;padding:4px;font-weight:600">نسيت كلمة المرور؟</button>
-            </div>
-            <button class="btn lg block" id="lg-submit" type="submit">${icon('key')} دخول</button>
-          </form>
-        `}
+
+              <button class="pl-submit-btn" id="rg-submit" type="submit">
+                ${icon('users', 'sm')}
+                <span>إنشاء الحساب وإرسال الطلب ✨</span>
+              </button>
+
+              <div class="pl-switch">لديك حساب بالفعل؟ <button type="button" id="tab-lg">تسجيل الدخول</button></div>
+              <div class="pl-sec-note">ℹ️ سيتم تفعيل حسابك فور مراجعته من قبل الإدارة</div>
+            </form>
+          ` : `
+            <form class="pl-form" id="login-form" autocomplete="on">
+              <div class="pl-field">
+                <label class="pl-flabel" for="lg-user">اسم المستخدم أو الرقم الوظيفي</label>
+                <div class="pl-inp-wrap">
+                  <span class="pl-inp-ic">${icon('users', 'sm')}</span>
+                  <input class="pl-inp ltr" id="lg-user" name="username" autocomplete="username" autocapitalize="none" required placeholder="username">
+                  <button type="button" class="pl-inp-act" id="lg-clear" title="مسح" aria-label="مسح اسم المستخدم">✕</button>
+                </div>
+              </div>
+
+              <div class="pl-field">
+                <label class="pl-flabel" for="lg-pass">كلمة المرور</label>
+                <div class="pl-inp-wrap">
+                  <span class="pl-inp-ic">${icon('key', 'sm')}</span>
+                  <input class="pl-inp ltr" id="lg-pass" name="password" type="password" autocomplete="current-password" required placeholder="••••••••">
+                  <button type="button" class="pl-inp-act" id="lg-eye" title="إظهار / إخفاء كلمة المرور" aria-label="إظهار كلمة المرور">👁</button>
+                </div>
+              </div>
+
+              <div class="pl-login-opts">
+                <label class="pl-rem">
+                  <input type="checkbox" id="lg-rem" checked>
+                  <span>حفظ الدخول وتذكرني</span>
+                </label>
+                <button type="button" class="pl-link-btn" id="go-forgot">نسيت كلمة المرور؟</button>
+              </div>
+
+              <button class="pl-submit-btn" id="lg-submit" type="submit">
+                <span>دخول</span>
+                <span aria-hidden="true">🔑</span>
+              </button>
+
+              <div class="pl-switch">ليس لديك حساب؟ <button type="button" id="tab-rg">إنشاء حساب جديد</button></div>
+              <div class="pl-sec-note">🔒 اتصال آمن ومشفّر • لا تشارك بيانات دخولك</div>
+            </form>
+          `}
+        </div>
       </div>
     </div>
   </div>`;
@@ -265,6 +397,15 @@ function renderLogin(mode = 'login', openModal = false) {
   if ($('#login-form')) {
     const savedUser = localStorage.getItem('jenan_user');
     if (savedUser) $('#lg-user').value = savedUser;
+    if ($('#lg-clear')) $('#lg-clear').onclick = () => { $('#lg-user').value = ''; $('#lg-user').focus(); };
+    if ($('#lg-eye')) {
+      $('#lg-eye').onclick = () => {
+        const p = $('#lg-pass');
+        const show = p.type === 'password';
+        p.type = show ? 'text' : 'password';
+        $('#lg-eye').textContent = show ? '🙈' : '👁';
+      };
+    }
     $('#login-form').onsubmit = async (e) => {
       e.preventDefault();
       const btn = $('#lg-submit'); btn.disabled = true;
@@ -280,9 +421,20 @@ function renderLogin(mode = 'login', openModal = false) {
     };
   }
   if ($('#rg-form')) {
+    const passIn = $('#rg-pass');
+    const strBar = $('#rg-strength i');
+    if (passIn && strBar) {
+      passIn.oninput = () => {
+        const v = passIn.value || '';
+        const score = (v.length >= 6 ? 1 : 0) + (v.length >= 9 ? 1 : 0) + (/[0-9]/.test(v) && /[a-zA-Z]/.test(v) ? 1 : 0);
+        strBar.style.width = v.length ? `${Math.max(25, score * 33.3)}%` : '0%';
+        strBar.style.background = score >= 3 ? '#10b981' : score === 2 ? '#f59e0b' : '#ef4444';
+      };
+    }
     $('#rg-form').onsubmit = async (e) => {
       e.preventDefault();
       if ($('#rg-pass').value !== $('#rg-pass2').value) return toast('كلمة المرور غير متطابقة', 'err');
+      if (!$('#rg-agree').checked) return toast('يرجى الموافقة على الشروط والأحكام أولاً', 'err');
       const btn = $('#rg-submit'); btn.disabled = true;
       try {
         const r = await api('/register', {
