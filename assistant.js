@@ -760,14 +760,32 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
   const fromDate = addDays(today, -(days - 1));
   const sinceIso = dayStartIso(fromDate, tz);
 
-  // 1. المعاملات والإنجاز والالتزام بالمهل (25 نقطة)
+  // 1. المعاملات والإنجاز والالتزام بالمهل (20 نقطة)
   const completedDeals = q.get("SELECT COUNT(*) n FROM deals WHERE assigned_to = ? AND status = 'completed' AND completed_at >= ?", userId, sinceIso).n;
-  const activeDeals = q.all("SELECT status, deadline_at, details_json FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress')", userId);
+  const activeDeals = q.all("SELECT * FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress')", userId);
   const overdueDeals = activeDeals.filter((d) => d.status === 'in_progress' && d.deadline_at && new Date(d.deadline_at).getTime() < Date.now()).length;
   const lostByTimeout = q.get("SELECT COUNT(*) n FROM deal_history WHERE action = 'reassigned' AND details LIKE '%انتهاء المهلة%' AND created_at >= ? AND deal_id IN (SELECT id FROM deals WHERE previous_owner_id = ?)", sinceIso, userId).n;
-  const dealsScore = Math.max(0, Math.min(25, completedDeals * 7 + (activeDeals.length > 0 && overdueDeals === 0 ? 6 : 0) - overdueDeals * 6 - lostByTimeout * 8));
+  const dealsScore = Math.max(0, Math.min(20, completedDeals * 6 + (activeDeals.length > 0 && overdueDeals === 0 ? 5 : 0) - overdueDeals * 5 - lostByTimeout * 7));
 
-  // 2. سرعة الرد على تقييم الأهلية خلال ساعة (15 نقطة)
+  // 2. جودة ونتائج الطلبات: الناجحة مقابل المرفوضة والناقصة (15 نقطة)
+  const fundedContacts = q.get("SELECT COUNT(*) n FROM contacts WHERE owner_id = ? AND status = 'funded' AND COALESCE(funded_at, updated_at, created_at) >= ?", userId, sinceIso).n;
+  const rejectedContacts = q.get("SELECT COUNT(*) n FROM contacts WHERE owner_id = ? AND status IN ('rejected','lost') AND COALESCE(updated_at, created_at) >= ?", userId, sinceIso).n;
+  const incompleteContacts = q.get("SELECT COUNT(*) n FROM contacts WHERE owner_id = ? AND archived = 0 AND incomplete_reason IS NOT NULL AND incomplete_reason != ''", userId).n;
+  let incompleteDeals = 0;
+  for (const dl of activeDeals) {
+    let det = {};
+    try { det = dl.details_json ? JSON.parse(dl.details_json) : {}; } catch { det = {}; }
+    const hasAdminMissing = !!(det.admin_missing_docs && (det.admin_missing_docs.docs?.length || det.admin_missing_docs.note));
+    if (hasAdminMissing || getDealMissingDocs(dl).missing.length > 0) incompleteDeals++;
+  }
+  const successfulCount = completedDeals + fundedContacts;
+  const rejectedCount = rejectedContacts;
+  const incompleteCount = incompleteDeals + incompleteContacts;
+  const qualityBase = successfulCount > 0 ? Math.min(15, 6 + successfulCount * 4) : (rejectedCount === 0 && incompleteCount === 0 ? 8 : 5);
+  const qualityScore = Math.max(0, Math.min(15, qualityBase - rejectedCount * 3 - incompleteCount * 2));
+  const successRate = (successfulCount + rejectedCount) > 0 ? Math.round((successfulCount / (successfulCount + rejectedCount)) * 100) : null;
+
+  // 3. سرعة الرد على تقييم الأهلية خلال ساعة (10 نقاط)
   const recentDeals = q.all('SELECT details_json FROM deals WHERE assigned_to = ? AND accepted_at >= ?', userId, sinceIso);
   let evalTotal = 0, evalOnTime = 0, evalLate = 0;
   for (const d of recentDeals) {
@@ -781,9 +799,9 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
       evalLate++;
     }
   }
-  const evalScore = evalTotal === 0 ? 10 : Math.round((evalOnTime / evalTotal) * 15);
+  const evalScore = evalTotal === 0 ? 7 : Math.round((evalOnTime / evalTotal) * 10);
 
-  // 3. الحضور والانضباط (15 نقطة)
+  // 4. الحضور والانضباط (15 نقطة)
   const attRows = q.all('SELECT check_in_at, late_minutes, early_leave_minutes FROM attendance WHERE user_id = ? AND date BETWEEN ? AND ?', userId, fromDate, today);
   const presentDays = attRows.filter((a) => a.check_in_at).length;
   const lateDays = attRows.filter((a) => (a.late_minutes || 0) > 0).length;
@@ -792,33 +810,35 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
   const attBase = Math.min(15, Math.round((presentDays / workDaysRef) * 15));
   const attScore = Math.max(0, attBase - lateDays * 2 - earlyDays * 2);
 
-  // 4. التواصل وإضافة المنشآت والوسطاء والعروض (20 نقطة)
+  // 5. التواصل وإضافة المنشآت والوسطاء والعروض (15 نقطة)
   const touches = q.get('SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND created_at >= ?', userId, sinceIso).n;
   const offers = q.get("SELECT COUNT(*) n FROM interactions WHERE user_id = ? AND type = 'offer' AND created_at >= ?", userId, sinceIso).n;
   const newContacts = q.get('SELECT COUNT(*) n FROM contacts WHERE owner_id = ? AND created_at >= ?', userId, sinceIso).n;
-  const commScore = Math.min(20, Math.round(Math.min(10, (touches / Math.max(1, (s.daily_call_target || 15) * 3)) * 10) + Math.min(6, newContacts * 1.2) + Math.min(4, offers * 1.5)));
+  const commScore = Math.min(15, Math.round(Math.min(7, (touches / Math.max(1, (s.daily_call_target || 15) * 3)) * 7) + Math.min(5, newContacts * 1.1) + Math.min(3, offers * 1.2)));
 
-  // 5. التقارير اليومية (15 نقطة)
+  // 6. التقارير اليومية (15 نقطة)
   const reportsCount = q.get('SELECT COUNT(*) n FROM reports WHERE user_id = ? AND date BETWEEN ? AND ?', userId, fromDate, today).n;
   const repScore = Math.min(15, Math.round((reportsCount / workDaysRef) * 15));
 
-  // 6. إنجاز المهام والاطلاع على التعاميم (10 نقاط)
+  // 7. إنجاز المهام والاطلاع على التعاميم (10 نقاط)
   const tasksDone = q.get('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND date BETWEEN ? AND ? AND done = 1', userId, fromDate, today).n;
   const annRead = q.get('SELECT COUNT(*) n FROM announcement_reads WHERE user_id = ? AND read_at >= ?', userId, sinceIso).n;
   const disciplineScore = Math.min(10, Math.min(6, tasksDone) + Math.min(4, annRead * 2));
 
-  const totalScore = Math.max(0, Math.min(100, dealsScore + evalScore + attScore + commScore + repScore + disciplineScore));
+  const totalScore = Math.max(0, Math.min(100, dealsScore + qualityScore + evalScore + attScore + commScore + repScore + disciplineScore));
   const grade = totalScore >= 85 ? 'ممتاز' : totalScore >= 70 ? 'جيد جداً' : totalScore >= 55 ? 'جيد' : totalScore >= 40 ? 'مقبول' : 'يحتاج تطوير';
 
   const strengths = [];
   const weaknesses = [];
-  if (dealsScore >= 18) strengths.push(`إنجاز قوي للمعاملات (${completedDeals} مقدّمة)`);
+  if (dealsScore >= 14) strengths.push(`إنجاز قوي للمعاملات (${completedDeals} مقدّمة)`);
   else if (overdueDeals > 0 || lostByTimeout > 0) weaknesses.push(`تأخر في مهل المعاملات (متأخرة: ${overdueDeals}، مسحوبة: ${lostByTimeout})`);
+  if (successfulCount > 0 && qualityScore >= 11) strengths.push(`جودة عالية للطلبات (ناجحة: ${successfulCount}${successRate !== null ? ` · نسبة النجاح ${successRate}%` : ''})`);
+  if (rejectedCount > 0 || incompleteCount > 0) weaknesses.push(`طلبات مرفوضة (${rejectedCount}) أو ناقصة (${incompleteCount}) تحتاج تحسين تجهيز الملفات`);
   if (evalTotal > 0 && evalOnTime === evalTotal) strengths.push('سرعة استجابة ممتازة لتقييم الأهلية خلال ساعة');
   else if (evalLate > 0) weaknesses.push(`تأخر في الرد على الأهلية خلال ساعة (${evalLate} مرة)`);
   if (attScore >= 12) strengths.push(`انضباط ممتاز في الحضور (${presentDays} يوم)`);
   else weaknesses.push(`الحضور والتأخير يحتاج تحسناً (حضور ${presentDays} يوم · تأخير ${lateDays})`);
-  if (commScore >= 14) strengths.push(`نشاط عالٍ في التواصل وإضافة المنشآت (${touches} تواصل · ${newContacts} منشأة/جهة)`);
+  if (commScore >= 11) strengths.push(`نشاط عالٍ في التواصل وإضافة المنشآت (${touches} تواصل · ${newContacts} منشأة/جهة)`);
   else weaknesses.push(`ضعف في التواصل اليومي وإضافة المنشآت (${touches} تواصل فقط)`);
   if (repScore >= 11) strengths.push(`التزام برفع التقارير اليومية (${reportsCount} تقرير)`);
   else weaknesses.push(`قلة رفع التقارير اليومية (${reportsCount} تقرير خلال ${days} يوماً)`);
@@ -828,10 +848,11 @@ function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
     totalScore,
     grade,
     breakdown: {
-      deals: { score: dealsScore, max: 25, completed: completedDeals, overdue: overdueDeals, lostByTimeout },
-      evalSpeed: { score: evalScore, max: 15, onTime: evalOnTime, total: evalTotal },
+      deals: { score: dealsScore, max: 20, completed: completedDeals, overdue: overdueDeals, lostByTimeout },
+      quality: { score: qualityScore, max: 15, successful: successfulCount, rejected: rejectedCount, incomplete: incompleteCount, successRate },
+      evalSpeed: { score: evalScore, max: 10, onTime: evalOnTime, total: evalTotal },
       attendance: { score: attScore, max: 15, presentDays, lateDays, earlyDays },
-      communication: { score: commScore, max: 20, touches, newContacts, offers },
+      communication: { score: commScore, max: 15, touches, newContacts, offers },
       reports: { score: repScore, max: 15, count: reportsCount },
       discipline: { score: disciplineScore, max: 10, tasksDone, annRead },
     },
@@ -862,11 +883,12 @@ function buildEmployeeSupervisorReport(emp, today, s) {
     `• التقييم الشامل (آخر 15 يوماً): ${comp15.totalScore}/100 (${comp15.grade}) | تقييم اليوم: ${ev.score}/100`,
     `• تفصيل التقييم من جميع الجوانب:`,
     `  1) إنجاز المعاملات والمهل: ${b.deals.score}/${b.deals.max} (مقدّمة: ${b.deals.completed} · متأخرة: ${b.deals.overdue})`,
-    `  2) سرعة الرد على الأهلية خلال ساعة: ${b.evalSpeed.score}/${b.evalSpeed.max}`,
-    `  3) الحضور والانضباط: ${b.attendance.score}/${b.attendance.max} (حضور: ${b.attendance.presentDays} يوم · تأخير: ${b.attendance.lateDays})`,
-    `  4) التواصل والمنشآت والعروض: ${b.communication.score}/${b.communication.max} (${b.communication.touches} تواصل · ${b.communication.newContacts} جهة)`,
-    `  5) التقارير اليومية: ${b.reports.score}/${b.reports.max} (${b.reports.count} تقرير)`,
-    `  6) المهام والاطلاع على التعاميم: ${b.discipline.score}/${b.discipline.max}`,
+    `  2) نتائج وجودة الطلبات: ${b.quality.score}/${b.quality.max} (ناجحة: ${b.quality.successful} · مرفوضة: ${b.quality.rejected} · ناقصة: ${b.quality.incomplete}${b.quality.successRate !== null ? ` · نسبة النجاح: ${b.quality.successRate}%` : ''})`,
+    `  3) سرعة الرد على الأهلية خلال ساعة: ${b.evalSpeed.score}/${b.evalSpeed.max}`,
+    `  4) الحضور والانضباط: ${b.attendance.score}/${b.attendance.max} (حضور: ${b.attendance.presentDays} يوم · تأخير: ${b.attendance.lateDays})`,
+    `  5) التواصل والمنشآت والعروض: ${b.communication.score}/${b.communication.max} (${b.communication.touches} تواصل · ${b.communication.newContacts} جهة)`,
+    `  6) التقارير اليومية: ${b.reports.score}/${b.reports.max} (${b.reports.count} تقرير)`,
+    `  7) المهام والاطلاع على التعاميم: ${b.discipline.score}/${b.discipline.max}`,
     `• حالة اليوم: ${attLine} · التقرير اليومي: ${rep ? 'تم الرفع ✓' : 'لم يُرفع بعد'} · معاملات جارية: ${prog.length + pend.length}`,
     comp15.strengths.length ? `• نقاط القوة: ${comp15.strengths.join(' | ')}` : null,
     comp15.weaknesses.length ? `• نقاط التحسين: ${comp15.weaknesses.join(' | ')}` : null,
