@@ -1,8 +1,8 @@
 /* Service Worker — جنان برو
    الواجهة: الشبكة أولاً ثم النسخة المخزنة (لتعمل الشاشة حتى مع ضعف الاتصال)
    واجهات API: لا تُخزَّن أبداً */
-const CACHE = 'jenan-v16';
-const SHELL = ['/', '/index.html', '/styles.css', '/logo.png', '/manifest.webmanifest',
+const CACHE = 'jenan-v17';
+const SHELL = ['/', '/index.html', '/styles.css', '/logo.png', '/hero-illustration.jpg', '/manifest.webmanifest',
   '/js/app.js', '/js/brand.js', '/js/core.js', '/js/home.js', '/js/deals.js', '/js/contacts.js', '/js/recommend.js', '/js/calculator.js', '/js/daily.js', '/js/more.js', '/js/admin.js',
   '/icons/icon-192.png', '/icons/apple-touch-icon.png'];
 

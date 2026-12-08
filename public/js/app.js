@@ -50,70 +50,217 @@ export async function refreshMe() {
   Object.assign(state, { me: me.user, settings: me.settings, attendance: me.attendance, today: me.today });
 }
 
-// ---------- تسجيل الدخول / التسجيل الجديد / نسيان كلمة المرور ----------
-function renderLogin(mode = 'login') {
+// ---------- واجهة ما قبل الدخول + نافذة الدخول/التسجيل المنبثقة ----------
+function renderLogin(mode = 'login', openModal = false) {
   const isReg = mode === 'register';
   const isForgot = mode === 'forgot';
+  const miniBotSvg = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <rect x="29" y="4" width="6" height="8" rx="3" fill="#0ea5e9"/>
+    <circle cx="32" cy="5" r="4" fill="#38bdf8"/>
+    <rect x="10" y="14" width="44" height="36" rx="14" fill="#e0f2fe" stroke="#0284c7" stroke-width="2.6"/>
+    <rect x="17" y="22" width="30" height="16" rx="8" fill="#0b2536"/>
+    <circle cx="26" cy="30" r="3.5" fill="#38bdf8"/>
+    <circle cx="38" cy="30" r="3.5" fill="#38bdf8"/>
+    <path d="M25 43c2.2 2.2 11.8 2.2 14 0" stroke="#0284c7" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>`;
+  const keyBadgeSvg = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <rect x="28" y="32" width="30" height="22" rx="5" fill="#38bdf8" stroke="#0284c7" stroke-width="2"/>
+    <circle cx="37" cy="41" r="3.5" fill="#fff"/>
+    <path d="M32.5 49c.8-2.8 8.2-2.8 9 0" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+    <rect x="44" y="39" width="9" height="2.4" rx="1.2" fill="#e0f2fe"/>
+    <rect x="44" y="44" width="6.5" height="2.4" rx="1.2" fill="#e0f2fe"/>
+    <circle cx="36" cy="20" r="11" fill="#fde047" stroke="#ca8a04" stroke-width="2.2"/>
+    <circle cx="38.5" cy="17.5" r="3.2" fill="#fffbeb" stroke="#ca8a04" stroke-width="1.8"/>
+    <path d="M28 28L10 46l4 4 4-4 3 3 3-3-3-3 10-10" fill="#facc15" stroke="#ca8a04" stroke-width="2.2" stroke-linejoin="round"/>
+  </svg>`;
+
   root.innerHTML = `
-  <main class="auth">
-    <img class="logo" src="${LOGO_SRC}" alt="جنان برو">
-    <p class="tag">مرشدك الذكي في التسويق والمبيعات والحلول التمويلية</p>
-    <div class="panel stack">
-      ${!isForgot ? `<div class="seg" style="background:rgba(255,255,255,.08)">
-        <button type="button" id="tab-lg" class="${!isReg ? 'on' : ''}" style="${!isReg ? '' : 'color:var(--silver-300)'}">تسجيل الدخول</button>
-        <button type="button" id="tab-rg" class="${isReg ? 'on' : ''}" style="${isReg ? '' : 'color:var(--silver-300)'}">تسجيل موظف جديد</button>
-      </div>` : ''}
+  <div class="prelogin">
+    <header class="pl-header">
+      <div class="pl-header-in">
+        <div class="pl-brand">
+          <img class="pl-logo" src="${LOGO_SRC}" alt="جنان برو">
+          <span class="pl-brand-sub">مرشدك الذكي في التسويق والمبيعات والحلول التمويلية</span>
+        </div>
+        <button type="button" class="pl-portal-btn" id="pl-portal-btn">
+          <span class="pl-key-em" aria-hidden="true">🔑</span>
+          <span>بوابة الدخول</span>
+        </button>
+      </div>
+    </header>
 
-      ${isForgot ? `
-        <form class="stack" id="fg-form">
-          <h3 style="color:#fff">استعادة كلمة المرور</h3>
-          <p class="xs" style="color:var(--silver-300)">أدخل اسم المستخدم أو رقم الجوال، وسيصل طلبك للمدير لتعيين كلمة مرور جديدة لك.</p>
-          <div class="field"><label for="fg-id">اسم المستخدم أو رقم الجوال</label>
-            <input class="input ltr" id="fg-id" required placeholder="username أو 05xxxxxxxx"></div>
-          <div class="field"><label for="fg-note">ملاحظة للمدير (اختياري)</label>
-            <input class="input" id="fg-note" placeholder="مثلاً: نسيت كلمة المرور"></div>
-          <button class="btn lg block" id="fg-submit" type="submit">${icon('send', 'sm')} إرسال الطلب للمدير</button>
-          <button class="btn ghost sm block" type="button" id="fg-back" style="background:rgba(255,255,255,.08);color:var(--silver-200)">العودة لتسجيل الدخول</button>
-        </form>
-      ` : isReg ? `
-        <form class="stack" id="rg-form" autocomplete="on">
-          <p class="xs" style="color:var(--aqua-300)">بعد التسجيل يُرسل طلبك للمدير، وتستطيع الدخول فور موافقته.</p>
-          <div class="field"><label for="rg-name">الاسم الكامل *</label>
-            <input class="input" id="rg-name" name="name" autocomplete="name" required placeholder="مثلاً: محمد القحطاني"></div>
-          <div class="field"><label for="rg-user">اسم المستخدم (إنجليزي بدون مسافات) *</label>
-            <input class="input ltr" id="rg-user" name="username" autocomplete="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="mohammed"></div>
-          <div class="field"><label for="rg-phone">رقم الجوال *</label>
-            <input class="input ltr" id="rg-phone" name="tel" type="tel" autocomplete="tel" required placeholder="05xxxxxxxx"></div>
-          <div class="field"><label for="rg-pass">كلمة المرور (6 أحرف فأكثر) *</label>
-            <input class="input ltr" id="rg-pass" name="new-password" type="password" autocomplete="new-password" minlength="6" required placeholder="••••••••"></div>
-          <div class="field"><label for="rg-pass2">تأكيد كلمة المرور *</label>
-            <input class="input ltr" id="rg-pass2" type="password" autocomplete="new-password" minlength="6" required placeholder="••••••••"></div>
-          <button class="btn lg block" id="rg-submit" type="submit">${icon('users', 'sm')} إرسال طلب التسجيل</button>
-        </form>
-      ` : `
-        <form class="stack" id="login-form" autocomplete="on">
-          <div class="field"><label for="lg-user">اسم المستخدم</label>
-            <input class="input ltr" id="lg-user" name="username" autocomplete="username" autocapitalize="none" required placeholder="username"></div>
-          <div class="field"><label for="lg-pass">كلمة المرور</label>
-            <input class="input ltr" id="lg-pass" name="password" type="password" autocomplete="current-password" required placeholder="••••••••"></div>
-          <div class="spread" style="margin:-2px 0">
-            <label class="row small" style="cursor:pointer;color:var(--silver-200);gap:8px">
-              <input type="checkbox" id="lg-rem" checked style="width:18px;height:18px;accent-color:var(--aqua-500)">
-              <span>حفظ الدخول وتذكرني</span>
-            </label>
-            <button type="button" id="go-forgot" style="background:none;border:0;color:var(--aqua-300);cursor:pointer;font-size:.82rem;padding:4px">نسيت كلمة المرور؟</button>
+    <main class="pl-body">
+      <section class="pl-hero">
+        <div class="pl-copy">
+          <h1 class="pl-title">مرحباً بك في جنان برو <span>(Jenan PRO)</span></h1>
+          <p class="pl-sub">منصتك الذكية للتميّز في التسويق، المبيعات والحلول التمويلية</p>
+
+          <button type="button" class="pl-cta-btn" id="pl-open-auth">
+            <span class="pl-cta-ic">${keyBadgeSvg}</span>
+            <span class="pl-cta-txt">
+              <span class="pl-cta-kicker">دخول الموظفين | إنشاء حساب جديد</span>
+              <span class="pl-cta-main">اضغط هنا للدخول أو التسجيل 🔑</span>
+            </span>
+          </button>
+
+          <div class="pl-cta-hint">
+            <span class="pl-hint-dot" aria-hidden="true"></span>
+            <span>اضغط لفتح نافذة الدخول المنبثقة</span>
           </div>
-          <button class="btn lg block" id="lg-submit" type="submit">${icon('key')} دخول</button>
-        </form>
-      `}
-    </div>
-    <p class="foot">تطبيق داخلي لموظفي جنان برو · لا تشارك بيانات دخولك</p>
-  </main>`;
 
-  if ($('#tab-lg')) $('#tab-lg').onclick = () => renderLogin('login');
-  if ($('#tab-rg')) $('#tab-rg').onclick = () => renderLogin('register');
-  if ($('#go-forgot')) $('#go-forgot').onclick = () => renderLogin('forgot');
-  if ($('#fg-back')) $('#fg-back').onclick = () => renderLogin('login');
+          <div class="pl-guide-pill">
+            <span class="pl-guide-bot">${miniBotSvg}</span>
+            <p><b>مرشدك الذكي:</b> جاهز لتوجيهك في كل خطوة ومتابعة مبيعاتك وحلولك التمويلية</p>
+          </div>
+        </div>
+
+        <div class="pl-art">
+          <img class="pl-hero-img" src="/hero-illustration.jpg" alt="جنان برو — منصة التسويق والمبيعات والحلول التمويلية">
+        </div>
+      </section>
+
+      <section class="pl-features" aria-label="مميزات المنصة">
+        <article class="pl-feat">
+          <div class="pl-feat-ic ic-sales" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="6" y="28" width="7" height="13" rx="2.5" fill="#38bdf8"/>
+              <rect x="17" y="21" width="7" height="20" rx="2.5" fill="#0ea5e9"/>
+              <rect x="28" y="13" width="7" height="28" rx="2.5" fill="#0284c7"/>
+              <path d="M8 21L21 12l7 4 12-9" stroke="#10b981" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M34 7h6v6" stroke="#10b981" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="pl-feat-body">
+            <h2>١. التسويق الذكي وإدارة المبيعات</h2>
+            <p>تتبع الحملات التسويقية، إدارة العملاء، وتحليل الأداء الفوري لزيادة المبيعات</p>
+          </div>
+        </article>
+
+        <article class="pl-feat">
+          <div class="pl-feat-ic ic-finance" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="9" y="6" width="24" height="34" rx="5" fill="#1e3a5f"/>
+              <rect x="13" y="11" width="16" height="7" rx="2" fill="#7dd3fc"/>
+              <rect x="13" y="22" width="4" height="4" rx="1" fill="#cbd5e1"/>
+              <rect x="19" y="22" width="4" height="4" rx="1" fill="#cbd5e1"/>
+              <rect x="25" y="22" width="4" height="4" rx="1" fill="#38bdf8"/>
+              <rect x="13" y="29" width="4" height="4" rx="1" fill="#cbd5e1"/>
+              <rect x="19" y="29" width="4" height="4" rx="1" fill="#cbd5e1"/>
+              <circle cx="34" cy="33" r="9" fill="#facc15" stroke="#ca8a04" stroke-width="2"/>
+              <path d="M34 28.5v9M31.5 31.2c0-1.1 1.1-1.8 2.5-1.8s2.5.7 2.5 1.8c0 2.2-5 1.4-5 3.6 0 1.1 1.1 1.8 2.5 1.8s2.5-.7 2.5-1.8" stroke="#854d0e" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="pl-feat-body">
+            <h2>٢. الحلول التمويلية المتكاملة</h2>
+            <p>حاسبة تمويلية ذكية، تقييم الائتمان الفوري، وتقديم التسهيلات المعتمدة للعملاء</p>
+          </div>
+        </article>
+
+        <article class="pl-feat">
+          <div class="pl-feat-ic ic-security" aria-hidden="true">
+            <svg viewBox="0 0 48 48" fill="none">
+              <rect x="7" y="11" width="28" height="24" rx="5" fill="#e0f2fe" stroke="#0284c7" stroke-width="2.2"/>
+              <circle cx="17" cy="20" r="4" fill="#0ea5e9"/>
+              <path d="M11 30c1.2-3.5 10.8-3.5 12 0" stroke="#0ea5e9" stroke-width="2.4" stroke-linecap="round"/>
+              <rect x="24" y="18" width="7" height="2.4" rx="1.2" fill="#0284c7"/>
+              <rect x="24" y="23" width="5" height="2.4" rx="1.2" fill="#38bdf8"/>
+              <path d="M35 20l9 3.5v6.5c0 5.5-3.8 9.6-9 11.5-5.2-1.9-9-6-9-11.5v-6.5L35 20z" fill="#0ea5e9" stroke="#fff" stroke-width="2"/>
+              <path d="M31.5 30.5l2.5 2.5 5-5.5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="pl-feat-body">
+            <h2>٣. تمكين الموظفين والأمان الشامل</h2>
+            <p>توجيه ذكي خطوة بخطوة، حماية بيانات مشفّرة، وتواصل مباشر مع الدعم الفني</p>
+          </div>
+        </article>
+      </section>
+
+      <section class="pl-stats" aria-label="إحصائيات المنصة">
+        <div class="pl-stat"><b>+50,000</b><span>عملاء نشطين</span></div>
+        <div class="pl-stat"><b>+92%</b><span>مبيعات محققة</span></div>
+        <div class="pl-stat"><b>+30</b><span>حلول تمويلية معتمدة</span></div>
+        <div class="pl-stat"><b>98.5%</b><span>رضا الموظفين</span></div>
+      </section>
+    </main>
+
+    <footer class="pl-footer">
+      تطبيق داخلي مخصص لموظفي جنان برو • جميع الحقوق محفوظة © 2026 • نظام حماية مشفّر • لا تشارك بيانات دخولك • الإصدار 2.4.0
+    </footer>
+
+    <div class="pl-modal-backdrop ${openModal ? '' : 'hidden'}" id="pl-auth-modal" role="dialog" aria-modal="true" aria-labelledby="pl-modal-title">
+      <div class="pl-modal">
+        <button type="button" class="pl-modal-close" id="pl-modal-close" aria-label="إغلاق">✕</button>
+        <div class="pl-modal-head">
+          <img class="pl-modal-logo" src="${LOGO_SRC}" alt="جنان برو">
+          <h2 id="pl-modal-title">${isForgot ? 'استعادة كلمة المرور' : isReg ? 'إنشاء حساب موظف جديد' : 'بوابة دخول الموظفين'}</h2>
+        </div>
+
+        ${!isForgot ? `<div class="seg pl-seg">
+          <button type="button" id="tab-lg" class="${!isReg ? 'on' : ''}">تسجيل الدخول</button>
+          <button type="button" id="tab-rg" class="${isReg ? 'on' : ''}">تسجيل موظف جديد</button>
+        </div>` : ''}
+
+        ${isForgot ? `
+          <form class="stack" id="fg-form">
+            <p class="xs muted">أدخل اسم المستخدم أو رقم الجوال، وسيصل طلبك للمدير لتعيين كلمة مرور جديدة لك.</p>
+            <div class="field"><label for="fg-id">اسم المستخدم أو رقم الجوال</label>
+              <input class="input ltr" id="fg-id" required placeholder="username أو 05xxxxxxxx"></div>
+            <div class="field"><label for="fg-note">ملاحظة للمدير (اختياري)</label>
+              <input class="input" id="fg-note" placeholder="مثلاً: نسيت كلمة المرور"></div>
+            <button class="btn lg block" id="fg-submit" type="submit">${icon('send', 'sm')} إرسال الطلب للمدير</button>
+            <button class="btn outline sm block" type="button" id="fg-back">العودة لتسجيل الدخول</button>
+          </form>
+        ` : isReg ? `
+          <form class="stack" id="rg-form" autocomplete="on">
+            <p class="xs" style="color:var(--aqua-700)">بعد التسجيل يُرسل طلبك للمدير، وتستطيع الدخول فور موافقته.</p>
+            <div class="field"><label for="rg-name">الاسم الكامل *</label>
+              <input class="input" id="rg-name" name="name" autocomplete="name" required placeholder="مثلاً: محمد القحطاني"></div>
+            <div class="field"><label for="rg-user">اسم المستخدم (إنجليزي بدون مسافات) *</label>
+              <input class="input ltr" id="rg-user" name="username" autocomplete="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="mohammed"></div>
+            <div class="field"><label for="rg-phone">رقم الجوال *</label>
+              <input class="input ltr" id="rg-phone" name="tel" type="tel" autocomplete="tel" required placeholder="05xxxxxxxx"></div>
+            <div class="field"><label for="rg-pass">كلمة المرور (6 أحرف فأكثر) *</label>
+              <input class="input ltr" id="rg-pass" name="new-password" type="password" autocomplete="new-password" minlength="6" required placeholder="••••••••"></div>
+            <div class="field"><label for="rg-pass2">تأكيد كلمة المرور *</label>
+              <input class="input ltr" id="rg-pass2" type="password" autocomplete="new-password" minlength="6" required placeholder="••••••••"></div>
+            <button class="btn lg block" id="rg-submit" type="submit">${icon('users', 'sm')} إرسال طلب التسجيل</button>
+          </form>
+        ` : `
+          <form class="stack" id="login-form" autocomplete="on">
+            <div class="field"><label for="lg-user">اسم المستخدم</label>
+              <input class="input ltr" id="lg-user" name="username" autocomplete="username" autocapitalize="none" required placeholder="username"></div>
+            <div class="field"><label for="lg-pass">كلمة المرور</label>
+              <input class="input ltr" id="lg-pass" name="password" type="password" autocomplete="current-password" required placeholder="••••••••"></div>
+            <div class="spread" style="margin:-2px 0">
+              <label class="row small" style="cursor:pointer;color:var(--ink-2);gap:8px">
+                <input type="checkbox" id="lg-rem" checked style="width:18px;height:18px;accent-color:var(--aqua-500)">
+                <span>حفظ الدخول وتذكرني</span>
+              </label>
+              <button type="button" id="go-forgot" style="background:none;border:0;color:var(--aqua-700);cursor:pointer;font-size:.82rem;padding:4px;font-weight:600">نسيت كلمة المرور؟</button>
+            </div>
+            <button class="btn lg block" id="lg-submit" type="submit">${icon('key')} دخول</button>
+          </form>
+        `}
+      </div>
+    </div>
+  </div>`;
+
+  const modal = $('#pl-auth-modal');
+  const openAuth = () => {
+    modal.classList.remove('hidden');
+    setTimeout(() => ($('#lg-user') || $('#rg-name') || $('#fg-id'))?.focus(), 60);
+  };
+  const closeAuth = () => modal.classList.add('hidden');
+
+  $('#pl-portal-btn').onclick = openAuth;
+  $('#pl-open-auth').onclick = openAuth;
+  $('#pl-modal-close').onclick = closeAuth;
+  modal.onclick = (e) => { if (e.target === modal) closeAuth(); };
+
+  if ($('#tab-lg')) $('#tab-lg').onclick = () => renderLogin('login', true);
+  if ($('#tab-rg')) $('#tab-rg').onclick = () => renderLogin('register', true);
+  if ($('#go-forgot')) $('#go-forgot').onclick = () => renderLogin('forgot', true);
+  if ($('#fg-back')) $('#fg-back').onclick = () => renderLogin('login', true);
 
   if ($('#login-form')) {
     const savedUser = localStorage.getItem('jenan_user');
@@ -143,7 +290,7 @@ function renderLogin(mode = 'login') {
           body: { full_name: $('#rg-name').value, username: $('#rg-user').value, phone: $('#rg-phone').value, password: $('#rg-pass').value },
         });
         toast(r.message);
-        renderLogin('login');
+        renderLogin('login', true);
       } catch (err) { fail(err); btn.disabled = false; }
     };
   }
@@ -154,7 +301,7 @@ function renderLogin(mode = 'login') {
       try {
         const r = await api('/forgot-password', { method: 'POST', body: { identifier: $('#fg-id').value, note: $('#fg-note').value } });
         toast(r.message);
-        renderLogin('login');
+        renderLogin('login', true);
       } catch (err) { fail(err); btn.disabled = false; }
     };
   }
