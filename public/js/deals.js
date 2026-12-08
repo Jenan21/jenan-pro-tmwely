@@ -166,27 +166,100 @@ export async function renderAdminDeals(el) {
       </table></div>
     </section>` : `<div class="banner">${icon('users', 'sm')}<span>لا يوجد موظفون نشطون حالياً — اعتمد أو أضف موظفين من قسم الموظفين أولاً.</span></div>`}
 
-    <section class="card stack" style="gap:10px">
-      <div class="spread wrap" style="gap:8px">
-        <h3>${icon('list')} كشف المعاملات التفصيلي (تواريخ الاستلام والتقديم)</h3>
-        <div class="row" style="gap:8px">
-          <select class="input" id="dl-emp-sel" style="width:auto;min-width:170px">
-            <option value="0">كل الموظفين (${rows.length})</option>
-            ${fairness.map((f) => `<option value="${f.id}">${esc(f.full_name)} (${f.total_count})</option>`).join('')}
+    <section class="split-layout">
+      <div class="split-main card stack" style="gap:10px">
+        <div class="spread wrap" style="gap:8px">
+          <h3>${icon('list')} كشف المعاملات (اختر معاملة لعرض تفاصيلها وإرسال تعليمات يساراً)</h3>
+          <div class="row" style="gap:8px">
+            <select class="input" id="dl-emp-sel" style="width:auto;min-width:170px">
+              <option value="0">كل الموظفين (${rows.length})</option>
+              ${fairness.map((f) => `<option value="${f.id}">${esc(f.full_name)} (${f.total_count})</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="seg" id="dl-tabs">
+          <button data-f="all" class="on">الكل (${rows.length})</button>
+          <button data-f="pending_accept">بانتظار الاستلام (${totPending})</button>
+          <button data-f="in_progress">تحت التجهيز (${totProg})</button>
+          <button data-f="completed">تم تقديمها (${totDone})</button>
+        </div>
+        <div id="dl-table-wrap"></div>
+      </div>
+
+      <aside class="split-detail card stack" id="dl-detail-pane" style="gap:12px"></aside>
+    </section>
+  </div>`;
+
+  let selectedDealId = rows[0]?.id || null;
+
+  const paintDetail = (list) => {
+    const pane = $('#dl-detail-pane', el);
+    const deal = list.find((x) => x.id === selectedDealId) || list[0] || null;
+    selectedDealId = deal ? deal.id : null;
+    if (!deal) {
+      pane.innerHTML = empty('briefcase', 'اختر معاملة من الجدول', 'ستظهر هنا تفاصيل المعاملة كاملة لإرسال التعليمات أو النواقص أو الموافقات للموظف فوراً.');
+      return;
+    }
+    const st = statusInfo(deal);
+    pane.innerHTML = `
+      <div class="spread" style="gap:8px">
+        <div>
+          <div class="xs muted">معاملة #${deal.id}</div>
+          <h3 style="margin-top:2px">${esc(deal.company || deal.client_name || deal.phone)}</h3>
+        </div>
+        <span class="badge ${st.cls}">${st.text}</span>
+      </div>
+      <div class="adm-pop-grid2">
+        <div class="adm-pop-stat"><span>الموظف المسؤول</span><b>${esc(deal.assigned_name || 'غير محدد')}</b></div>
+        <div class="adm-pop-stat"><span>رقم التواصل</span><b class="ltr">${esc(deal.phone || '—')}</b></div>
+        <div class="adm-pop-stat"><span>نوع التمويل</span><b>${esc(deal.financing_type || 'غير محدد')}</b></div>
+        <div class="adm-pop-stat"><span>تاريخ الاستلام</span><b>${deal.accepted_at ? fmtDT(deal.accepted_at) : 'بانتظار الاستلام'}</b></div>
+      </div>
+      ${deal.admin_notes ? `<div class="adm-pop-item"><div class="xs muted">ملاحظات سابقة:</div><div class="small" style="margin-top:3px">${esc(deal.admin_notes)}</div></div>` : ''}
+      <hr class="divider" style="margin:2px 0">
+      <form class="stack" id="dl-inst-form" style="gap:9px">
+        <div class="spread">
+          <strong class="small" style="color:var(--navy-900)">📣 إرسال تعليمات للموظف حول هذه المعاملة</strong>
+          <select class="input" id="dl-inst-prio" style="width:auto;padding:4px 8px;font-size:.78rem">
+            <option value="urgent">🚨 عاجل</option>
+            <option value="normal">عادي</option>
           </select>
         </div>
-      </div>
-      <div class="seg" id="dl-tabs">
-        <button data-f="all" class="on">الكل (${rows.length})</button>
-        <button data-f="pending_accept">بانتظار الاستلام (${totPending})</button>
-        <button data-f="in_progress">تحت التجهيز (${totProg})</button>
-        <button data-f="completed">تم تقديمها (${totDone})</button>
-      </div>
-      <div id="dl-table-wrap"></div>
-    </section>
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn outline sm" data-preset="نواقص مستندات مطلوبة: يرجى استكمال السجل التجاري وكشف الحساب لآخر 6 أشهر ورفعها في ملف المعاملة.">⚠️ نواقص مستندات</button>
+          <button type="button" class="btn outline sm" data-preset="تمت الموافقة المبدئية على المعاملة — يرجى استكمال إجراءات الرفع للجهة التمويلية وتحديث الحالة.">✅ موافقة واستكمال</button>
+          <button type="button" class="btn outline sm" data-preset="يرجى سرعة التواصل مع العميل اليوم وتحديث حالة المعاملة قبل انتهاء المهلة.">🔄 استعجال متابعة</button>
+        </div>
+        <textarea class="input" id="dl-inst-body" rows="3" required placeholder="اكتب تعليماتك للموظف (نواقص، موافقة، تعديل بيانات، ملاحظة عاجلة)…"></textarea>
+        <button type="submit" class="pl-submit-btn" id="dl-inst-send" ${!deal.assigned_to ? 'disabled' : ''}>📣 إرسال التعليمات لـ ${esc(deal.assigned_name || 'الموظف')} فوراً</button>
+      </form>
+      <div class="row wrap" style="gap:8px">
+        <button type="button" class="adm-op-btn grow" id="dl-open-full">📂 فتح ملف المعاملة والمرفقات (${deal.files_count || 0})</button>
+      </div>`;
 
-    <div class="stack" id="dl-list" style="gap:10px"></div>
-  </div>`;
+    $$('[data-preset]', pane).forEach((b) => {
+      b.onclick = () => { $('#dl-inst-body', pane).value = b.dataset.preset; $('#dl-inst-body', pane).focus(); };
+    });
+    $('#dl-open-full', pane).onclick = () => go(`#/deal/${deal.id}`);
+    $('#dl-inst-form', pane).onsubmit = async (e) => {
+      e.preventDefault();
+      if (!deal.assigned_to) return toast('لا يوجد موظف مسند لهذه المعاملة', 'err');
+      const btn = $('#dl-inst-send', pane); btn.disabled = true;
+      try {
+        await api('/admin/announcements', {
+          method: 'POST',
+          body: {
+            title: `تعليمات معاملة #${deal.id} — ${deal.company || deal.client_name || deal.phone}`,
+            body: $('#dl-inst-body', pane).value.trim(),
+            priority: $('#dl-inst-prio', pane).value,
+            target_user_id: deal.assigned_to,
+          },
+        });
+        toast(`تم إرسال التعليمات إلى ${deal.assigned_name} فوراً ✓`);
+        $('#dl-inst-body', pane).value = '';
+      } catch (err) { fail(err); } finally { btn.disabled = false; }
+    };
+  };
 
   const paint = () => {
     const byEmp = empFilter ? rows.filter((x) => Number(x.assigned_to) === empFilter) : rows;
@@ -194,25 +267,32 @@ export async function renderAdminDeals(el) {
     $('#dl-csv', el)?.setAttribute('href', empFilter ? `/api/admin/deals?format=csv&employee=${empFilter}` : '/api/admin/deals?format=csv');
     $$('[data-emp-row]', el).forEach((tr) => { tr.style.background = Number(tr.dataset.empRow) === empFilter ? 'var(--aqua-50)' : ''; });
 
+    if (list.length && !list.some((x) => x.id === selectedDealId)) selectedDealId = list[0].id;
+
     const tw = $('#dl-table-wrap', el);
     tw.innerHTML = list.length ? `<div class="table-wrap"><table class="t">
-      <thead><tr><th>المنشأة / العميل</th><th>الموظف</th><th>الحالة</th><th>تاريخ الاستلام</th><th>تاريخ تقديم الطلب</th><th>المرفقات</th></tr></thead>
+      <thead><tr><th>المنشأة / العميل</th><th>الموظف</th><th>الحالة</th><th>الاستلام</th><th>المرفقات</th></tr></thead>
       <tbody>${list.map((d) => {
         const st = statusInfo(d);
-        return `<tr class="clickable" data-deal="${d.id}">
+        const sel = d.id === selectedDealId;
+        return `<tr class="clickable ${sel ? 'row-selected' : ''}" data-deal="${d.id}">
           <td><b>${esc(d.company || d.client_name || d.phone)}</b><div class="xs muted">${esc(d.financing_type || d.phone || '')}</div></td>
           <td>${esc(d.assigned_name || '—')}</td>
           <td><span class="badge ${st.cls}">${st.text}</span></td>
-          <td class="xs">${d.accepted_at ? fmtDT(d.accepted_at) : '<span class="muted">لم يستلم بعد</span>'}</td>
-          <td class="xs">${d.completed_at ? `<b style="color:var(--ok)">${fmtDT(d.completed_at)}</b>` : (d.status === 'in_progress' ? '<span class="muted">تحت التجهيز</span>' : '—')}</td>
+          <td class="xs">${d.accepted_at ? fmtDT(d.accepted_at) : '<span class="muted">بانتظار</span>'}</td>
           <td class="num">${d.files_count || 0}</td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>` : empty('briefcase', 'لا توجد معاملات مطابقة للتصفية الحالية');
 
-    const box = $('#dl-list', el);
-    box.innerHTML = list.map((d) => dealCardHtml(d, true)).join('');
-    $$('[data-deal]', el).forEach((c) => { c.onclick = () => go(`#/deal/${c.dataset.deal}`); });
+    paintDetail(list);
+    $$('[data-deal]', tw).forEach((c) => {
+      c.onclick = () => {
+        selectedDealId = Number(c.dataset.deal);
+        $$('[data-deal]', tw).forEach((r) => r.classList.toggle('row-selected', Number(r.dataset.deal) === selectedDealId));
+        paintDetail(list);
+      };
+    });
   };
 
   $$('[data-emp-row]', el).forEach((tr) => {

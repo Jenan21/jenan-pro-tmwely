@@ -708,28 +708,32 @@ export async function renderEmployee(el, id) {
 }
 
 export async function renderUsers(el) {
-  setTitle('إدارة الموظفين', 'الموافقات، استعادة كلمات المرور، والحسابات');
-  const [{ rows }, reqs] = await Promise.all([api('/admin/users'), api('/admin/requests')]);
+  const today = localDate(0);
+  setTitle('إدارة الموظفين وفريق العمل والتقارير اليومية', `لوحة تحكم الموظفين • اليوم: ${fmtDate(today)}`);
+  const [{ rows }, reqs, ov, repRes] = await Promise.all([
+    api('/admin/users'),
+    api('/admin/requests'),
+    api(`/admin/overview?date=${today}`).catch(() => ({ employees: [], totals: {}, activeCount: 0 })),
+    api(`/admin/reports?date=${today}`).catch(() => ({ rows: [] })),
+  ]);
   const approvedUsers = rows.filter((u) => u.approval_status !== 'pending');
+  const empMap = new Map((ov.employees || []).map((e) => [e.user.id, e]));
+  const repMap = new Map((repRes.rows || []).map((r) => [r.user_id, r]));
+  const presentCount = ov.totals?.present || 0;
+  const lateCount = (ov.employees || []).filter((e) => (e.attendance?.late_minutes || 0) > 0).length;
+  const absentCount = Math.max(0, (ov.activeCount || 0) - presentCount);
+  const activeDeals = (ov.totals?.dealsPending || 0) + (ov.totals?.dealsInProgress || 0);
+  let selectedUid = approvedUsers.find((u) => u.role !== 'admin')?.id || approvedUsers[0]?.id || null;
+  let searchQ = '';
 
-  el.innerHTML = `<div class="stack">
-    ${reqs.registrations.length ? `<section class="card" style="box-shadow:inset 0 0 0 1.5px var(--aqua-500), var(--shadow-2)">
-      <div class="card-h"><h2>${icon('users')} طلبات تسجيل جديدة بانتظار موافقتك (${reqs.registrations.length})</h2></div>
-      <div class="list">
-        ${reqs.registrations.map((u) => `
-          <div class="item">
-            <div class="initials broker">${esc(u.full_name.trim()[0] || '؟')}</div>
-            <div class="body">
-              <div class="t">${esc(u.full_name)}</div>
-              <div class="s">@${esc(u.username)}${u.phone ? ' · ' + esc(u.phone) : ''} · ${fmtDT(u.created_at)}</div>
-            </div>
-            <div class="acts">
-              <button class="btn ok sm" data-approve="${u.id}">${icon('check', 'sm')} موافقة</button>
-              <button class="btn danger sm" data-reject="${u.id}">رفض</button>
-            </div>
-          </div>`).join('')}
-      </div>
-    </section>` : ''}
+  el.innerHTML = `<div class="stack adm-exec">
+    <div class="usr-kpi-grid">
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-att">${icon('users')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي الموظفين</div><div class="adm-kpi-v"><b class="num">${ov.activeCount || approvedUsers.length}</b> موظف نشط</div><div class="adm-kpi-s">معتمدون في النظام</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('pin')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">حضور اليوم (8:30 ص)</div><div class="adm-kpi-v"><b class="num">${presentCount}</b> حاضر · ${lateCount} متأخر</div><div class="adm-kpi-s">غياب: ${absentCount}</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('bell')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">طلبات التسجيل المعلقة</div><div class="adm-kpi-v"><b class="num">${reqs.registrations.length}</b> طلب جديد</div><div class="adm-kpi-s">بانتظار مراجعة الإدارة</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('file')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تقارير اليوم المرفوعة</div><div class="adm-kpi-v"><b class="num">${(repRes.rows || []).length}</b> تقرير منجز</div><div class="adm-kpi-s">ماذا أنجز وماذا سيفعل</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('spark')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي المعاملات النشطة</div><div class="adm-kpi-v"><b class="num">${activeDeals}</b> معاملة قيد المتابعة</div><div class="adm-kpi-s">موزعة على الفريق</div></div></div>
+    </div>
 
     ${reqs.resets.length ? `<section class="card" style="box-shadow:inset 0 0 0 1.5px var(--warn), var(--shadow-2)">
       <div class="card-h"><h2>${icon('key')} طلبات استعادة كلمة المرور (${reqs.resets.length})</h2></div>
@@ -749,28 +753,114 @@ export async function renderUsers(el) {
       </div>
     </section>` : ''}
 
-    <div class="spread">
-      <span class="small muted">الحسابات المعتمدة: ${approvedUsers.length}</span>
-      <button class="btn sm" id="us-add">${icon('plus', 'sm')} إضافة موظف مباشرة</button>
-    </div>
-    <section class="card" style="padding:6px 14px">
-      <div class="list">
-        ${approvedUsers.map((u) => `
-          <div class="item">
-            <div class="initials ${u.role === 'admin' ? 'company' : 'broker'}">${esc(u.full_name.trim()[0] || '؟')}</div>
-            <div class="body">
-              <div class="row wrap" style="gap:6px">
-                <span class="t">${esc(u.full_name)}</span>
-                <span class="badge ${u.role === 'admin' ? 'navy' : 'aqua'}">${u.role === 'admin' ? 'مدير' : 'موظف'}</span>
-                ${u.approval_status === 'rejected' ? '<span class="badge danger">مرفوض</span>' : !u.active ? '<span class="badge danger">موقوف</span>' : ''}
-              </div>
-              <div class="s">@${esc(u.username)}${u.phone ? ' · ' + esc(u.phone) : ''}${u.last_login_at ? ' · آخر دخول: ' + fmtDT(u.last_login_at) : ''}</div>
-            </div>
-            <button class="btn outline sm" data-eu="${u.id}">تعديل</button>
-          </div>`).join('')}
+    <section class="split-layout">
+      <div class="split-main card stack" style="gap:12px">
+        <div class="spread wrap" style="gap:8px">
+          <h3>${icon('users')} دليل الموظفين وسجل الحضور والأداء (${approvedUsers.length})</h3>
+          <button class="btn sm" id="us-add">${icon('plus', 'sm')} إضافة موظف جديد</button>
+        </div>
+        <div class="adm-pop-toolbar">
+          <input class="pl-inp adm-pop-search" id="us-search" placeholder="🔍 بحث باسم الموظف أو اسم المستخدم أو الجوال…">
+          <a class="adm-op-btn" href="#/admin/attendance">⬇ سجل الحضور Excel</a>
+        </div>
+        <div class="table-wrap"><table class="t">
+          <thead><tr><th>الموظف</th><th>الحضور اليوم</th><th>المعاملات</th><th>التقرير</th><th>إجراء</th></tr></thead>
+          <tbody id="us-tb"></tbody>
+        </table></div>
       </div>
+
+      <aside class="split-detail stack" style="gap:12px">
+        <div class="card stack" style="gap:10px">
+          <div class="card-h" style="margin-bottom:0"><h3>طلبات تسجيل الموظفين الجدد (${reqs.registrations.length})</h3></div>
+          ${reqs.registrations.length ? reqs.registrations.map((u) => `
+            <div class="adm-pop-item stack" style="gap:8px">
+              <div>
+                <b>${esc(u.full_name)}</b> <span class="xs muted">@${esc(u.username)}</span>
+                <div class="xs muted">${u.phone ? 'الهاتف: ' + esc(u.phone) + ' · ' : ''}${fmtDT(u.created_at)}</div>
+              </div>
+              <div class="row" style="gap:8px">
+                <button class="btn ok sm grow" data-approve="${u.id}">✓ اعتماد الحساب</button>
+                <button class="btn outline sm" data-reject="${u.id}">✕ رفض</button>
+              </div>
+            </div>`).join('') : '<p class="xs muted">لا توجد طلبات تسجيل معلقة حالياً.</p>'}
+        </div>
+
+        <div class="card stack" id="us-preview-pane" style="gap:10px"></div>
+      </aside>
     </section>
   </div>`;
+
+  const paintPreview = () => {
+    const pane = $('#us-preview-pane', el);
+    const u = approvedUsers.find((x) => x.id === selectedUid) || approvedUsers[0];
+    if (!u) { pane.innerHTML = empty('users', 'اختر موظفاً لمعاينة تقريره اليومي'); return; }
+    const emp = empMap.get(u.id);
+    const rep = repMap.get(u.id);
+    const att = emp?.attendance;
+    pane.innerHTML = `
+      <div class="spread">
+        <div>
+          <h3>معاينة التقرير اليومي: ${esc(u.full_name)}</h3>
+          <div class="xs muted">@${esc(u.username)} · ${fmtDate(today)}</div>
+        </div>
+        <button type="button" class="btn outline sm" id="us-open-profile">ملف الموظف</button>
+      </div>
+      <div class="adm-pop-item">
+        <div class="xs muted" style="font-weight:700">ماذا أنجز اليوم</div>
+        <div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(rep?.accomplished || rep?.summary || 'لم يُرفع تقرير اليوم بعد.')}</div>
+      </div>
+      ${rep?.next_plan ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">ماذا سيفعل غداً</div><div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(rep.next_plan)}</div></div>` : ''}
+      <div class="xs muted">ساعات الدوام: ${att?.check_in_at ? `حضور ${fmtTime(att.check_in_at)}${att.check_out_at ? ' — انصراف ' + fmtTime(att.check_out_at) : ''}` : 'لم يسجل حضور بعد'}</div>
+      <form class="stack" id="us-note-form" style="gap:8px">
+        <input class="pl-inp adm-pop-search" id="us-note-in" required placeholder="اكتب ملاحظة أو توجيه مباشر للموظف…">
+        <button type="submit" class="pl-submit-btn" id="us-note-send">✉ إرسال ملاحظة للموظف فوراً</button>
+      </form>`;
+    $('#us-open-profile', pane).onclick = () => go(`#/admin/emp/${u.id}`);
+    $('#us-note-form', pane).onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('#us-note-send', pane); btn.disabled = true;
+      try {
+        await api('/admin/announcements', {
+          method: 'POST',
+          body: { title: `ملاحظة من المدير — ${u.full_name}`, body: $('#us-note-in', pane).value.trim(), priority: 'normal', target_user_id: u.id },
+        });
+        toast(`تم إرسال الملاحظة إلى ${u.full_name} ✓`);
+        $('#us-note-in', pane).value = '';
+      } catch (err) { fail(err); } finally { btn.disabled = false; }
+    };
+  };
+
+  const paintTable = () => {
+    const qv = searchQ.trim().toLowerCase();
+    const list = qv ? approvedUsers.filter((u) => `${u.full_name} ${u.username} ${u.phone || ''}`.toLowerCase().includes(qv)) : approvedUsers;
+    const tb = $('#us-tb', el);
+    tb.innerHTML = list.length ? list.map((u) => {
+      const emp = empMap.get(u.id);
+      const rep = repMap.get(u.id);
+      const att = emp?.attendance;
+      const ds = emp?.dealStats || { pending: 0, in_progress: 0, completed: 0 };
+      const attBadge = !att?.check_in_at ? '<span class="badge warn">لم يحضر</span>' : att.late_minutes > 0 ? `<span class="badge danger">متأخر (${formatDurationAr(att.late_minutes)})</span>` : `<span class="badge ok">حاضر ${fmtTime(att.check_in_at)}</span>`;
+      return `<tr class="clickable ${u.id === selectedUid ? 'row-selected' : ''}" data-sel-u="${u.id}">
+        <td><b>${esc(u.full_name)}</b><div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ''}</div></td>
+        <td>${attBadge}</td>
+        <td class="num">${ds.pending + ds.in_progress + ds.completed}</td>
+        <td>${rep ? '<span class="badge ok">تم الرفع</span>' : '<span class="badge warn">بانتظار</span>'}</td>
+        <td><div class="row" style="gap:4px"><button type="button" class="btn outline sm" data-eu="${u.id}">تعديل</button></div></td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="5" class="muted">لا توجد نتائج مطابقة</td></tr>';
+
+    $$('[data-sel-u]', tb).forEach((tr) => {
+      tr.onclick = (e) => {
+        if (e.target.closest('[data-eu]')) return;
+        selectedUid = Number(tr.dataset.selU);
+        $$('[data-sel-u]', tb).forEach((r) => r.classList.toggle('row-selected', Number(r.dataset.selU) === selectedUid));
+        paintPreview();
+      };
+    });
+    $$('[data-eu]', tb).forEach((b) => { b.onclick = () => openUser(rows.find((x) => x.id === Number(b.dataset.eu))); });
+  };
+
+  $('#us-search', el).oninput = (e) => { searchQ = e.target.value; paintTable(); };
 
   $$('[data-approve]', el).forEach((b) => {
     b.onclick = async () => {
@@ -860,7 +950,8 @@ export async function renderUsers(el) {
     });
   };
   $('#us-add', el).onclick = () => openUser(null);
-  $$('[data-eu]', el).forEach((b) => { b.onclick = () => openUser(rows.find((x) => x.id === Number(b.dataset.eu))); });
+  paintTable();
+  paintPreview();
 }
 
 export async function renderAttendance(el) {
