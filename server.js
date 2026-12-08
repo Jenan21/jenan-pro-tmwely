@@ -110,7 +110,6 @@ app.post('/api/login', wrap((req, res) => {
   const exp = new Date(expMs).toISOString();
   q.run('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?, ?, ?)', sha(token), u.id, exp);
   q.run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
-  logActivity(u.id, 'login', 'تسجيل دخول');
   const maxAge = remember ? `; Max-Age=${SESSION_DAYS * 86400}` : '';
   const sec = req.secure ? '; Secure' : '';
   res.setHeader('Set-Cookie', [
@@ -1013,7 +1012,6 @@ app.post('/api/recommend', auth, wrap((req, res) => {
         city: c?.city || null, source: 'recommend', contact_id: contactId, registered_by: req.user.id,
       });
     }
-    logActivity(req.user.id, 'recommend', `ترشيح ${result.input.name || 'منشأة'}: ${summary}`);
   }
   res.json(result);
 }));
@@ -1163,7 +1161,7 @@ app.get('/api/admin/employee/:id', admin, wrap((req, res) => {
     reports: q.all('SELECT * FROM reports WHERE user_id = ? ORDER BY date DESC LIMIT 30', u.id),
     tasks: q.all('SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.user_id = ? AND t.date >= ? ORDER BY t.date DESC, t.done, t.id', u.id, A.addDays(d, -6)),
     recommendations: q.all('SELECT r.*, c.name AS contact_name FROM recommendations r LEFT JOIN contacts c ON c.id = r.contact_id WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 50', u.id),
-    activity: q.all('SELECT * FROM activity WHERE user_id = ? ORDER BY created_at DESC LIMIT 100', u.id),
+    activity: q.all("SELECT * FROM activity WHERE user_id = ? AND action NOT IN ('recommend', 'login', 'password', 'settings', 'letter_template') ORDER BY created_at DESC LIMIT 100", u.id),
   });
 }));
 app.get('/api/admin/users', admin, (req, res) => res.json({ rows: q.all('SELECT * FROM users ORDER BY role, full_name').map(publicUser) }));
@@ -1231,7 +1229,12 @@ app.get('/api/admin/attendance', admin, wrap((req, res) => {
   res.json({ from, to, rows });
 }));
 app.get('/api/admin/activity', admin, (req, res) => {
-  res.json({ rows: q.all('SELECT a.*, u.full_name FROM activity a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.created_at DESC LIMIT ?', Math.min(Number(req.query.limit) || 150, 500)) });
+  res.json({
+    rows: q.all(
+      "SELECT a.*, u.full_name FROM activity a LEFT JOIN users u ON u.id = a.user_id WHERE a.action NOT IN ('recommend', 'login', 'password', 'settings', 'letter_template') ORDER BY a.created_at DESC LIMIT ?",
+      Math.min(Number(req.query.limit) || 150, 500),
+    ),
+  });
 });
 app.get('/api/admin/reports', admin, (req, res) => {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today();
