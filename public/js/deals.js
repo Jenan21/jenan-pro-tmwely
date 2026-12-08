@@ -412,13 +412,37 @@ export async function renderAdminDeals(el) {
         <button type="submit" class="pl-submit-btn" id="dl-inst-send" ${!deal.assigned_to ? 'disabled' : ''}>📣 إرسال التعليمات لـ ${esc(deal.assigned_name || 'الموظف')} فوراً</button>
       </form>
       <div class="row wrap" style="gap:8px">
-        <button type="button" class="adm-op-btn grow" id="dl-open-full">📂 فتح ملف المعاملة والمرفقات (${deal.files_count || 0})</button>
+        <label class="btn outline sm grow" style="cursor:pointer;justify-content:center">
+          ${icon('download', 'sm')} 📎 رفع مرفقات (${deal.files_count || 0})
+          <input type="file" id="dl-pane-upload" class="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt">
+        </label>
+        <button type="button" class="adm-op-btn grow" id="dl-open-full">📂 فتح ملف المعاملة</button>
+        <button type="button" class="btn danger sm" id="dl-pane-del">${icon('trash', 'sm')} حذف</button>
       </div>`;
 
     $$('[data-preset]', pane).forEach((b) => {
       b.onclick = () => { $('#dl-inst-body', pane).value = b.dataset.preset; $('#dl-inst-body', pane).focus(); };
     });
     $('#dl-open-full', pane).onclick = () => go(`#/deal/${deal.id}`);
+    $('#dl-pane-del', pane).onclick = async () => {
+      if (!(await confirmBox(`هل تريد حذف معاملة «${deal.company || deal.client_name || deal.phone}» وجميع مرفقاتها نهائياً؟`, 'حذف المعاملة', true))) return;
+      try { await api(`/admin/deals/${deal.id}`, { method: 'DELETE' }); toast('تم حذف المعاملة بنجاح'); renderAdminDeals(el); } catch (err) { fail(err); }
+    };
+    $('#dl-pane-upload', pane).onchange = async (e) => {
+      const files = [...(e.target.files || [])];
+      if (!files.length) return;
+      let ok = 0;
+      for (const f of files) {
+        if (f.size > 10 * 1024 * 1024) { toast(`"${f.name}" أكبر من 10 ميجابايت`, 'err'); continue; }
+        try {
+          const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+          await api(`/deals/${deal.id}/files`, { method: 'POST', body: { name: f.name, mime: f.type, data: dataUrl } });
+          ok++;
+        } catch (err) { fail(err); }
+      }
+      e.target.value = '';
+      if (ok) { toast(`تم رفع (${ok}) مرفق للمعاملة بنجاح ✓`); renderAdminDeals(el); }
+    };
     $('#dl-inst-form', pane).onsubmit = async (e) => {
       e.preventDefault();
       if (!deal.assigned_to) return toast('لا يوجد موظف مسند لهذه المعاملة', 'err');
@@ -451,7 +475,7 @@ export async function renderAdminDeals(el) {
 
     const tw = $('#dl-table-wrap', el);
     tw.innerHTML = list.length ? `<div class="table-wrap"><table class="t">
-      <thead><tr><th>المنشأة / العميل</th><th>الموظف</th><th>الحالة</th><th>الاستلام</th><th>المرفقات</th></tr></thead>
+      <thead><tr><th>المنشأة / العميل</th><th>الموظف</th><th>الحالة</th><th>الاستلام</th><th>المرفقات</th><th>إجراءات</th></tr></thead>
       <tbody>${list.map((d) => {
         const st = statusInfo(d);
         const sel = d.id === selectedDealId;
@@ -461,16 +485,47 @@ export async function renderAdminDeals(el) {
           <td><span class="badge ${st.cls}">${st.text}</span></td>
           <td class="xs">${d.accepted_at ? fmtDT(d.accepted_at) : '<span class="muted">بانتظار</span>'}</td>
           <td class="num">${d.files_count || 0}</td>
+          <td><div class="row" style="gap:4px">
+            <label class="iconbtn" style="cursor:pointer;color:var(--aqua-700)" title="رفع مرفقات للمعاملة" data-row-up-wrap="${d.id}">${icon('download', 'sm')}<input type="file" class="hidden" multiple data-row-up="${d.id}" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt"></label>
+            <button type="button" class="iconbtn" data-row-del="${d.id}" title="حذف المعاملة" style="color:var(--danger)">${icon('trash', 'sm')}</button>
+          </div></td>
         </tr>`;
       }).join('')}</tbody>
     </table></div>` : empty('briefcase', 'لا توجد معاملات مطابقة للتصفية الحالية');
 
     paintDetail(list);
     $$('[data-deal]', tw).forEach((c) => {
-      c.onclick = () => {
+      c.onclick = (e) => {
+        if (e.target.closest('[data-row-del],[data-row-up-wrap],[data-row-up]')) return;
         selectedDealId = Number(c.dataset.deal);
         $$('[data-deal]', tw).forEach((r) => r.classList.toggle('row-selected', Number(r.dataset.deal) === selectedDealId));
         paintDetail(list);
+      };
+    });
+    $$('[data-row-del]', tw).forEach((b) => {
+      b.onclick = async () => {
+        const did = Number(b.dataset.rowDel);
+        const target = list.find((x) => x.id === did);
+        if (!(await confirmBox(`هل تريد حذف معاملة «${target?.company || target?.client_name || target?.phone || did}» نهائياً؟`, 'حذف المعاملة', true))) return;
+        try { await api(`/admin/deals/${did}`, { method: 'DELETE' }); toast('تم حذف المعاملة بنجاح'); renderAdminDeals(el); } catch (err) { fail(err); }
+      };
+    });
+    $$('[data-row-up]', tw).forEach((inp) => {
+      inp.onchange = async (e) => {
+        const did = Number(inp.dataset.rowUp);
+        const files = [...(e.target.files || [])];
+        if (!files.length) return;
+        let ok = 0;
+        for (const f of files) {
+          if (f.size > 10 * 1024 * 1024) { toast(`"${f.name}" أكبر من 10 ميجابايت`, 'err'); continue; }
+          try {
+            const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+            await api(`/deals/${did}/files`, { method: 'POST', body: { name: f.name, mime: f.type, data: dataUrl } });
+            ok++;
+          } catch (err) { fail(err); }
+        }
+        e.target.value = '';
+        if (ok) { toast(`تم رفع (${ok}) مرفق للمعاملة بنجاح ✓`); renderAdminDeals(el); }
       };
     });
   };
