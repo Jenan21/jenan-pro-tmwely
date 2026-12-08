@@ -65,17 +65,20 @@ export async function renderMore(el) {
 
 export async function renderGuide(el) {
   const isAdmin = state.me.role === 'admin';
-  setTitle(isAdmin ? 'إدارة جهات التمويل والشروط' : 'دليل الجهات التمويلية', isAdmin ? 'أي إضافة أو تعديل يظهر للموظفين ويتحدث في المرشد الإلكتروني فوراً' : 'المرجع السريع للشروط والمستندات');
+  setTitle(
+    isAdmin ? 'إدارة جهات التمويل والشروط وسياسات الائتمان' : 'دليل الجهات التمويلية',
+    isAdmin ? 'تحديث الشروط والنسب فورياً للموظفين والمرشد الذكي' : 'المرجع السريع للشروط والمستندات'
+  );
   const { products, docTemplates } = await api(isAdmin ? '/products?all=1' : '/products');
 
   const ruleBadges = (p) => {
     const r = p.rules || {};
     const out = [];
-    if (r.requirePOS) out.push('يشترط نقاط بيع');
+    if (r.requirePOS) out.push('نقاط بيع');
     if (r.require24mReturns) out.push('إقرارات 24 شهراً');
     if (r.minTaxReturns > 0) out.push(`${r.minTaxReturns}+ إقرارات`);
     if (r.minRevenue > 0) out.push(`إيرادات ${(r.minRevenue / 1e6).toFixed(r.minRevenue % 1e6 ? 1 : 0)}M+`);
-    if (r.rejectMultiPartner) out.push('مؤسسة / شخص واحد فقط');
+    if (r.rejectMultiPartner) out.push('مؤسسة فردية');
     if (r.requireRajhiAccount) out.push('حساب الراجحي');
     if (r.maxDebtRatio > 0) out.push(`مديونية ≤ ${r.maxDebtRatio}%`);
     if (r.requireDeferredInvoices) out.push('فواتير آجل/مقاولات');
@@ -83,80 +86,200 @@ export async function renderGuide(el) {
     return out;
   };
 
-  el.innerHTML = `<div class="stack">
-    <div class="spread wrap" style="gap:8px">
-      <button class="btn ghost sm" id="gd-back">${icon('right', 'sm')} رجوع</button>
-      ${isAdmin ? `<button class="btn sm" id="gd-add">${icon('plus', 'sm')} إضافة جهة تمويلية جديدة</button>` : ''}
+  const activeProds = products.filter((p) => p.active !== false);
+  const rated = activeProds.filter((p) => p.annualRate != null && Number(p.annualRate) > 0);
+  const avgRate = rated.length ? ((rated.reduce((s, p) => s + Number(p.annualRate) * 100, 0)) / rated.length).toFixed(2) : '—';
+  const maxAmt = activeProds.reduce((m, p) => Math.max(m, Number(p.maxAmount) || 0), 0);
+  const isBank = (p) => /بنك|مصرف|الأهلي|الراجحي|الرياض|الإنماء|البلاد|الجزيرة|ساب|الفرنسي|العربي/.test(`${p.entity} ${p.product}`);
+
+  let filterCat = 'all';
+  let searchQ = '';
+  let selectedId = products[0]?.id || null;
+
+  el.innerHTML = `<div class="stack adm-exec">
+    <div class="usr-kpi-grid">
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('compass')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي جهات التمويل</div><div class="adm-kpi-v"><b class="num">${activeProds.length}</b> جهة مفعلة</div><div class="adm-kpi-s">بنوك تجارية، شركات تمويل، وصناديق</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('chart')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">متوسط النسبة السنوية</div><div class="adm-kpi-v"><b class="num">${avgRate}${avgRate !== '—' ? '%' : ''}</b></div><div class="adm-kpi-s">معدلات الفائدة المسجلة</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">أعلى سقف تمويل</div><div class="adm-kpi-v"><b class="num">${maxAmt ? money(maxAmt) : 'مرن'}</b></div><div class="adm-kpi-s">حسب تقييم كل منشأة</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-att">${icon('spark')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تحديثات الشروط الفورية</div><div class="adm-kpi-v"><b>جميع الجهات محدثة</b></div><div class="adm-kpi-s">يتحدث فوراً لدى الموظفين والمرشد</div></div></div>
+      <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('file')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي المنتجات</div><div class="adm-kpi-v"><b class="num">${products.length}</b> منتج</div><div class="adm-kpi-s">موقوفة: ${products.length - activeProds.length}</div></div></div>
     </div>
 
-    ${isAdmin ? `<div class="banner info">${icon('spark', 'sm')}<span>أي <b>إضافة</b> أو <b>تعديل</b> على الشروط أو الفوائد أو المستندات هنا يظهر فوراً في دليل الموظفين، ويتحدث تلقائياً في <b>المرشد الإلكتروني (أداة الترشيح)</b> و<b>حاسبة التمويل</b> مع إشعار فوري للفريق.</span></div>` : ''}
-
-    <section class="card">
-      <div class="card-h"><h2>${icon('compass')} جدول المقارنة السريع (${products.length})</h2></div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>الجهة</th><th>المنتج</th><th>الفائدة</th><th>المدة</th><th>عمر المنشأة</th>${isAdmin ? '<th>الحالة</th>' : ''}</tr></thead>
-          <tbody>
-            ${products.map((p) => `<tr style="${p.active === false ? 'opacity:.55' : ''}">
-              <td><b>${esc(p.entity)}</b></td>
-              <td>${esc(p.product)}</td>
-              <td><span class="badge navy">${esc(p.rateText)}</span></td>
-              <td>${p.termMonths ? p.termMonths + ' شهراً' : 'حسب الجهة'}</td>
-              <td class="small">${esc(p.age)}</td>
-              ${isAdmin ? `<td><span class="badge ${p.active !== false ? 'ok' : 'danger'}">${p.active !== false ? 'مفعّلة' : 'موقوفة'}</span></td>` : ''}
-            </tr>`).join('')}
-          </tbody>
-        </table>
+    <section class="split-layout">
+      <div class="split-main card stack" style="gap:12px">
+        <div class="spread wrap" style="gap:8px">
+          <h3>${icon('compass')} قائمة جهات التمويل الشريكة والشروط النشطة</h3>
+          ${isAdmin ? `<button class="btn sm" id="gd-add">${icon('plus', 'sm')} إضافة جهة تمويل جديدة</button>` : `<button class="btn ghost sm" id="gd-back">${icon('right', 'sm')} رجوع</button>`}
+        </div>
+        <div class="seg" id="gd-cats">
+          <button data-c="all" class="on">الكل (${products.length})</button>
+          <button data-c="bank">بنوك ومصارف (${products.filter(isBank).length})</button>
+          <button data-c="fin">شركات وصناديق (${products.filter((p) => !isBank(p)).length})</button>
+          ${isAdmin ? `<button data-c="active">المفعّلة (${activeProds.length})</button>` : ''}
+        </div>
+        <div class="adm-pop-toolbar">
+          <input class="pl-inp adm-pop-search" id="gd-search" placeholder="🔍 بحث باسم البنك، جهة التمويل، المنتج، أو الشروط…">
+        </div>
+        <div class="stack" id="gd-list" style="gap:10px"></div>
       </div>
-    </section>
 
-    ${products.map((p, idx) => `
-      <section class="card stack" style="gap:8px;${p.active === false ? 'opacity:.65;border-style:dashed' : ''}">
+      <aside class="split-detail stack" style="gap:12px">
+        <div class="card stack" id="gd-editor-pane" style="gap:12px"></div>
+        <div class="card stack" style="gap:10px">
+          <div class="card-h" style="margin-bottom:0"><h3>أداة ترشيح الجهات التمويلية (معايير المطابقة)</h3></div>
+          <div class="xs muted">معايير الترشيح التلقائي المفعّلة للمنشآت:</div>
+          <div class="row wrap" style="gap:6px">
+            <span class="badge aqua">حجم المبيعات السنوية</span>
+            <span class="badge aqua">عمر المنشأة</span>
+            <span class="badge aqua">الإقرارات الضريبية</span>
+            <span class="badge aqua">نقاط البيع</span>
+            <span class="badge ok">★ الأقل نسبة فائدة</span>
+          </div>
+          <button type="button" class="adm-op-btn" id="gd-go-rec">🧭 اختبار وتحديث معايير الترشيح للمرشد</button>
+        </div>
+      </aside>
+    </section>
+  </div>`;
+
+  $('#gd-go-rec', el).onclick = () => go('#/recommend');
+  if ($('#gd-back', el)) $('#gd-back', el).onclick = () => go(isAdmin ? '#/admin' : '#/more');
+
+  const paintDetail = () => {
+    const pane = $('#gd-editor-pane', el);
+    const p = products.find((x) => x.id === selectedId) || products[0];
+    if (!p) { pane.innerHTML = empty('compass', 'لا توجد جهات تمويل بعد'); return; }
+
+    if (!isAdmin) {
+      pane.innerHTML = `
+        <div class="spread"><div><h3>${esc(p.entity)}</h3><div class="xs" style="color:var(--aqua-700);font-weight:700">${esc(p.product)}</div></div><span class="badge navy">${esc(p.rateText)}</span></div>
+        <div class="adm-pop-grid2">
+          <div class="adm-pop-stat"><span>المدة</span><b>${p.termMonths ? p.termMonths + ' شهراً' : 'حسب الجهة'}</b></div>
+          <div class="adm-pop-stat"><span>عمر المنشأة</span><b>${esc(p.age)}</b></div>
+          <div class="adm-pop-stat"><span>السقف الأعلى</span><b>${p.maxAmount ? money(p.maxAmount) : 'حسب التقييم'}</b></div>
+          <div class="adm-pop-stat"><span>الرسوم الإدارية</span><b>${p.adminFee > 0 ? +(p.adminFee * 100).toFixed(2) + '%' : '—'}</b></div>
+        </div>
+        ${p.conditions?.length ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">الشروط الأساسية</div><div class="small" style="margin-top:4px">${p.conditions.map(esc).join(' · ')}</div></div>` : ''}
+        <div class="adm-pop-item">
+          <div class="xs muted" style="font-weight:700">المستندات المطلوبة (${p.docs.length})</div>
+          <ol class="small" style="margin:6px 0 0;padding-inline-start:18px;line-height:1.8">${p.docs.map((d) => `<li>${esc(d)}</li>`).join('')}</ol>
+        </div>
+        <button type="button" class="pl-submit-btn" id="gd-cp-one">📋 نسخ قائمة المستندات للعميل</button>`;
+      $('#gd-cp-one', pane).onclick = () => {
+        copyText(`المستندات المطلوبة — ${p.entity} (${p.product}):\n` + p.docs.map((d, i) => `${i + 1}. ${d}`).join('\n'));
+        toast('تم نسخ قائمة المستندات ✓');
+      };
+      return;
+    }
+
+    pane.innerHTML = `
+      <div class="spread" style="gap:8px">
+        <div>
+          <h3>تعديل شروط التمويل لـ ${esc(p.entity)}</h3>
+          <div class="xs muted">${esc(p.product)} · تحديث فوري</div>
+        </div>
+        <span class="badge ${p.active !== false ? 'ok' : 'danger'}">${p.active !== false ? 'نشط' : 'موقوف'}</span>
+      </div>
+      <form class="stack" id="gd-quick-form" style="gap:10px">
+        <div class="adm-pop-grid2">
+          <div class="pl-field"><label class="pl-flabel">النسبة السنوية (%)</label><input class="pl-inp adm-pop-search ltr" type="number" step="0.1" id="gq-rate" value="${p.annualRate != null ? +(p.annualRate * 100).toFixed(2) : ''}"></div>
+          <div class="pl-field"><label class="pl-flabel">مدة التمويل (أشهر)</label><input class="pl-inp adm-pop-search ltr" type="number" id="gq-term" value="${p.termMonths || ''}"></div>
+          <div class="pl-field"><label class="pl-flabel">الرسوم الإدارية (%)</label><input class="pl-inp adm-pop-search ltr" type="number" step="0.1" id="gq-fee" value="${p.adminFee ? +(p.adminFee * 100).toFixed(2) : 0}"></div>
+          <div class="pl-field"><label class="pl-flabel">السقف الأعلى (ريال)</label><input class="pl-inp adm-pop-search ltr" type="number" step="50000" id="gq-max" value="${p.maxAmount || ''}" placeholder="مرن"></div>
+        </div>
+        <div class="pl-field"><label class="pl-flabel">نص الفائدة المعروض للموظف</label><input class="pl-inp adm-pop-search" id="gq-rtxt" value="${esc(p.rateText || '')}"></div>
+        <div class="adm-pop-docs"><b>المستندات (${p.docs.length}):</b> ${p.docs.slice(0, 4).map((d) => `<span class="badge ok">✓ ${esc(d.slice(0, 28))}</span>`).join('')}</div>
+        <button type="submit" class="pl-submit-btn" id="gq-save">💾 حفظ وتحديث الشروط فوراً للموظفين والمرشد الذكي</button>
+        <div class="pl-sec-note">💡 التحديثات تنعكس فوراً في حاسبة التمويل والمرشد وتطبيقات الموظفين</div>
+      </form>
+      <div class="row wrap" style="gap:6px;padding-top:6px;border-top:1px solid var(--silver-100)">
+        <button type="button" class="adm-op-btn grow" id="gq-adv">✏️ المحرر المتقدم (القواعد والمستندات)</button>
+        <button type="button" class="btn outline sm" id="gq-tog">${p.active !== false ? 'إيقاف مؤقت' : 'إعادة تفعيل'}</button>
+        <button type="button" class="btn ghost sm" style="color:var(--danger)" id="gq-del">${icon('trash', 'sm')}</button>
+      </div>`;
+
+    $('#gd-quick-form', pane).onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('#gq-save', pane); btn.disabled = true;
+      const rateVal = $('#gq-rate', pane).value;
+      const feeVal = $('#gq-fee', pane).value;
+      const termVal = $('#gq-term', pane).value;
+      const maxVal = $('#gq-max', pane).value;
+      try {
+        await api(`/admin/products/${encodeURIComponent(p.id)}`, {
+          method: 'PUT',
+          body: {
+            annualRate: rateVal !== '' ? Number(rateVal) / 100 : p.annualRate,
+            adminFee: feeVal !== '' ? Number(feeVal) / 100 : p.adminFee,
+            termMonths: termVal !== '' ? Number(termVal) : p.termMonths,
+            maxAmount: maxVal !== '' ? Number(maxVal) : null,
+            rateText: $('#gq-rtxt', pane).value.trim() || p.rateText,
+            notify: true,
+          },
+        });
+        toast(`تم حفظ وتحديث شروط "${p.entity}" فوراً للموظفين والمرشد ✓`);
+        renderGuide(el);
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+    $('#gq-adv', pane).onclick = () => openEditor(p);
+    $('#gq-tog', pane).onclick = async () => {
+      try {
+        const nextActive = p.active === false;
+        await api(`/admin/products/${encodeURIComponent(p.id)}`, { method: 'PUT', body: { active: nextActive, notify: true } });
+        toast(nextActive ? 'تمت إعادة تفعيل الجهة ✓' : 'تم إيقاف الجهة مؤقتاً');
+        renderGuide(el);
+      } catch (err) { fail(err); }
+    };
+    $('#gq-del', pane).onclick = async () => {
+      if (!await confirmBox(`حذف "${p.entity} — ${p.product}" نهائياً من الدليل والمرشد الإلكتروني؟`, 'حذف نهائي', true)) return;
+      try { await api(`/admin/products/${encodeURIComponent(p.id)}?notify=1`, { method: 'DELETE' }); toast('تم حذف الجهة وتحديث المرشد الإلكتروني'); renderGuide(el); } catch (err) { fail(err); }
+    };
+  };
+
+  const paintList = () => {
+    const qv = searchQ.trim().toLowerCase();
+    const list = products.filter((p) => {
+      if (filterCat === 'bank' && !isBank(p)) return false;
+      if (filterCat === 'fin' && isBank(p)) return false;
+      if (filterCat === 'active' && p.active === false) return false;
+      if (qv && !`${p.entity} ${p.product} ${p.rateText} ${(p.conditions || []).join(' ')}`.toLowerCase().includes(qv)) return false;
+      return true;
+    });
+    if (list.length && !list.some((x) => x.id === selectedId)) selectedId = list[0].id;
+    const box = $('#gd-list', el);
+    box.innerHTML = list.length ? list.map((p) => {
+      const sel = p.id === selectedId;
+      return `<div class="adm-pop-item clickable ${sel ? 'row-selected' : ''}" data-sel-p="${esc(p.id)}" style="${p.active === false ? 'opacity:.65' : ''}">
         <div class="spread" style="align-items:flex-start;gap:8px">
           <div>
             <div class="row wrap" style="gap:6px">
-              <h3>${esc(p.entity)}</h3>
-              ${p.active === false ? '<span class="badge danger">موقوفة (مخفية عن الموظف والترشيح)</span>' : ''}
+              <b>${esc(p.entity)}</b>
+              <span class="badge ${p.active !== false ? 'ok' : 'danger'}">${p.active !== false ? 'نشط' : 'موقوف'}</span>
             </div>
-            <div class="small" style="color:var(--aqua-700);font-weight:700">${esc(p.product)}</div>
+            <div class="xs" style="color:var(--aqua-700);font-weight:700;margin-top:2px">${esc(p.product)}</div>
+            <div class="xs muted" style="margin-top:4px">النسبة: <b>${esc(p.rateText)}</b> · المدة: <b>${p.termMonths ? p.termMonths + ' شهراً' : 'حسب الجهة'}</b>${p.maxAmount ? ` · السقف: <b>${money(p.maxAmount)}</b>` : ''}</div>
           </div>
-          <span class="badge navy">${esc(p.rateText)}</span>
+          <span class="btn outline sm">${isAdmin ? '✏️ تعديل الشروط' : 'عرض التفاصيل'}</span>
         </div>
-        <div class="row wrap xs muted" style="gap:10px">
-          <span>المدة: <b>${p.termMonths ? p.termMonths + ' شهراً' : 'حسب الجهة'}</b></span>
-          <span>عمر المنشأة: <b>${esc(p.age)}</b></span>
-          ${p.maxAmount ? `<span>السقف: <b>${money(p.maxAmount)}</b></span>` : ''}
-          ${p.adminFee > 0 ? `<span>رسوم إدارية: <b>${+(p.adminFee * 100).toFixed(2)}%</b></span>` : ''}
-        </div>
-        ${ruleBadges(p).length ? `<div class="row wrap" style="gap:5px">${ruleBadges(p).map((b) => `<span class="badge aqua">${esc(b)}</span>`).join('')}</div>` : ''}
-        ${p.conditions.length ? `<div class="small muted"><b>الشروط الأساسية:</b> ${p.conditions.map(esc).join(' · ')}</div>` : ''}
-        <details style="background:var(--silver-50);border:1px solid var(--line);border-radius:12px;padding:10px 12px">
-          <summary style="cursor:pointer;font-weight:700;font-size:.88rem;color:var(--navy-900);display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span>المستندات المطلوبة (${p.docs.length} مستند)</span>
-          </summary>
-          <ol class="small" style="margin:10px 0 8px;padding-inline-start:20px;line-height:1.9">
-            ${p.docs.map((d) => `<li>${esc(d)}</li>`).join('')}
-          </ol>
-          <button class="btn outline sm" data-cp-docs="${idx}">${icon('copy', 'sm')} نسخ قائمة المستندات للعميل</button>
-        </details>
-        ${isAdmin ? `<div class="row wrap" style="gap:6px;padding-top:4px;border-top:1px solid var(--line)">
-          <button class="btn sm" data-edit-p="${esc(p.id)}">${icon('edit', 'sm')} تعديل الشروط والمستندات</button>
-          <button class="btn outline sm" data-toggle-p="${esc(p.id)}" data-act="${p.active !== false ? '1' : '0'}">${p.active !== false ? 'إيقاف مؤقت' : 'إعادة تفعيل'}</button>
-          <button class="btn ghost sm" style="color:var(--danger)" data-del-p="${esc(p.id)}">${icon('trash', 'sm')} حذف</button>
-        </div>` : ''}
-      </section>`).join('')}
-  </div>`;
+        ${ruleBadges(p).length ? `<div class="row wrap" style="gap:5px;margin-top:8px">${ruleBadges(p).map((b) => `<span class="badge aqua">${esc(b)}</span>`).join('')}</div>` : ''}
+      </div>`;
+    }).join('') : empty('compass', 'لا توجد جهات مطابقة للبحث');
 
-  $('#gd-back', el).onclick = () => go(isAdmin ? '#/admin' : '#/more');
-  $$('[data-cp-docs]', el).forEach((b) => {
-    b.onclick = () => {
-      const p = products[Number(b.dataset.cpDocs)];
-      const txt = `المستندات المطلوبة — ${p.entity} (${p.product}):\n` + p.docs.map((d, i) => `${i + 1}. ${d}`).join('\n');
-      copyText(txt);
-    };
+    $$('[data-sel-p]', box).forEach((card) => {
+      card.onclick = () => {
+        selectedId = card.dataset.selP;
+        $$('[data-sel-p]', box).forEach((c) => c.classList.toggle('row-selected', c.dataset.selP === selectedId));
+        paintDetail();
+      };
+    });
+    paintDetail();
+  };
+
+  $$('#gd-cats button', el).forEach((b) => {
+    b.onclick = () => { filterCat = b.dataset.c; $$('#gd-cats button', el).forEach((x) => x.classList.toggle('on', x === b)); paintList(); };
   });
+  $('#gd-search', el).oninput = (e) => { searchQ = e.target.value; paintList(); };
 
-  if (!isAdmin) return;
+  if (!isAdmin) { paintList(); return; }
 
   const openEditor = (p) => {
     const r = p?.rules || {};
@@ -295,28 +418,7 @@ export async function renderGuide(el) {
   };
 
   $('#gd-add', el).onclick = () => openEditor(null);
-  $$('[data-edit-p]', el).forEach((b) => { b.onclick = () => openEditor(products.find((x) => x.id === b.dataset.editP)); });
-  $$('[data-toggle-p]', el).forEach((b) => {
-    b.onclick = async () => {
-      const nextActive = b.dataset.act !== '1';
-      try {
-        await api(`/admin/products/${encodeURIComponent(b.dataset.toggleP)}`, { method: 'PUT', body: { active: nextActive, notify: true } });
-        toast(nextActive ? 'تمت إعادة تفعيل الجهة في الدليل والمرشد' : 'تم إيقاف الجهة مؤقتاً');
-        renderGuide(el);
-      } catch (err) { fail(err); }
-    };
-  });
-  $$('[data-del-p]', el).forEach((b) => {
-    b.onclick = async () => {
-      const target = products.find((x) => x.id === b.dataset.delP);
-      if (!await confirmBox(`حذف "${target?.entity} — ${target?.product}" نهائياً من الدليل والمرشد الإلكتروني؟`, 'حذف نهائي', true)) return;
-      try {
-        await api(`/admin/products/${encodeURIComponent(b.dataset.delP)}?notify=1`, { method: 'DELETE' });
-        toast('تم حذف الجهة وتحديث المرشد الإلكتروني');
-        renderGuide(el);
-      } catch (err) { fail(err); }
-    };
-  });
+  paintList();
 }
 
 export async function renderTips(el) {
