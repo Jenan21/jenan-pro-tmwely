@@ -449,46 +449,141 @@ export async function renderOverview(el) {
           $('#pop-go-let', ov).onclick = () => { closePop(); go('#/letters'); };
           $('#pop-go-calc', ov).onclick = () => { closePop(); go('#/calculator'); };
         } else if (kind === 'att') {
+          const lateCount = d.employees.filter((r) => (r.attendance?.late_minutes || 0) > 0).length;
+          const absentCount = Math.max(0, d.activeCount - (t.present || 0));
           buildModal(
-            'سجل الحضور والانصراف اليوم',
-            `الحاضرون اليوم: ${t.present} من ${d.activeCount} موظف • الدوام 8:30 ص`,
+            'سجل الحضور والانصراف للموظفين',
+            `متابعة الحضور اليومي (${fmtDate(date)}) وتوثيق الموقع (GPS)`,
             'op-att', 'pin',
-            `<div class="stack" style="gap:6px;max-height:260px;overflow-y:auto">
-              ${d.employees.length ? d.employees.map((r) => `<div class="adm-pop-item spread">
-                <b>${esc(r.user.full_name)}</b>
-                ${r.attendance?.check_in_at ? `<span class="badge ok">حاضر ${fmtTime(r.attendance.check_in_at)}</span>` : '<span class="badge warn">لم يحضر</span>'}
-              </div>`).join('') : '<p class="small muted">لا يوجد موظفون بعد.</p>'}
+            `<div class="adm-pop-chips adm-pop-chips-3">
+              <div class="adm-pop-chip">✅ الحضور: <b style="color:var(--ok)">${t.present || 0}</b></div>
+              <div class="adm-pop-chip">⏰ التأخير: <b style="color:var(--warn)">${lateCount}</b></div>
+              <div class="adm-pop-chip">❌ الغياب: <b style="color:var(--danger)">${absentCount}</b></div>
             </div>
-            <button type="button" class="pl-submit-btn" id="pop-go-att">🕒 فتح سجل الحضور الكامل والتصدير</button>`
+            <div class="adm-pop-table-wrap"><table class="adm-pop-table">
+              <thead><tr><th>الموظف</th><th>الحضور</th><th>الانصراف</th><th>الحالة</th></tr></thead>
+              <tbody>${d.employees.length ? d.employees.map((r) => {
+                const a = r.attendance;
+                const st = !a?.check_in_at ? '<span class="badge warn">لم يحضر</span>'
+                  : (a.late_minutes > 0 ? `<span class="badge danger">متأخر (${formatDurationAr(a.late_minutes)})</span>` : '<span class="badge ok">حاضر</span>');
+                return `<tr><td><b>${esc(r.user.full_name)}</b></td><td class="num">${a?.check_in_at ? fmtTime(a.check_in_at) : '—'}</td><td class="num">${a?.check_out_at ? fmtTime(a.check_out_at) : '—'}</td><td>${st}</td></tr>`;
+              }).join('') : '<tr><td colspan="4" class="muted">لا يوجد موظفون بعد</td></tr>'}</tbody>
+            </table></div>
+            <button type="button" class="pl-submit-btn" id="pop-go-att">⬇ فتح سجل الحضور وتصدير Excel</button>`
           );
           $('#pop-go-att', ov).onclick = () => { closePop(); go('#/admin/attendance'); };
         } else if (kind === 'activity') {
-          const aRes = await api('/admin/activity?limit=15').catch(() => ({ rows: [] }));
-          const acts = aRes.rows || [];
+          const fetchActs = async () => (await api('/admin/activity?limit=25').catch(() => ({ rows: [] }))).rows || [];
+          let acts = await fetchActs();
+          const renderActs = (list) => list.length ? list.slice(0, 15).map((a) => `<div class="adm-pop-item">
+            <div class="spread"><b>${esc(a.full_name || a.username || 'النظام')}</b><span class="xs muted">${fmtDT(a.created_at)}</span></div>
+            <div class="xs muted" style="margin-top:3px">${esc(a.details || a.action || '')}</div>
+          </div>`).join('') : '<p class="small muted" style="text-align:center;padding:14px 0">لا توجد حركات مسجلة بعد.</p>';
           buildModal(
             'سجل النشاط المباشر',
-            'آخر الحركات والإجراءات داخل النظام لحظة بلحظة',
+            'متابعة كافة الحركات والعمليات لحظة بلحظة • تحديث مباشر 🟢',
             'op-act', 'chart',
-            `<div class="stack" style="gap:6px;max-height:280px;overflow-y:auto">
-              ${acts.length ? acts.slice(0, 12).map((a) => `<div class="adm-pop-item">
-                <div class="spread"><b>${esc(a.full_name || a.username || 'النظام')}</b><span class="xs muted">${fmtDT(a.created_at)}</span></div>
-                <div class="xs muted" style="margin-top:2px">${esc(a.details || a.action || '')}</div>
-              </div>`).join('') : '<p class="small muted">لا توجد حركات مسجلة بعد.</p>'}
+            `<div class="adm-pop-toolbar">
+              <select class="pl-inp adm-pop-search" id="pop-act-emp">
+                <option value="">الموظف: الكل</option>
+                ${d.employees.map((r) => `<option value="${esc(r.user.full_name)}">${esc(r.user.full_name)}</option>`).join('')}
+              </select>
+              <button type="button" class="adm-op-btn" id="pop-act-ref">🔄 تحديث السجل</button>
             </div>
-            <button type="button" class="pl-submit-btn" id="pop-go-act">📈 فتح سجل النشاط الكامل</button>`
+            <div class="stack" id="pop-act-list" style="gap:6px;max-height:270px;overflow-y:auto">${renderActs(acts)}</div>
+            <button type="button" class="pl-submit-btn" id="pop-go-act">📈 فتح السجل الكامل</button>`
           );
+          const applyActFilter = () => {
+            const empName = $('#pop-act-emp', ov).value;
+            $('#pop-act-list', ov).innerHTML = renderActs(empName ? acts.filter((a) => (a.full_name || '') === empName) : acts);
+          };
+          $('#pop-act-emp', ov).onchange = applyActFilter;
+          $('#pop-act-ref', ov).onclick = async () => { acts = await fetchActs(); applyActFilter(); toast('تم تحديث السجل المباشر ✓'); };
           $('#pop-go-act', ov).onclick = () => { closePop(); go('#/admin/activity'); };
-        } else {
-          const routeMap = {
-            recommend: { t: 'أداة ترشيح الجهات التمويلية', s: 'فحص الأهلية وترشيح الجهة الأنسب لأي منشأة فوراً', ic: 'op-bank', n: 'compass', h: '#/recommend', b: '🧭 فتح أداة الترشيح الآن' },
-            tips: { t: 'أفكار التسويق والإعلانات الجاهزة', s: 'قوالب إعلانية ونصائح عملية لرفع مبيعات الفريق', ic: 'op-tip', n: 'spark', h: '#/tips', b: '💡 فتح أفكار التسويق' },
-            settings: { t: 'إعدادات الموقع والدوام والتنبيهات', s: 'تحديد إحداثيات المكتب وساعات الدوام وصلاحيات المرشد', ic: 'op-set', n: 'settings', h: '#/admin/settings', b: '⚙️ فتح إعدادات النظام' },
-            install: { t: 'تثبيت التطبيق على الجوال والكمبيوتر', s: 'خطوات التثبيت المباشر على آيفون، أندرويد، ويندوز، وماك', ic: 'op-inst', n: 'download', h: '#/install', b: '📱 فتح دليل التثبيت' },
-          }[kind];
-          if (routeMap) {
-            buildModal(routeMap.t, routeMap.s, routeMap.ic, routeMap.n, `<button type="button" class="pl-submit-btn" id="pop-go-gen">${routeMap.b}</button>`);
-            $('#pop-go-gen', ov).onclick = () => { closePop(); go(routeMap.h); };
-          }
+        } else if (kind === 'recommend') {
+          const pRes = await api('/products?all=1').catch(() => ({ products: [] }));
+          const topProds = (pRes.products || []).filter((p) => p.active !== false).slice(0, 4);
+          buildModal(
+            'أداة ترشيح الجهات التمويلية',
+            'فحص الأهلية وترشيح الجهات التمويلية الأنسب لكل منشأة فوراً',
+            'op-bank', 'compass',
+            `<div class="stack" style="gap:8px">
+              ${topProds.length ? topProds.map((p, idx) => `<div class="adm-pop-item spread">
+                <div>
+                  <b>${esc(p.name || p.bank)}</b>
+                  <div class="xs muted">النسبة: ${p.rate ? p.rate + '%' : 'تنافسية'} · الحد الأقصى: ${p.maxAmount ? Number(p.maxAmount).toLocaleString('en-US') + ' ريال' : 'حسب التقييم'}</div>
+                </div>
+                ${idx === 0 ? '<span class="badge ok">الخيار الأنسب ★</span>' : '<span class="badge aqua">مؤهل</span>'}
+              </div>`).join('') : '<p class="small muted">افتح أداة الترشيح لإدخال بيانات المنشأة وفحص الأهلية.</p>'}
+            </div>
+            <div class="adm-pop-grid2">
+              <button type="button" class="pl-submit-btn" id="pop-go-rec">🧭 بدء فحص الأهلية الآن</button>
+              <button type="button" class="adm-op-btn" id="pop-go-pdf">📄 مولّد خطابات PDF</button>
+            </div>`
+          );
+          $('#pop-go-rec', ov).onclick = () => { closePop(); go('#/recommend'); };
+          $('#pop-go-pdf', ov).onclick = () => { closePop(); go('#/letters'); };
+        } else if (kind === 'tips') {
+          const tRes = await api('/tips').catch(() => ({ tips: [], ideas: [], adTemplates: [] }));
+          const ads = tRes.adTemplates || [];
+          const tips = tRes.tips || [];
+          const items = ads.length ? ads.slice(0, 4).map((a) => ({ title: a.title || a.platform || 'قالب إعلاني', body: a.text || a.body || '' }))
+            : tips.slice(0, 4).map((x) => ({ title: x.title || 'نصيحة تسويقية', body: x.body || x.text || String(x) }));
+          buildModal(
+            'أفكار التسويق والإعلانات الجاهزة',
+            'قوالب واتساب وإعلانات جاهزة للنسخ الفوري لرفع المبيعات',
+            'op-tip', 'spark',
+            `<div class="stack" style="gap:8px;max-height:290px;overflow-y:auto">
+              ${items.length ? items.map((it, i) => `<div class="adm-pop-item">
+                <div class="spread"><b>${esc(it.title)}</b><button type="button" class="btn outline sm" data-copy-tip="${i}">📋 نسخ النص</button></div>
+                <p class="xs muted" style="margin-top:5px;white-space:pre-line">${esc(it.body.slice(0, 180))}${it.body.length > 180 ? '…' : ''}</p>
+              </div>`).join('') : '<p class="small muted">افتح مكتبة التسويق لعرض جميع القوالب والأفكار.</p>'}
+            </div>
+            <button type="button" class="pl-submit-btn" id="pop-go-tips">💡 فتح مكتبة التسويق والإعلانات الكاملة</button>`
+          );
+          ov.querySelectorAll('[data-copy-tip]').forEach((b) => {
+            b.onclick = () => { copyText(items[Number(b.dataset.copyTip)]?.body || ''); toast('تم نسخ النص بنجاح ✓'); };
+          });
+          $('#pop-go-tips', ov).onclick = () => { closePop(); go('#/tips'); };
+        } else if (kind === 'settings') {
+          const sRes = await api('/admin/settings').catch(() => ({ settings: {} }));
+          const st = sRes.settings || {};
+          buildModal(
+            'إعدادات الموقع والدوام والتنبيهات',
+            'إعدادات ساعات العمل، نطاق GPS، وصلاحيات المرشد الذكي',
+            'op-set', 'settings',
+            `<div class="adm-pop-grid3">
+              <div class="adm-pop-stat"><span>بداية الدوام</span><b>${esc(st.work_start || '08:30')}</b></div>
+              <div class="adm-pop-stat"><span>نهاية الدوام</span><b>${esc(st.work_end || '16:30')}</b></div>
+              <div class="adm-pop-stat"><span>مهلة التأخير</span><b>${st.grace_minutes ?? 0} دقيقة</b></div>
+            </div>
+            <div class="adm-pop-item spread">
+              <div><b>إحداثيات الموقع (Geofencing)</b><div class="xs muted">${d.officesConfigured ? 'مفعّلة ومحددة للمكتب الرئيسي' : 'غير محددة بعد — اضغط الإعدادات لتحديدها'}</div></div>
+              <span class="badge ${d.officesConfigured ? 'ok' : 'warn'}">${d.officesConfigured ? 'مفعّل' : 'غير محدد'}</span>
+            </div>
+            <div class="adm-pop-item spread">
+              <div><b>القبول التلقائي للموظفين الجدد</b><div class="xs muted">قبول فوري عبر المرشد الذكي بدون انتظار</div></div>
+              <span class="badge ${st.auto_approve_employees ? 'ok' : ''}">${st.auto_approve_employees ? 'مفعّل' : 'يدوي'}</span>
+            </div>
+            <button type="button" class="pl-submit-btn" id="pop-go-set">⚙️ تعديل وحفظ الإعدادات</button>`
+          );
+          $('#pop-go-set', ov).onclick = () => { closePop(); go('#/admin/settings'); };
+        } else if (kind === 'install') {
+          buildModal(
+            'تثبيت التطبيق على الجوال والكمبيوتر',
+            'يعمل بأيقونة مستقلة (PWA) على جميع الأجهزة بدون متجر تطبيقات',
+            'op-inst', 'download',
+            `<div class="adm-pop-item">
+              <b>📱 تطبيق الجوال (iOS وأندرويد)</b>
+              <div class="xs muted" style="margin-top:4px">آيفون: افتح الرابط في Safari ← زر المشاركة ← «إضافة إلى الشاشة الرئيسية». أندرويد: افتح في Chrome ← «تثبيت التطبيق».</div>
+            </div>
+            <div class="adm-pop-item">
+              <b>💻 تطبيق الكمبيوتر (Windows وmacOS)</b>
+              <div class="xs muted" style="margin-top:4px">اضغط أيقونة التثبيت في شريط عنوان المتصفح (Chrome / Edge) ليصبح تطبيقاً مستقلاً على سطح المكتب مع تحديث تلقائي.</div>
+            </div>
+            <button type="button" class="pl-submit-btn" id="pop-go-inst">📲 فتح دليل التثبيت السريع</button>`
+          );
+          $('#pop-go-inst', ov).onclick = () => { closePop(); go('#/install'); };
         }
       } catch (err) { fail(err); }
     };
