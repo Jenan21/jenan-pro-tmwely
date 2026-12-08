@@ -602,10 +602,26 @@ export async function renderEmployee(el, id) {
   const ds = d.dealStats || { pending: 0, in_progress: 0, completed: 0, total: 0 };
   const deals = d.deals || [];
 
+  const isPending = d.user.approval_status === 'pending';
+  const isRejected = d.user.approval_status === 'rejected';
+  const isApprovedActive = d.user.active && d.user.approval_status === 'approved';
+  const statusBadge = isPending
+    ? '<span class="badge warn">بانتظار الموافقة</span>'
+    : isRejected
+      ? '<span class="badge danger">مرفوض</span>'
+      : d.user.active
+        ? '<span class="badge ok">نشط</span>'
+        : '<span class="badge danger">موقوف</span>';
+
   el.innerHTML = `<div class="stack">
-    <div class="spread">
-      <button class="btn ghost sm" id="ae-back">${icon('right', 'sm')} رجوع</button>
-      <span class="badge ${d.user.active ? 'ok' : 'danger'}">${d.user.active ? 'نشط' : 'موقوف'}</span>
+    <div class="spread wrap" style="gap:8px">
+      <button type="button" class="btn ghost sm" id="ae-back">${icon('right', 'sm')} رجوع</button>
+      <div class="row" style="gap:8px;align-items:center">
+        ${statusBadge}
+        ${d.user.role !== 'admin' ? (isApprovedActive
+          ? '<button type="button" class="btn outline sm" id="ae-deactivate">إيقاف الحساب</button>'
+          : '<button type="button" class="btn ok sm" id="ae-activate">✓ اعتماد وتفعيل الحساب</button>') : ''}
+      </div>
     </div>
 
     <section class="hero">
@@ -703,6 +719,29 @@ export async function renderEmployee(el, id) {
     }
   };
   $('#ae-back', el).onclick = () => go('#/admin');
+  if ($('#ae-activate', el)) {
+    $('#ae-activate', el).onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await api(`/admin/users/${d.user.id}/approve`, { method: 'POST' });
+        toast('تم اعتماد وتفعيل حساب الموظف بنجاح ✓');
+        renderEmployee(el, id);
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+  }
+  if ($('#ae-deactivate', el)) {
+    $('#ae-deactivate', el).onclick = async (e) => {
+      if (!(await confirmBox(`هل تريد إيقاف حساب ${d.user.full_name} مؤقتاً؟`, 'إيقاف الحساب', true))) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await api(`/admin/users/${d.user.id}`, { method: 'PUT', body: { active: false } });
+        toast('تم إيقاف الحساب');
+        renderEmployee(el, id);
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+  }
   $$('#ae-tabs button', el).forEach((b) => { b.onclick = () => { $$('#ae-tabs button', el).forEach((x) => x.classList.toggle('on', x === b)); paint(b.dataset.t); }; });
   paint('deals');
 }
@@ -734,6 +773,24 @@ export async function renderUsers(el) {
       <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('file')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تقارير اليوم المرفوعة</div><div class="adm-kpi-v"><b class="num">${(repRes.rows || []).length}</b> تقرير منجز</div><div class="adm-kpi-s">ماذا أنجز وماذا سيفعل</div></div></div>
       <div class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('spark')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">إجمالي المعاملات النشطة</div><div class="adm-kpi-v"><b class="num">${activeDeals}</b> معاملة قيد المتابعة</div><div class="adm-kpi-s">موزعة على الفريق</div></div></div>
     </div>
+
+    ${reqs.registrations.length ? `<section class="card" style="box-shadow:inset 0 0 0 1.5px var(--danger), var(--shadow-2)">
+      <div class="card-h"><h2>${icon('users')} طلبات تسجيل الموظفين الجدد بانتظار موافقتك (${reqs.registrations.length})</h2></div>
+      <div class="list">
+        ${reqs.registrations.map((u) => `
+          <div class="item">
+            <div class="ic danger">${icon('users', 'sm')}</div>
+            <div class="body">
+              <div class="t">${esc(u.full_name)} <span class="xs muted">@${esc(u.username)}</span></div>
+              <div class="s">${u.phone ? 'الجوال: ' + esc(u.phone) + ' · ' : ''}${fmtDT(u.created_at)}</div>
+            </div>
+            <div class="acts">
+              <button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد الحساب</button>
+              <button type="button" class="btn outline sm" data-reject="${u.id}">✕ رفض</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </section>` : ''}
 
     ${reqs.resets.length ? `<section class="card" style="box-shadow:inset 0 0 0 1.5px var(--warn), var(--shadow-2)">
       <div class="card-h"><h2>${icon('key')} طلبات استعادة كلمة المرور (${reqs.resets.length})</h2></div>
@@ -779,8 +836,8 @@ export async function renderUsers(el) {
                 <div class="xs muted">${u.phone ? 'الهاتف: ' + esc(u.phone) + ' · ' : ''}${fmtDT(u.created_at)}</div>
               </div>
               <div class="row" style="gap:8px">
-                <button class="btn ok sm grow" data-approve="${u.id}">✓ اعتماد الحساب</button>
-                <button class="btn outline sm" data-reject="${u.id}">✕ رفض</button>
+                <button type="button" class="btn ok sm grow" data-approve="${u.id}">✓ اعتماد الحساب</button>
+                <button type="button" class="btn outline sm" data-reject="${u.id}">✕ رفض</button>
               </div>
             </div>`).join('') : '<p class="xs muted">لا توجد طلبات تسجيل معلقة حالياً.</p>'}
         </div>
@@ -840,21 +897,30 @@ export async function renderUsers(el) {
       const att = emp?.attendance;
       const ds = emp?.dealStats || { pending: 0, in_progress: 0, completed: 0 };
       const attBadge = !att?.check_in_at ? '<span class="badge warn">لم يحضر</span>' : att.late_minutes > 0 ? `<span class="badge danger">متأخر (${formatDurationAr(att.late_minutes)})</span>` : `<span class="badge ok">حاضر ${fmtTime(att.check_in_at)}</span>`;
+      const statusBadge = u.approval_status === 'rejected'
+        ? '<span class="badge danger">مرفوض</span>'
+        : !u.active ? '<span class="badge warn">موقوف</span>' : '';
       return `<tr class="clickable ${u.id === selectedUid ? 'row-selected' : ''}" data-sel-u="${u.id}">
-        <td><b>${esc(u.full_name)}</b><div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ''}</div></td>
+        <td><b>${esc(u.full_name)}</b> ${statusBadge}<div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ''}</div></td>
         <td>${attBadge}</td>
         <td class="num">${ds.pending + ds.in_progress + ds.completed}</td>
         <td>${rep ? '<span class="badge ok">تم الرفع</span>' : '<span class="badge warn">بانتظار</span>'}</td>
-        <td><div class="row" style="gap:4px"><button type="button" class="btn outline sm" data-eu="${u.id}">تعديل</button></div></td>
+        <td><div class="row" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل</button></div></td>
       </tr>`;
     }).join('') : '<tr><td colspan="5" class="muted">لا توجد نتائج مطابقة</td></tr>';
 
     $$('[data-sel-u]', tb).forEach((tr) => {
       tr.onclick = (e) => {
-        if (e.target.closest('[data-eu]')) return;
+        if (e.target.closest('[data-eu],[data-approve]')) return;
         selectedUid = Number(tr.dataset.selU);
         $$('[data-sel-u]', tb).forEach((r) => r.classList.toggle('row-selected', Number(r.dataset.selU) === selectedUid));
         paintPreview();
+      };
+    });
+    $$('[data-approve]', tb).forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await api(`/admin/users/${b.dataset.approve}/approve`, { method: 'POST' }); toast('تمت الموافقة وتفعيل حساب الموظف'); renderUsers(el); } catch (e) { fail(e); b.disabled = false; }
       };
     });
     $$('[data-eu]', tb).forEach((b) => { b.onclick = () => openUser(rows.find((x) => x.id === Number(b.dataset.eu))); });
@@ -864,12 +930,14 @@ export async function renderUsers(el) {
 
   $$('[data-approve]', el).forEach((b) => {
     b.onclick = async () => {
-      try { await api(`/admin/users/${b.dataset.approve}/approve`, { method: 'POST' }); toast('تمت الموافقة وتفعيل حساب الموظف'); renderUsers(el); } catch (e) { fail(e); }
+      b.disabled = true;
+      try { await api(`/admin/users/${b.dataset.approve}/approve`, { method: 'POST' }); toast('تمت الموافقة وتفعيل حساب الموظف'); renderUsers(el); } catch (e) { fail(e); b.disabled = false; }
     };
   });
   $$('[data-reject]', el).forEach((b) => {
     b.onclick = async () => {
-      try { await api(`/admin/users/${b.dataset.reject}/reject`, { method: 'POST' }); toast('تم رفض الطلب'); renderUsers(el); } catch (e) { fail(e); }
+      b.disabled = true;
+      try { await api(`/admin/users/${b.dataset.reject}/reject`, { method: 'POST' }); toast('تم رفض الطلب'); renderUsers(el); } catch (e) { fail(e); b.disabled = false; }
     };
   });
   $$('[data-dismiss-reset]', el).forEach((b) => {

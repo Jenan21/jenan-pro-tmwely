@@ -760,14 +760,33 @@ function renderShell() {
       toast(`جارٍ الانتقال للبحث عن: ${qVal}`);
     };
   }
+  const orbChatHistory = [];
   const openRobotSheet = async () => {
     try {
       const data = isAdmin ? await api('/admin/overview') : await api('/assistant');
       const br = isAdmin ? data.adminBriefing : data.briefing;
       const msgs = br?.messages || [];
       const admSettings = isAdmin ? (await api('/admin/settings')).settings : null;
+      const quickPrompts = isAdmin
+        ? [
+          'تقييم الفريق اليوم',
+          'من لم يحضر اليوم؟',
+          'من لم يرفع التقرير اليومي؟',
+          'المعاملات المتأخرة',
+          'أقل فائدة في الجهات التمويلية',
+          'اعتمد كل الطلبات المعلقة',
+        ]
+        : [
+          'أعطني مهام اليوم',
+          'تارجت اليوم',
+          'طلبات لم تستكمل',
+          'الوسطاء المتأخرون',
+          'أعطني إعلان جاهز',
+          'أقل فائدة في الجهات التمويلية',
+        ];
       sheet({
-        title: isAdmin ? `المساعد الذكي للمدير · ${br?.timeNow || ''}` : `المرشد الآلي المباشر · ${br?.timeNow || ''}`,
+        title: isAdmin ? `المشرف التنفيذي الذكي للمدير · ${br?.timeNow || ''}` : `المرشد الآلي المباشر · ${br?.timeNow || ''}`,
+        wide: true,
         body: `<div class="stack" style="gap:10px">
           ${isAdmin ? `<div class="toggle-row" style="background:var(--aqua-50);padding:10px 12px;border-radius:14px">
             <div><div class="t">صلاحية المرشد لقبول الموظفين الجدد تلقائياً</div><div class="d">يقبل المرشد أي طلب تسجيل موظف جديد فوراً بدون انتظار</div></div>
@@ -785,14 +804,61 @@ function renderShell() {
               </div>
             </div>`).join('') : '<p class="small muted">كل شيء منظم حالياً — لا توجد تنبيهات جديدة.</p>'}
           <hr class="divider">
-          <div style="font-weight:700;font-size:.88rem;color:var(--navy-900)">${icon('spark', 'sm')} تحدث مع المرشد الذكي مباشرة (AI)</div>
-          <div id="orb-chat-log" class="stack" style="gap:6px;max-height:220px;overflow-y:auto"></div>
+          <div class="spread">
+            <div style="font-weight:700;font-size:.9rem;color:var(--navy-900)">${icon('spark', 'sm')} ${isAdmin ? 'تحدث مع المشرف التنفيذي الذكي (تحليل + تنفيذ أوامر مباشرة)' : 'تحدث مع المرشد الذكي مباشرة (AI)'}</div>
+            ${orbChatHistory.length ? '<button type="button" class="btn ghost sm" id="orb-clear-chat">مسح المحادثة</button>' : ''}
+          </div>
+          <div class="row wrap" style="gap:6px" id="orb-quick-chips">
+            ${quickPrompts.map((p) => `<button type="button" class="btn outline sm" style="font-size:.76rem;padding:5px 10px" data-orb-q="${esc(p)}">${esc(p)}</button>`).join('')}
+          </div>
+          <div id="orb-chat-log" class="stack" style="gap:8px;max-height:360px;overflow-y:auto;padding:4px 2px"></div>
           <form class="row" id="orb-chat-form" style="gap:8px">
-            <input class="input grow" id="orb-chat-in" placeholder="اسأله أي شيء عن الفريق، المعاملات، التسويق، أو صياغة خطاب…" required>
+            <input class="input grow" id="orb-chat-in" placeholder="${isAdmin ? 'مثال: تقييم الفريق، تقرير خالد، نبه خالد: ...، فائدة تأجير كم؟' : 'مثال: فائدة تأجير كم؟، احسب قسط 500 الف، ماذا أفعل الآن؟'}" required>
             <button class="btn" type="submit" id="orb-chat-btn">${icon('send', 'sm')}</button>
           </form>
         </div>`,
         onMount: (sEl, close) => {
+          const log = $('#orb-chat-log', sEl);
+          const paintMsg = (role, text, meta = {}) => {
+            if (role === 'user') {
+              log.insertAdjacentHTML('beforeend', `<div class="card flat small" style="background:var(--navy-900);color:#fff;align-self:flex-start;max-width:88%">${esc(text)}</div>`);
+            } else {
+              const badge = meta.actionExecuted
+                ? '<span class="badge ok" style="margin-bottom:4px">✓ تم التنفيذ فوراً</span><br>'
+                : meta.aiPowered ? '<span class="badge aqua" style="margin-bottom:4px">Gemini AI</span><br>' : '';
+              log.insertAdjacentHTML('beforeend', `<div class="card flat small" style="background:var(--aqua-50);white-space:pre-wrap;line-height:1.75;max-width:96%">${badge}${esc(text)}</div>`);
+            }
+            log.scrollTop = log.scrollHeight;
+          };
+          for (const h of orbChatHistory) paintMsg(h.role, h.text, h.meta);
+
+          const sendChat = async (qText) => {
+            const inp = $('#orb-chat-in', sEl);
+            const btn = $('#orb-chat-btn', sEl);
+            if (!qText) return;
+            inp.value = ''; btn.disabled = true;
+            paintMsg('user', qText);
+            const prevHistory = orbChatHistory.slice(-8).map((h) => ({ role: h.role === 'user' ? 'user' : 'model', text: h.text }));
+            orbChatHistory.push({ role: 'user', text: qText });
+            const waitId = 'w-' + Date.now();
+            log.insertAdjacentHTML('beforeend', `<div class="xs muted" id="${waitId}">يحلّل المشرف الذكي البيانات…</div>`);
+            log.scrollTop = log.scrollHeight;
+            try {
+              const r = await api('/ai/chat', { method: 'POST', body: { message: qText, history: prevHistory } });
+              sEl.querySelector('#' + waitId)?.remove();
+              const meta = { aiPowered: !!r.aiPowered, actionExecuted: !!r.actionExecuted };
+              orbChatHistory.push({ role: 'model', text: r.reply, meta });
+              paintMsg('model', r.reply, meta);
+              if (r.actionExecuted) {
+                refreshNavBadges();
+                route();
+              }
+            } catch (err) {
+              sEl.querySelector('#' + waitId)?.remove();
+              fail(err);
+            } finally { btn.disabled = false; inp.focus(); }
+          };
+
           const sw = $('#orb-auto-app', sEl);
           if (sw) {
             sw.onchange = async () => {
@@ -802,38 +868,26 @@ function renderShell() {
               } catch (err) { fail(err); }
             };
           }
+          if ($('#orb-clear-chat', sEl)) {
+            $('#orb-clear-chat', sEl).onclick = () => { orbChatHistory.length = 0; log.innerHTML = ''; };
+          }
+          sEl.querySelectorAll('[data-orb-q]').forEach((b) => {
+            b.onclick = () => sendChat(b.dataset.orbQ);
+          });
           sEl.querySelectorAll('[data-orb-app]').forEach((b) => {
             b.onclick = async () => {
-              try { await api(`/admin/users/${b.dataset.orbApp}/approve`, { method: 'POST' }); toast('تم قبول الموظف وتفعيل حسابه فوراً ✓'); close(); route(); } catch (err) { fail(err); }
+              try { await api(`/admin/users/${b.dataset.orbApp}/approve`, { method: 'POST' }); toast('تم قبول الموظف وتفعيل حسابه فوراً ✓'); close(); refreshNavBadges(); route(); } catch (err) { fail(err); }
             };
           });
           sEl.querySelectorAll('[data-orb-rej]').forEach((b) => {
             b.onclick = async () => {
-              try { await api(`/admin/users/${b.dataset.orbRej}/reject`, { method: 'POST' }); toast('تم رفض الطلب'); close(); route(); } catch (err) { fail(err); }
+              try { await api(`/admin/users/${b.dataset.orbRej}/reject`, { method: 'POST' }); toast('تم رفض الطلب'); close(); refreshNavBadges(); route(); } catch (err) { fail(err); }
             };
           });
           sEl.querySelectorAll('[data-orb-go]').forEach((b) => { b.onclick = () => { close(); go(b.dataset.orbGo); }; });
           $('#orb-chat-form', sEl).onsubmit = async (e) => {
             e.preventDefault();
-            const inp = $('#orb-chat-in', sEl);
-            const btn = $('#orb-chat-btn', sEl);
-            const log = $('#orb-chat-log', sEl);
-            const qText = inp.value.trim();
-            if (!qText) return;
-            inp.value = ''; btn.disabled = true;
-            log.insertAdjacentHTML('beforeend', `<div class="card flat small" style="background:var(--navy-900);color:#fff;align-self:flex-start">${esc(qText)}</div>`);
-            const waitId = 'w-' + Date.now();
-            log.insertAdjacentHTML('beforeend', `<div class="xs muted" id="${waitId}">يفكر المرشد الذكي…</div>`);
-            log.scrollTop = log.scrollHeight;
-            try {
-              const r = await api('/ai/chat', { method: 'POST', body: { message: qText } });
-              sEl.querySelector('#' + waitId)?.remove();
-              log.insertAdjacentHTML('beforeend', `<div class="card flat small" style="background:var(--aqua-50);white-space:pre-wrap;line-height:1.7">${r.aiPowered ? '<span class="badge aqua" style="margin-bottom:4px">Gemini AI</span><br>' : ''}${esc(r.reply)}</div>`);
-              log.scrollTop = log.scrollHeight;
-            } catch (err) {
-              sEl.querySelector('#' + waitId)?.remove();
-              fail(err);
-            } finally { btn.disabled = false; }
+            await sendChat($('#orb-chat-in', sEl).value.trim());
           };
         },
       });

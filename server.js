@@ -25,6 +25,7 @@ app.use('/api', async (req, res, next) => {
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
     const origJson = res.json.bind(res);
     res.json = (body) => {
+      if (res.statusCode >= 400) return origJson(body);
       syncToCloud().finally(() => origJson(body));
       return res;
     };
@@ -695,24 +696,191 @@ app.post('/api/assistant/ask', auth, wrap((req, res) => {
   res.json({ answer });
 }));
 
-// ---------- محادثة الذكاء الاصطناعي الحقيقية (Gemini AI) بسياق بيانات الشركة الحي ----------
+// ---------- محادثة الذكاء الاصطناعي الحقيقية (Gemini AI) + مشرف تنفيذي فوري ----------
 app.post('/api/ai/chat', auth, wrap(async (req, res) => {
   const s = getSettings();
   const message = String(req.body?.message || '').trim();
+  const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
   if (!message) return bad(res, 'اكتب سؤالك أو طلبك للمرشد الذكي');
   const d = today();
   const timeNow = new Intl.DateTimeFormat('ar-SA', { timeZone: s.timezone || 'Asia/Riyadh', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date());
   const isAdmin = req.user.role === 'admin';
+  const qNorm = A.normAr(message);
+
+  // 1. أوامر تنفيذية حقيقية للمدير (تُنفَّذ فوراً في قاعدة البيانات)
+  if (isAdmin) {
+    // (أ) اعتماد جميع طلبات التسجيل المعلقة
+    if (/(اعتمد|وافق|قبل|فعل).*(كل|جميع).*(الطلبات|المعلق|الموظفين)/.test(qNorm)) {
+      const pend = q.all("SELECT * FROM users WHERE role = 'employee' AND approval_status = 'pending'");
+      if (!pend.length) {
+        return res.json({ reply: 'لا توجد حالياً أي طلبات تسجيل معلقة بانتظار الاعتماد ✓', aiPowered: false });
+      }
+      for (const u of pend) {
+        q.run("UPDATE users SET approval_status = 'approved', active = 1 WHERE id = ?", u.id);
+        const uname = String(u.username || '').toLowerCase();
+        for (const k of loginAttempts.keys()) { if (k.endsWith(`|${uname}`)) loginAttempts.delete(k); }
+        logActivity(req.user.id, 'user_approve', `الموافقة على تسجيل عبر المشرف الذكي: ${u.full_name}`);
+      }
+      return res.json({
+        reply: `تم اعتماد وتفعيل جميع الطلبات المعلقة (${pend.length}) بنجاح ✓:\n${pend.map((u) => `• ${u.full_name} (@${u.username})`).join('\n')}\n\nيمكنهم الآن تسجيل الدخول إلى صفحاتهم فوراً.`,
+        aiPowered: false,
+        actionExecuted: true,
+      });
+    }
+
+    // (ب) اعتماد أو تفعيل موظف محدد
+    if (/^(اعتمد|وافق|فعل|نشط|اقبل)\b/.test(qNorm) || /(اعتمد حساب|وافق علي تسجيل|فعل حساب)/.test(qNorm)) {
+      const target = A.findMentionedEmployee(qNorm, history);
+      if (target) {
+        q.run("UPDATE users SET approval_status = 'approved', active = 1 WHERE id = ?", target.id);
+        const uname = String(target.username || '').toLowerCase();
+        for (const k of loginAttempts.keys()) { if (k.endsWith(`|${uname}`)) loginAttempts.delete(k); }
+        logActivity(req.user.id, 'user_approve', `اعتماد وتفعيل عبر المشرف الذكي: ${target.full_name}`);
+        return res.json({
+          reply: `تم اعتماد وتفعيل حساب الموظف «${target.full_name}» (@${target.username}) بنجاح ✓\nيستطيع الآن تسجيل الدخول إلى صفحته مباشرة.`,
+          aiPowered: false,
+          actionExecuted: true,
+        });
+      }
+    }
+
+    // (ج) إيقاف حساب موظف محدد
+    if (/^(اوقف|وقف|عطل|احظر)\b/.test(qNorm) || /(اوقف حساب|وقف حساب)/.test(qNorm)) {
+      const target = A.findMentionedEmployee(qNorm, history);
+      if (target) {
+        q.run('UPDATE users SET active = 0 WHERE id = ?', target.id);
+        q.run('DELETE FROM sessions WHERE user_id = ?', target.id);
+        logActivity(req.user.id, 'user_suspend', `إيقاف حساب عبر المشرف الذكي: ${target.full_name}`);
+        return res.json({
+          reply: `تم إيقاف حساب الموظف «${target.full_name}» (@${target.username}) وإنهاء جلساته النشطة بنجاح.`,
+          aiPowered: false,
+          actionExecuted: true,
+        });
+      }
+    }
+
+    // (د) إرسال تعميم فوري للجميع أو تنبيه/ملاحظة لموظف محدد
+    const isBroadcast = /(ارسل تعميم|تعميم للجميع|عمم علي الفريق|عمم للفريق|رساله للفريق)/.test(qNorm);
+    const isDirectNote = /(نبه|ذكر|وجه|ارسل ملاحظه|ارسل رساله|بلغ)/.test(qNorm);
+    if (isBroadcast || isDirectNote) {
+      const target = isBroadcast ? null : A.findMentionedEmployee(qNorm, history);
+      if (isBroadcast || target) {
+        const colonIdx = message.search(/[:：]/);
+        let noteBody = colonIdx >= 0 ? message.slice(colonIdx + 1).trim() : '';
+        if (!noteBody) {
+          noteBody = message
+            .replace(/^(أرسل|ارسل|نبّه|نبه|ذكّر|ذكر|وجّه|وجه|بلّغ|بلغ|عمم)\s*(تعميماً|تعميم|ملاحظة|رسالة|للجميع|على الفريق|للفريق)?/u, '')
+            .trim();
+          if (target) {
+            noteBody = noteBody.replace(new RegExp(`(لـ?|إلى|الى|للموظف)?\\s*${target.full_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'), '').trim();
+          }
+        }
+        if (noteBody.length >= 4) {
+          const title = target ? `توجيه من المدير — ${target.full_name}` : 'تعميم إداري عاجل من المدير';
+          const r = q.run(
+            "INSERT INTO announcements(title, body, priority, target_user_id, created_by) VALUES(?, ?, 'urgent', ?, ?)",
+            title, noteBody, target ? target.id : null, req.user.id,
+          );
+          const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', r.lastInsertRowid);
+          if (ann) pushAnnouncement(ann);
+          logActivity(req.user.id, 'announcement_send', `${target ? `تنبيه لـ ${target.full_name}` : 'تعميم للجميع'}: ${noteBody.slice(0, 80)}`);
+          return res.json({
+            reply: target
+              ? `تم إرسال التوجيه الفوري إلى «${target.full_name}» بنجاح ✓\n• نص الرسالة: ${noteBody}`
+              : `تم إرسال التعميم الفوري لجميع الموظفين بنجاح ✓\n• نص التعميم: ${noteBody}`,
+            aiPowered: false,
+            actionExecuted: true,
+          });
+        }
+      }
+    }
+  }
+
+  // 1.5 أوامر تنفيذية حقيقية للموظف (إنشاء مهام اليوم تلقائياً أو إضافة مهمة مخصصة)
+  if (!isAdmin) {
+    if (/(اعطني مهام|عطني مهام|جهز مهام|انشئ مهام|اضف مهامي|رتب مهام|مهام اليوم)/.test(qNorm)) {
+      const existing = q.all('SELECT title FROM tasks WHERE user_id = ? AND date = ?', req.user.id, d).map((t) => t.title);
+      const existsSet = new Set(existing);
+      const created = [];
+      const addTask = (title, contactId = null) => {
+        if (!title || existsSet.has(title)) return;
+        q.run("INSERT INTO tasks(user_id, date, title, contact_id, source) VALUES(?, ?, ?, ?, 'ai')", req.user.id, d, title, contactId);
+        existsSet.add(title);
+        created.push(title);
+      };
+
+      // 1. مهام للطلبات غير المكتملة
+      const openDeals = q.all("SELECT * FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress') ORDER BY deadline_at ASC LIMIT 3", req.user.id);
+      for (const dl of openDeals) {
+        const label = dl.company || dl.client_name || dl.phone;
+        if (dl.status === 'pending_accept') addTask(`استلام معاملة "${label}" والتواصل مع العميل فوراً`, dl.contact_id || null);
+        else {
+          const m = A.getDealMissingDocs(dl);
+          addTask(m.missing.length ? `استكمال نواقص معاملة "${label}": ${m.missing.slice(0, 2).join('، ')}` : `مراجعة ورفع معاملة "${label}" للجهة التمويلية`, dl.contact_id || null);
+        }
+      }
+      // 2. مهمة للوسيط الأقدم تواصلاً
+      const staleBroker = q.get("SELECT id, name, company FROM contacts WHERE owner_id = ? AND type = 'broker' AND archived = 0 ORDER BY COALESCE(last_contact_at, '1970-01-01') ASC LIMIT 1", req.user.id);
+      if (staleBroker) addTask(`التواصل مع الوسيط ${staleBroker.name}${staleBroker.company ? ` (${staleBroker.company})` : ''} وطلب منشآت جديدة`, staleBroker.id);
+
+      // 3. مهمة نشر إعلان تسويقي
+      addTask('نشر إعلان تمويلي اليوم على واتساب ومجموعات المنشآت لجذب عملاء جدد');
+
+      // 4. مهمة التارجت اليومي
+      const st = A.dayStats(req.user.id, d, s);
+      const remT = Math.max(0, st.target - st.touches);
+      if (remT > 0) addTask(`إنجاز ${Math.min(5, remT)} مكالمات سريعة للوصول إلى تارجت اليوم (${st.touches}/${st.target})`);
+
+      const allToday = q.all('SELECT title, done FROM tasks WHERE user_id = ? AND date = ? ORDER BY done ASC, id ASC', req.user.id, d);
+      return res.json({
+        reply: created.length
+          ? `جهّزت وأضفت لك ${created.length} مهام عملية إلى جدول يومك (${d}) ✓:\n${created.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n\nأنت أفضل يا ${req.user.full_name.split(/\s+/)[0]} — ابدأ بأول مهمة الآن وعلّم عليها فور إنجازها في صفحة «رفع التقرير اليومي»!`
+          : `جدول مهامك اليوم جاهز ومحدّث بالفعل (${allToday.length} مهام):\n${allToday.map((t, i) => `${i + 1}. ${t.done ? '✓ ' : ''}${t.title}`).join('\n')}`,
+        aiPowered: false,
+        actionExecuted: created.length > 0,
+      });
+    }
+
+    if (/^(اضف مهمه|سجل مهمه|ذكرني ب|مهمه جديده)/.test(qNorm)) {
+      const taskTitle = message.replace(/^(أضف مهمة|اضف مهمة|اضف مهمه|سجل مهمة|سجل مهمه|ذكّرني بـ?|ذكرني بـ?|مهمة جديدة|مهمه جديده)\s*[:：]?\s*/u, '').trim();
+      if (taskTitle.length >= 3) {
+        q.run("INSERT INTO tasks(user_id, date, title, source) VALUES(?, ?, ?, 'ai')", req.user.id, d, taskTitle);
+        return res.json({
+          reply: `تمت إضافة المهمة إلى جدولك اليومي (${d}) بنجاح ✓:\n• ${taskTitle}`,
+          aiPowered: false,
+          actionExecuted: true,
+        });
+      }
+    }
+  }
+
+  // سياق الجهات التمويلية الحي من قاعدة البيانات (يتحدث فوراً مع أي تعديل للمدير)
+  const productsCtx = F.getProducts(false).map((p) =>
+    `${p.entity} (${p.product}): الفائدة ${p.rateText}${p.adminFee ? ` + رسوم إدارية ${+(p.adminFee * 100).toFixed(1)}%` : ''}${p.termMonths ? ` | المدة حتى ${p.termMonths} شهر` : ''}${p.maxAmount ? ` | الحد الأقصى ${Number(p.maxAmount).toLocaleString('en-US')} ريال` : ''} | عمر المنشأة: ${p.age} | الشروط: ${p.conditions.join('، ')}`
+  ).join('\n');
 
   // بناء سياق حي دقيق من قاعدة البيانات
   let context = '';
   if (isAdmin) {
     const br = A.computeAdminBriefing(s);
-    const emps = q.all("SELECT id, full_name, active, approval_status FROM users WHERE role = 'employee'");
-    const deals = q.all("SELECT d.company, d.client_name, d.status, d.sla_days, u.full_name AS emp FROM deals d JOIN users u ON u.id = d.assigned_to ORDER BY d.created_at DESC LIMIT 10");
+    const emps = q.all("SELECT id, full_name, username, active, approval_status FROM users WHERE role = 'employee'");
+    const empPerf = emps.map((e) => {
+      const ev = A.computeEvaluation(e.id, d, s);
+      const att = q.get('SELECT check_in_at, late_minutes FROM attendance WHERE user_id = ? AND date = ?', e.id, d);
+      const rep = q.get('SELECT id FROM reports WHERE user_id = ? AND date = ?', e.id, d);
+      return `${e.full_name} (@${e.username}) [${e.approval_status}${!e.active ? '/موقوف' : ''}]: تقييم ${ev.score}/100 · حضور: ${att?.check_in_at ? (att.late_minutes > 0 ? `متأخر ${att.late_minutes}د` : 'في الموعد') : 'لم يحضر'} · التقرير: ${rep ? 'مرفوع' : 'لم يُرفع'}`;
+    }).join('\n');
+    const deals = q.all("SELECT d.company, d.client_name, d.status, d.sla_days, d.deadline_at, u.full_name AS emp FROM deals d JOIN users u ON u.id = d.assigned_to ORDER BY d.created_at DESC LIMIT 12");
     const ests = q.all('SELECT name, phone, incomplete_reason FROM establishments ORDER BY created_at DESC LIMIT 10');
-    context = `أنت المساعد التنفيذي الذكي لمدير شركة "جنان برو" للحلول التمويلية. الوقت الحالي بتوقيت الرياض: ${timeNow} (${d}).
-الموظفون (${emps.length}): ${emps.map((e) => `${e.full_name} [${e.approval_status}]`).join('، ') || 'لا يوجد'}.
+    context = `أنت المشرف التنفيذي الذكي لمدير شركة "جنان برو" للحلول التمويلية. مهمتك الإشراف الدقيق على الموظفين وتقديم تحليل عملي فوري وتوصيات حازمة وواضحة بالعربية السعودية المهنية.
+الوقت الحالي بتوقيت الرياض: ${timeNow} (${d}).
+
+دليل الجهات التمويلية والشروط والفوائد المفعّلة في النظام:
+${productsCtx}
+
+أداء وحضور الموظفين اليوم (${emps.length}):
+${empPerf || 'لا يوجد موظفون'}
+
 المعاملات الأخيرة: ${deals.map((x) => `${x.company || x.client_name} (${x.status} - ${x.emp})`).join(' | ') || 'لا يوجد'}.
 المنشآت المسجلة: ${ests.map((x) => `${x.name}${x.incomplete_reason ? ' [' + x.incomplete_reason + ']' : ''}`).join('، ') || 'لا يوجد'}.
 ملخص التنبيهات الحالية: ${br.messages.map((m) => m.text).join(' // ')}.`;
@@ -722,6 +890,9 @@ app.post('/api/ai/chat', auth, wrap(async (req, res) => {
     const myContacts = q.all("SELECT name, type, company, status, last_contact_at FROM contacts WHERE owner_id = ? AND archived = 0 ORDER BY COALESCE(last_contact_at, created_at) ASC LIMIT 15", req.user.id);
     const fmtC = (c) => `${c.type === 'broker' ? 'وسيط' : 'عميل'}: ${c.company || c.name} (آخر تواصل: ${c.last_contact_at ? new Date(c.last_contact_at).toLocaleString('ar-SA', { timeZone: s.timezone || 'Asia/Riyadh' }) : 'لم يُتواصل بعد'})`;
     context = `أنت المرشد الذكي والمشرف والمدرب الشخصي للموظف "${req.user.full_name}" في شركة "جنان برو" للتمويل. الوقت الحالي بتوقيت الرياض: ${timeNow} (${d}).
+دليل الجهات التمويلية والشروط والفوائد المفعّلة في النظام:
+${productsCtx}
+
 تقييم الموظف اليوم: ${ev.score}/100 (${ev.grade}). نقاط التحسين: ${ev.improvements.join('، ')}.
 قائمة عملاء ووسطاء الموظف وآخر تواصل معهم: ${myContacts.map(fmtC).join(' | ') || 'لا يوجد'}.
 حالته ومعاملاته الحالية: ${br.messages.map((m) => m.text).join(' // ')}.`;
@@ -731,11 +902,18 @@ app.post('/api/ai/chat', auth, wrap(async (req, res) => {
   if (apiKey) {
     try {
       const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const contents = [
+        ...history
+          .filter((h) => h && h.text && (h.role === 'user' || h.role === 'model'))
+          .map((h) => ({ role: h.role, parts: [{ text: String(h.text).slice(0, 1500) }] })),
+        { role: 'user', parts: [{ text: message }] },
+      ];
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: `${context}\n\nأجب بالعربية السعودية المهنية باختصار وذكاء ومبادرة عملية.\nسؤال/طلب المستخدم: ${message}` }] }],
+          systemInstruction: { parts: [{ text: `${context}\n\nأجب بالعربية السعودية المهنية باختصار وذكاء ومبادرة عملية، واعتمد حصرياً على الأرقام والبيانات الحية أعلاه.` }] },
+          contents,
         }),
       });
       const data = await r.json();
@@ -746,10 +924,16 @@ app.post('/api/ai/chat', auth, wrap(async (req, res) => {
     }
   }
 
-  // رد ذكي محلي فوري عند عدم ضبط GEMINI_API_KEY
-  const fallback = A.askMentor(message, req.user.id, s);
-  const reply = `${fallback.advice}\n\nالخطوات العملية:\n${(fallback.steps || []).map((x, i) => `${i + 1}. ${x}`).join('\n')}${fallback.script ? `\n\nنص مقترح:\n${fallback.script}` : ''}`;
-  res.json({ reply, aiPowered: false });
+  // رد ذكي محلي فوري من قاعدة بيانات الجهات والشركة عند عدم ضبط GEMINI_API_KEY
+  const fallback = A.askMentor(message, req.user.id, s, { isAdmin, history });
+  const parts = [fallback.advice];
+  if (fallback.steps && fallback.steps.length) {
+    parts.push(`ملاحظات وخطوات عملية:\n${fallback.steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}`);
+  }
+  if (fallback.script) {
+    parts.push(`نص مقترح:\n${fallback.script}`);
+  }
+  res.json({ reply: parts.join('\n\n'), aiPowered: false });
 }));
 app.get('/api/tips', auth, (req, res) => res.json({ tips: A.TIPS, ideas: A.IDEAS, adTemplates: A.AD_TEMPLATES }));
 
@@ -928,6 +1112,8 @@ app.post('/api/admin/users/:id/approve', admin, wrap((req, res) => {
   const u = q.get('SELECT * FROM users WHERE id = ?', Number(req.params.id));
   if (!u) return bad(res, 'غير موجود', 404);
   q.run("UPDATE users SET approval_status = 'approved', active = 1 WHERE id = ?", u.id);
+  const uname = String(u.username || '').toLowerCase();
+  for (const k of loginAttempts.keys()) { if (k.endsWith(`|${uname}`)) loginAttempts.delete(k); }
   logActivity(req.user.id, 'user_approve', `الموافقة على تسجيل: ${u.full_name}`);
   res.json({ user: publicUser(q.get('SELECT * FROM users WHERE id = ?', u.id)) });
 }));
@@ -1003,10 +1189,21 @@ app.put('/api/admin/users/:id', admin, wrap((req, res) => {
     q.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(b.password), u.id);
     q.run('DELETE FROM sessions WHERE user_id = ?', u.id);
   }
-  q.run('UPDATE users SET full_name = ?, phone = ?, active = ?, role = ? WHERE id = ?',
-    String(b.full_name || u.full_name).trim(), b.phone ?? u.phone, b.active === undefined ? u.active : (b.active ? 1 : 0),
-    u.id === req.user.id ? u.role : (b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : u.role), u.id);
-  if (b.active === false) q.run('DELETE FROM sessions WHERE user_id = ?', u.id);
+  const nextActive = b.active === undefined ? u.active : (b.active ? 1 : 0);
+  const validStatuses = ['approved', 'pending', 'rejected'];
+  let nextApproval = validStatuses.includes(b.approval_status) ? b.approval_status : (u.approval_status || 'approved');
+  if (b.active === true && nextApproval !== 'approved' && !validStatuses.includes(b.approval_status)) {
+    nextApproval = 'approved';
+  }
+  q.run('UPDATE users SET full_name = ?, phone = ?, active = ?, role = ?, approval_status = ? WHERE id = ?',
+    String(b.full_name || u.full_name).trim(), b.phone ?? u.phone, nextActive,
+    u.id === req.user.id ? u.role : (b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : u.role),
+    nextApproval, u.id);
+  if (nextApproval === 'approved' && nextActive) {
+    const uname = String(u.username || '').toLowerCase();
+    for (const k of loginAttempts.keys()) { if (k.endsWith(`|${uname}`)) loginAttempts.delete(k); }
+  }
+  if (b.active === false || nextApproval !== 'approved') q.run('DELETE FROM sessions WHERE user_id = ?', u.id);
   res.json({ user: publicUser(q.get('SELECT * FROM users WHERE id = ?', u.id)) });
 }));
 app.get('/api/admin/attendance', admin, wrap((req, res) => {

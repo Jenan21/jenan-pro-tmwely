@@ -329,7 +329,8 @@ function logActivity(userId, action, details) {
 // ---------- المزامنة السحابية الدائمة (Neon Postgres / Supabase على Vercel) ----------
 const CLOUD_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || '';
 let pgPool = null;
-let cloudReady = false;
+let cloudTableReady = false;
+let lastCloudUpdatedAt = null;
 let cloudSyncPromise = null;
 
 function getPgPool() {
@@ -342,13 +343,23 @@ function getPgPool() {
 }
 
 async function syncFromCloud() {
-  if (!CLOUD_URL || cloudReady) return;
+  if (!CLOUD_URL) return;
   if (cloudSyncPromise) return cloudSyncPromise;
   cloudSyncPromise = (async () => {
     try {
       const pool = getPgPool();
-      await pool.query('CREATE TABLE IF NOT EXISTS jenan_snapshots (id INT PRIMARY KEY, data BYTEA NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW())');
-      const r = await pool.query('SELECT data FROM jenan_snapshots WHERE id = 1');
+      if (!cloudTableReady) {
+        await pool.query('CREATE TABLE IF NOT EXISTS jenan_snapshots (id INT PRIMARY KEY, data BYTEA NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW())');
+        cloudTableReady = true;
+      }
+      const meta = await pool.query('SELECT updated_at FROM jenan_snapshots WHERE id = 1');
+      if (!meta.rows.length) {
+        await syncToCloud();
+        return;
+      }
+      const remoteTs = new Date(meta.rows[0].updated_at).toISOString();
+      if (lastCloudUpdatedAt && lastCloudUpdatedAt === remoteTs) return;
+      const r = await pool.query('SELECT data, updated_at FROM jenan_snapshots WHERE id = 1');
       if (r.rows.length && r.rows[0].data && r.rows[0].data.length > 0) {
         try { db.close(); } catch { /* ignore */ }
         stmts.clear();
@@ -357,10 +368,8 @@ async function syncFromCloud() {
         fs.writeFileSync(DB_PATH, r.rows[0].data);
         db = new DatabaseSync(DB_PATH);
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-      } else {
-        await syncToCloud();
+        lastCloudUpdatedAt = new Date(r.rows[0].updated_at).toISOString();
       }
-      cloudReady = true;
     } catch (e) {
       console.error('Cloud DB syncFromCloud error:', e.message);
     } finally {
@@ -376,10 +385,17 @@ async function syncToCloud() {
     db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     const buf = fs.readFileSync(DB_PATH);
     const pool = getPgPool();
-    await pool.query(
-      'INSERT INTO jenan_snapshots (id, data, updated_at) VALUES (1, $1, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()',
+    if (!cloudTableReady) {
+      await pool.query('CREATE TABLE IF NOT EXISTS jenan_snapshots (id INT PRIMARY KEY, data BYTEA NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW())');
+      cloudTableReady = true;
+    }
+    const r = await pool.query(
+      'INSERT INTO jenan_snapshots (id, data, updated_at) VALUES (1, $1, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW() RETURNING updated_at',
       [buf],
     );
+    if (r.rows.length && r.rows[0].updated_at) {
+      lastCloudUpdatedAt = new Date(r.rows[0].updated_at).toISOString();
+    }
   } catch (e) {
     console.error('Cloud DB syncToCloud error:', e.message);
   }

@@ -1,6 +1,7 @@
 'use strict';
 /** المرشد الذكي: يحسب التنبيهات والإحصاءات والنصائح لكل موظف */
 const { q, getSettings } = require('./db');
+const F = require('./financing');
 
 const TYPE_LABEL = { client: 'العميل', broker: 'الوسيط', company: 'الجهة', other: '' };
 const CLOSED = ['funded', 'rejected', 'lost', 'inactive'];
@@ -495,8 +496,17 @@ function computeRobotBriefing(userId, userName, s = getSettings()) {
     }
   }
 
-  // 3. تذكير بعملاء سابقين أو لم يكملوا طلبهم أو متابعات عاجلة
+  // 3. تذكير بالوسطاء الذين لم يُتواصل معهم والعملاء السابقين
   const { alerts, stats } = computeAlerts(userId, s);
+  const brokerAlert = alerts.find((a) => a.contactType === 'broker' && (a.kind === 'stale' || a.kind === 'new_contact' || a.kind === 'followup'));
+  if (brokerAlert) {
+    messages.push({
+      tone: 'danger',
+      icon: 'users',
+      text: `تنبيه وسيط: ${brokerAlert.text} — الوسيط النشط هو أسرع مصدر للصفقات، تواصل معه الآن!`,
+      action: { label: 'تواصل مع الوسيط', href: `#/contact/${brokerAlert.contactId}` },
+    });
+  }
   const repeat = alerts.find((a) => a.kind === 'repeat_financing');
   if (repeat) {
     messages.push({
@@ -515,29 +525,44 @@ function computeRobotBriefing(userId, userName, s = getSettings()) {
       action: { label: 'ملف العميل', href: `#/contact/${reengage.contactId}` },
     });
   }
-  const urgentCount = alerts.filter((a) => a.level === 'danger' || a.level === 'warn').length;
-  if (urgentCount > 0 && !repeat && !reengage) {
+
+  // 4. فحص نشاط الإعلانات والعروض التسويقية (لم يرسل إعلان/عرض منذ كذا يوم)
+  const lastMkt = q.get(`
+    SELECT MAX(dt) AS last_dt FROM (
+      SELECT created_at AS dt FROM interactions WHERE user_id = ? AND type = 'offer'
+      UNION ALL
+      SELECT created_at AS dt FROM activity WHERE user_id = ? AND action IN ('ad_post','marketing','offer_sent')
+    )
+  `, userId, userId);
+  const mktDays = lastMkt?.last_dt ? daysBetween(lastMkt.last_dt, tz) : null;
+  if (mktDays === null || mktDays >= 2) {
     messages.push({
       tone: 'warn',
-      icon: 'bell',
-      text: `لديك ${urgentCount} متابعات عاجلة مع عملاء ووسطاء — ابدأ بأول 3 مكالمات الآن لتصنع فرقاً في نتائج اليوم.`,
+      icon: 'bulb',
+      text: mktDays === null
+        ? `لم ترسل أي إعلان أو عرض تمويلي بعد يا ${first}! انشر إعلاناً جاهزاً اليوم على واتساب أو تيك توك لجذب منشآت جديدة.`
+        : `لم ترسل إعلاناً أو عرضاً تسويقياً منذ ${daysText(mktDays)} يا ${first} — التسويق المستمر يصنع الصفقات، انشر إعلاناً الآن!`,
+      action: { label: 'إعلانات جاهزة', href: '#/tips' },
     });
   }
 
-  // 4. تحفيز وتوجيه تسويقي حسب الوقت والتقدم
-  const idea = ideaOfDay(userId, 0);
-  if (stats.touches < stats.target) {
+  // 5. متابعة تارجت اليوم والتحفيز الإيجابي ("أنت أفضل!") + المهام المفتوحة
+  const openTasks = q.get('SELECT COUNT(*) n FROM tasks WHERE user_id = ? AND date = ? AND done = 0', userId, today).n;
+  const ncTarget = Number(s.daily_new_contacts_target) || 3;
+  const remTouches = Math.max(0, (stats.target || 15) - (stats.touches || 0));
+  const remContacts = Math.max(0, ncTarget - (stats.newContacts || 0));
+  if (remTouches > 0 || remContacts > 0) {
     messages.push({
-      tone: 'info',
-      icon: 'bulb',
-      text: `توجيهي التسويقي لك الآن: ${idea.text}`,
-      action: { label: 'إعلانات جاهزة', href: '#/tips' },
+      tone: hour >= 13 && stats.touches < Math.ceil((stats.target || 15) / 2) ? 'danger' : 'info',
+      icon: 'target',
+      text: `تارجت اليوم: أنجزت ${stats.touches}/${stats.target} تواصل و${stats.newContacts}/${ncTarget} منشآت جديدة — أنت أفضل من كذا يا ${first}! بقي ${remTouches} تواصل، ابدأ بـ 3 مكالمات سريعة الآن${openTasks ? ` (ولديك ${openTasks} مهام مفتوحة اليوم)` : ''}.`,
+      action: { label: 'مهام يومي', href: '#/daily' },
     });
   } else {
     messages.push({
       tone: 'ok',
       icon: 'star',
-      text: `كفو يا ${first}! حققت هدف التواصل اليومي (${stats.touches} تواصل) — استثمر بقية الوقت في إغلاق الصفقات وتجهيز خطة الغد.`,
+      text: `كفو يا ${first}! حققت تارجت اليوم بالكامل (${stats.touches} تواصل و${stats.newContacts} منشآت جديدة) — أنت نجم الفريق اليوم! استثمر بقية الوقت في إغلاق الصفقات.`,
     });
   }
 
@@ -610,18 +635,595 @@ const COACH_QA = [
   },
 ];
 
-function askMentor(question = '', userId, s = getSettings()) {
+function normAr(str) {
+  return String(str || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const STOP_ENTITY_WORDS = new Set([
+  'شركه', 'شركة', 'مصرف', 'بنك', 'للتمويل', 'تمويل', 'التمويل', 'المؤسسات', 'الجهه', 'جهه', 'نقاط', 'البيع', 'الاقرارات', 'الضريبيه', 'فواتير', 'الاجل', 'المستخلصات', 'مقاولات', 'pos', 'عن', 'في', 'من', 'علي',
+]);
+
+function extractEntityTokens(p) {
+  const raw = normAr(`${p.entity} ${p.product}`);
+  const words = raw.split(/[^a-z0-9\u0621-\u064a]+/).filter((w) => w.length >= 3 && !STOP_ENTITY_WORDS.has(w));
+  const tokens = new Set();
+  for (const w of words) {
+    tokens.add(w);
+    if (w.startsWith('ال') && w.length >= 5) tokens.add(w.slice(2));
+  }
+  return [...tokens];
+}
+
+function matchFinancingProducts(qNorm, products) {
+  const hits = [];
+  for (const p of products) {
+    const tokens = extractEntityTokens(p);
+    let score = 0;
+    for (const tk of tokens) {
+      if (qNorm.includes(tk)) score += tk.length;
+    }
+    if (score > 0) hits.push({ p, score });
+  }
+  if (!hits.length) return [];
+  const maxScore = Math.max(...hits.map((h) => h.score));
+  return hits.filter((h) => h.score >= Math.max(3, maxScore - 2)).map((h) => h.p);
+}
+
+function fmtMoneyAr(n) {
+  if (n == null || !Number.isFinite(Number(n))) return 'حسب التقييم';
+  return `${Math.round(Number(n)).toLocaleString('en-US')} ريال`;
+}
+
+function parseAmountFromText(qNorm) {
+  const mMillion = qNorm.match(/(\d+(?:\.\d+)?)\s*مليون/);
+  if (mMillion) return Number(mMillion[1]) * 1_000_000;
+  if (/(?:^|\s)مليون(?:\s|$)/.test(qNorm)) return 1_000_000;
+  const mThousand = qNorm.match(/(\d+(?:\.\d+)?)\s*(?:الف|الاف)/);
+  if (mThousand) return Number(mThousand[1]) * 1_000;
+  const mNum = qNorm.match(/(?:^|\s)(\d{4,9})(?:\s|$)/);
+  if (mNum) return Number(mNum[1]);
+  return null;
+}
+
+function parseMonthsFromText(qNorm) {
+  const mMonths = qNorm.match(/(\d+)\s*(?:شهر|اشهر|شهور)/);
+  if (mMonths) return Number(mMonths[1]);
+  const mYears = qNorm.match(/(\d+)\s*(?:سنه|سنوات|سنين)/);
+  if (mYears) return Number(mYears[1]) * 12;
+  if (qNorm.includes('سنتين')) return 24;
+  if (qNorm.includes('سنه')) return 12;
+  return null;
+}
+
+function formatProductDetails(p, focus) {
+  const lines = [`• الجهة: ${p.entity} — ${p.product}`];
+  lines.push(`• نسبة الفائدة: ${p.rateText || (p.annualRate != null ? `${+(p.annualRate * 100).toFixed(2)}% سنوياً` : 'حسب التقييم')}`);
+  if (p.adminFee > 0) lines.push(`• الرسوم الإدارية: ${+(p.adminFee * 100).toFixed(2)}%`);
+  if (p.termMonths) lines.push(`• مدة السداد: حتى ${p.termMonths} شهراً`);
+  if (p.maxAmount) lines.push(`• الحد الأقصى للتمويل: ${fmtMoneyAr(p.maxAmount)}`);
+  if (p.age) lines.push(`• عمر المنشأة المطلوب: ${p.age}`);
+  if (focus === 'docs') {
+    lines.push(`• المستندات المطلوبة (${p.docs.length}):\n  - ${p.docs.join('\n  - ')}`);
+  } else if (focus === 'conditions') {
+    if (p.conditions.length) lines.push(`• الشروط الأساسية:\n  - ${p.conditions.join('\n  - ')}`);
+    if (p.rules?.noStatementsNote) lines.push(`• ملاحظة: ${p.rules.noStatementsNote}`);
+  } else {
+    if (p.conditions.length) lines.push(`• أبرز الشروط: ${p.conditions.join(' | ')}`);
+    if (p.rules?.noStatementsNote) lines.push(`• ملاحظة: ${p.rules.noStatementsNote}`);
+  }
+  return lines.join('\n');
+}
+
+function findMentionedEmployee(qNorm, history = []) {
+  const emps = q.all("SELECT * FROM users WHERE role = 'employee' ORDER BY id ASC");
+  const matchInText = (txt) => {
+    const t = normAr(txt);
+    let best = null, bestLen = 0;
+    for (const e of emps) {
+      const full = normAr(e.full_name);
+      const user = normAr(e.username);
+      const parts = full.split(' ').filter((w) => w.length >= 3);
+      if (full && t.includes(full) && full.length > bestLen) { best = e; bestLen = full.length; continue; }
+      if (user && user.length >= 3 && t.includes(user) && user.length > bestLen) { best = e; bestLen = user.length; continue; }
+      for (const p of parts) {
+        if (t.includes(p) && p.length > bestLen) { best = e; bestLen = p.length; }
+      }
+    }
+    return best;
+  };
+  const direct = matchInText(qNorm);
+  if (direct) return direct;
+  // إذا استخدم المستخدم ضميراً ("تفاصيله"، "أداءه"، "نبهه") نرجع لآخر موظف ذُكر في المحادثة
+  if (/(تفاصيله|اداءه|اداؤه|وضعه|ملفه|نبهه|ارسل له|اعتمده|اوقفه|معاملاته)/.test(qNorm) && Array.isArray(history)) {
+    for (let i = history.length - 1; i >= 0; i--) {
+      const found = matchInText(history[i]?.text || '');
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function buildEmployeeSupervisorReport(emp, today, s) {
+  const ev = computeEvaluation(emp.id, today, s);
+  const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', emp.id, today);
+  const rep = q.get('SELECT * FROM reports WHERE user_id = ? AND date = ?', emp.id, today);
+  const deals = q.all("SELECT company, client_name, status, deadline_at FROM deals WHERE assigned_to = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 30", emp.id);
+  const pend = deals.filter((x) => x.status === 'pending_accept');
+  const prog = deals.filter((x) => x.status === 'in_progress');
+  const comp = deals.filter((x) => x.status === 'completed');
+  const overdue = prog.filter((x) => x.deadline_at && new Date(x.deadline_at).getTime() < Date.now());
+  const statusAr = emp.approval_status === 'pending' ? 'بانتظار الموافقة' : emp.approval_status === 'rejected' ? 'مرفوض' : emp.active ? 'نشط' : 'موقوف';
+  const attLine = !att?.check_in_at
+    ? 'لم يسجل حضور اليوم بعد'
+    : att.late_minutes > 0
+      ? `حضر متأخراً (${att.late_minutes} دقيقة)`
+      : 'حاضر في الموعد ✓';
+  const advice = [
+    `تقرير إشرافي مباشر — ${emp.full_name} (@${emp.username}) [${statusAr}]:`,
+    `• التقييم اليومي: ${ev.score}/100 (${ev.grade})`,
+    `• الحضور اليوم: ${attLine}`,
+    `• التقرير اليومي: ${rep ? `تم الرفع ✓${rep.done_text ? ` (${String(rep.done_text).slice(0, 70)})` : ''}` : 'لم يُرفع بعد'}`,
+    `• المعاملات: بانتظار الاستلام (${pend.length}) · قيد التجهيز (${prog.length}) · مقدّمة (${comp.length})${overdue.length ? ` · ⚠️ متأخرة (${overdue.length})` : ''}`,
+    overdue.length ? `• معاملات تجاوزت المهلة: ${overdue.map((x) => x.company || x.client_name).join('، ')}` : null,
+  ].filter(Boolean).join('\n');
+  const steps = [];
+  if (emp.approval_status !== 'approved' || !emp.active) {
+    steps.push(`يمكنك كتابة: «اعتمد ${emp.full_name}» لتفعيل حسابه فوراً من هنا.`);
+  } else {
+    if (!att?.check_in_at) steps.push(`يمكنك كتابة: «نبه ${emp.full_name}: يرجى تسجيل الحضور ومباشرة العمل».`);
+    if (overdue.length) steps.push(`يمكنك كتابة: «نبه ${emp.full_name}: يرجى سرعة إنجاز المعاملات المتأخرة».`);
+    if (!rep) steps.push(`ذكّره برفع التقرير اليومي قبل نهاية الدوام.`);
+  }
+  return { matched: true, title: `تقرير إشرافي — ${emp.full_name}`, advice, steps, script: '' };
+}
+
+function buildTeamLeaderboard(today, s) {
+  const emps = q.all("SELECT * FROM users WHERE role = 'employee' AND approval_status = 'approved' AND active = 1 ORDER BY full_name");
+  if (!emps.length) {
+    const pending = q.all("SELECT full_name FROM users WHERE role = 'employee' AND approval_status = 'pending'");
+    return {
+      matched: true,
+      title: 'تقييم الفريق اليوم',
+      advice: pending.length
+        ? `لا يوجد موظفون نشطون حالياً، لكن يوجد ${pending.length} طلب تسجيل بانتظار موافقتك: ${pending.map((p) => p.full_name).join('، ')}.`
+        : 'لا يوجد موظفون مسجلون ونشطون في النظام حالياً.',
+      steps: pending.length ? ['اكتب «اعتمد كل الطلبات المعلقة» للموافقة عليهم فوراً.'] : ['أضف موظفين من صفحة «الموظفون والتقارير».'],
+      script: '',
+    };
+  }
+  const rows = emps.map((e) => {
+    const ev = computeEvaluation(e.id, today, s);
+    const att = q.get('SELECT check_in_at, late_minutes FROM attendance WHERE user_id = ? AND date = ?', e.id, today);
+    const rep = q.get('SELECT id FROM reports WHERE user_id = ? AND date = ?', e.id, today);
+    const activeDeals = q.get("SELECT COUNT(*) n FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress')", e.id).n;
+    return { e, ev, att, rep: !!rep, activeDeals };
+  }).sort((a, b) => b.ev.score - a.ev.score);
+
+  const lines = rows.map((r, i) => {
+    const attTxt = !r.att?.check_in_at ? 'غائب' : r.att.late_minutes > 0 ? `متأخر ${r.att.late_minutes}د` : 'حاضر';
+    return `${i + 1}. ${r.e.full_name} — ${r.ev.score}/100 (${r.ev.grade}) · ${attTxt} · معاملات نشطة: ${r.activeDeals} · التقرير: ${r.rep ? '✓' : '✗'}`;
+  });
+  const top = rows[0];
+  const low = rows[rows.length - 1];
+  const advice = `تقييم وترتيب الفريق اليوم (${today}):\n\n${lines.join('\n')}\n\n• الأعلى أداءً: ${top.e.full_name} (${top.ev.score}/100)${rows.length > 1 ? `\n• يحتاج متابعة: ${low.e.full_name} (${low.ev.score}/100)` : ''}`;
+  const steps = [
+    `اسأل عن أي موظف بالتفصيل: «تقرير ${top.e.full_name}».`,
+    rows.length > 1 && low.ev.score < 50 ? `وجّه تنبيهاً فورياً: «نبه ${low.e.full_name}: يرجى رفع وتيرة التواصل ومتابعة المعاملات اليوم».` : 'يمكنك إرسال تعميم تحفيزي: «أرسل تعميم: شكراً للفريق على أدائكم المميز اليوم».',
+  ];
+  return { matched: true, title: 'تقييم الفريق اليوم', advice, steps, script: '' };
+}
+
+function tryChatRecommendation(qNorm) {
+  if (!/(رشح|ترشيح|تاهيل|مؤهل|يناسب|منشاه عمرها|عميل عمر|سجله عمره|ايش يناسب|وش يناسب)/.test(qNorm)) return null;
+  const ageMonths = parseMonthsFromText(qNorm) || 0;
+  const revMatch = qNorm.match(/(?:ايراد|مبيعات|دخل|مليون)[^\d]{0,12}(\d+(?:\.\d+)?)\s*(مليون|الف|الاف)?/) || qNorm.match(/(\d+(?:\.\d+)?)\s*(مليون)/);
+  let annualRevenue = 0;
+  if (revMatch) {
+    const val = Number(revMatch[1]);
+    const unit = revMatch[2] || '';
+    annualRevenue = unit === 'مليون' ? val * 1_000_000 : (unit === 'الف' || unit === 'الاف') ? val * 1_000 : val;
+  }
+  const input = {
+    ownership: /(اجنبي|مستثمر)/.test(qNorm) ? 'foreign' : 'saudi',
+    entityType: /(متعدد|شركاء|شركه ذات)/.test(qNorm) ? 'multi_partner_company' : /(شخص واحد)/.test(qNorm) ? 'single_person_company' : 'establishment',
+    ageMonths,
+    annualRevenue,
+    hasPOS: /(نقاط|شبكه|pos)/.test(qNorm),
+    has24mReturns: /(24|سنتين|اقرارات)/.test(qNorm),
+    taxReturnsCount: /(اقرارات|ضريبي)/.test(qNorm) ? 8 : 0,
+    rajhiAccount: /(حساب راجحي|حساب في الراجحي|الراجحي)/.test(qNorm),
+    hasDeferredInvoices: /(فواتير|مستخلص|مقاول)/.test(qNorm),
+    acceptsContractAssignment: /(تنازل|عقد)/.test(qNorm),
+    hasProperty: /(عقار|صك|رهن)/.test(qNorm),
+  };
+  const res = F.recommend(input);
+  const ok = res.results.filter((r) => r.status !== 'ineligible');
+  const near = res.results.filter((r) => r.status === 'ineligible' && r.nearMiss);
+  if (!ageMonths && !annualRevenue && !input.hasPOS && !input.hasProperty && !input.hasDeferredInvoices) {
+    return {
+      matched: true,
+      title: 'ترشيح سريع داخل الدردشة',
+      advice: 'أعطني تفاصيل المنشأة في رسالة واحدة وسأرشح لك أفضل الجهات فوراً، مثال:\n«رشح جهة لمنشأة عمرها 24 شهر وعندها نقاط بيع وإيراداتها 3 مليون»',
+      steps: ['اذكر: عمر المنشأة (أشهر/سنوات)، هل يوجد نقاط بيع، الإيرادات السنوية، وهل المالك سعودي أو مستثمر أجنبي.'],
+      script: '',
+    };
+  }
+  const lines = ok.length
+    ? ok.map((r, i) => `${i + 1}. ${r.entity} — ${r.product} (${r.status === 'eligible' ? 'مؤهل ✓' : 'مؤهل بشروط'}) · الفائدة: ${r.rateText}`)
+    : ['لا توجد جهة مطابقة بالكامل بالبيانات المذكورة حالياً.'];
+  const nearTxt = near.length ? `\n\nقريبة من الأهلية (ينقصها شرط واحد):\n${near.slice(0, 3).map((r) => `• ${r.entity} (${r.product}): ${r.fails.join('، ')}`).join('\n')}` : '';
+  return {
+    matched: true,
+    title: `نتيجة الترشيح الذكي (${ok.length} جهة مناسبة)`,
+    advice: `بناءً على المعطيات (العمر: ${ageMonths || 'غير محدد'} شهر · نقاط بيع: ${input.hasPOS ? 'نعم' : 'لا'} · الإيرادات: ${annualRevenue ? fmtMoneyAr(annualRevenue) : 'غير محددة'}):\n\n${lines.join('\n')}${nearTxt}`,
+    steps: res.advice.slice(0, 3),
+    script: '',
+  };
+}
+
+function askMentor(question = '', userId, s = getSettings(), opts = {}) {
   const qText = String(question || '').trim();
-  const matched = COACH_QA.find((item) => item.id === qText || item.keywords.some((kw) => qText.includes(kw)));
+  const qNorm = normAr(qText);
+  const isAdmin = !!opts.isAdmin;
+  const history = Array.isArray(opts.history) ? opts.history : [];
+  const products = F.getProducts(false);
+  const today = tzDate(new Date(), s.timezone);
+
+  // 0. ترشيح تمويلي فوري داخل الدردشة
+  const recHit = tryChatRecommendation(qNorm);
+  if (recHit) return recHit;
+
+  // 1. حاسبة قسط سريعة داخل الدردشة عند ذكر مبلغ + (قسط/احسب/حسبة)
+  const calcAmount = parseAmountFromText(qNorm);
+  if (calcAmount && /(قسط|احسب|حسبه|حاسبه|كم يطلع|كم يكون|اجمالي)/.test(qNorm)) {
+    const matchedProds = matchFinancingProducts(qNorm, products);
+    const chosen = matchedProds[0] || null;
+    const months = parseMonthsFromText(qNorm) || chosen?.termMonths || 36;
+    const annualRate = chosen?.annualRate ?? (chosen?.monthlyRate ? chosen.monthlyRate * 12 : 0.10);
+    const adminFeeRate = chosen?.adminFee || 0;
+    const years = months / 12;
+    const totalProfit = calcAmount * annualRate * years;
+    const adminFeeAmt = calcAmount * adminFeeRate;
+    const totalRepay = calcAmount + totalProfit;
+    const monthly = totalRepay / months;
+    const title = chosen ? `حسبة تمويل تقريبية — ${chosen.entity}` : 'حسبة تمويل تقريبية';
+    const advice = [
+      `حسبة تمويل لمبلغ ${fmtMoneyAr(calcAmount)} لمدة ${months} شهراً${chosen ? ` لدى ${chosen.entity} (${chosen.rateText})` : ` (بفائدة افتراضية ${+(annualRate * 100).toFixed(1)}% سنوياً)`}:`,
+      `• القسط الشهري التقريبي: ${fmtMoneyAr(monthly)}`,
+      `• إجمالي الأرباح / الفائدة: ${fmtMoneyAr(totalProfit)}`,
+      adminFeeAmt > 0 ? `• الرسوم الإدارية (${+(adminFeeRate * 100).toFixed(1)}%): ${fmtMoneyAr(adminFeeAmt)}` : null,
+      `• إجمالي السداد: ${fmtMoneyAr(totalRepay)}`,
+    ].filter(Boolean).join('\n');
+    return {
+      matched: true,
+      title,
+      advice,
+      steps: chosen ? [`الحد الأقصى للجهة: ${fmtMoneyAr(chosen.maxAmount)}`, `عمر المنشأة المطلوب: ${chosen.age}`] : ['يمكنك ذكر اسم الجهة (مثل: الراجحي، تأجير، إمكان، التنمية، الأولى) للحساب بنسبة فائدتها الدقيقة.'],
+      script: '',
+    };
+  }
+
+  // 1.5 إشراف مباشر على موظف محدد (للمدير)
+  if (isAdmin) {
+    const targetEmp = findMentionedEmployee(qNorm, history);
+    if (targetEmp && /(تقرير|اداء|وضع|ملف|تفاصيل|حاله|اخبار|كيف|متابع|معاملات|حضور)/.test(qNorm)) {
+      return buildEmployeeSupervisorReport(targetEmp, today, s);
+    }
+    if (/(تقييم الفريق|تقييم الموظفين|اداء الفريق|اداء الموظفين|افضل موظف|اضعف موظف|ترتيب الموظفين|ملخص اليوم|ملخص الاداء)/.test(qNorm)) {
+      return buildTeamLeaderboard(today, s);
+    }
+    if (/(لم يرفع|ما رفع|التقارير اليوميه|تقارير اليوم|تقارير الموظفين)/.test(qNorm)) {
+      const emps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND approval_status = 'approved' AND active = 1 ORDER BY full_name");
+      const reps = q.all('SELECT r.*, u.full_name FROM reports r JOIN users u ON u.id = r.user_id WHERE r.date = ?', today);
+      const repSet = new Set(reps.map((r) => r.user_id));
+      const missing = emps.filter((e) => !repSet.has(e.id));
+      const advice = [
+        `حالة التقارير اليومية (${today}):`,
+        `• رفعوا التقرير (${reps.length}): ${reps.length ? reps.map((r) => `${r.full_name}${r.done_text ? ` (${String(r.done_text).slice(0, 45)})` : ''}`).join(' | ') : 'لا أحد بعد'}`,
+        `• لم يرفعوا التقرير بعد (${missing.length}): ${missing.length ? missing.map((e) => e.full_name).join('، ') : 'الجميع رفع تقريره ✓'}`,
+      ].join('\n');
+      return {
+        matched: true,
+        title: 'متابعة التقارير اليومية',
+        advice,
+        steps: missing.length ? [`يمكنك تذكيرهم فوراً بكتابة: «أرسل تعميم: يرجى رفع التقرير اليومي قبل نهاية الدوام».`] : [],
+        script: '',
+      };
+    }
+  }
+
+  // 2. البحث الذكي عن جهة تمويلية محددة (الراجحي، إمكان، التنمية، الأولى، تأجير، الرهن العقاري، أو أي جهة مضافة)
+  const matchedProds = matchFinancingProducts(qNorm, products);
+  if (matchedProds.length) {
+    const askRate = /(فايد|نسب|ربح|رسوم|هامش|كم)/.test(qNorm);
+    const askDocs = /(مستند|اوراق|ورق|وثايق|متطلب|ملف)/.test(qNorm);
+    const askCond = /(شرط|شروط|عمر|ايراد|مديون|يقبل|تقبل|اجنبي|سعودي)/.test(qNorm);
+    const focus = askDocs ? 'docs' : askCond ? 'conditions' : askRate ? 'rate' : 'full';
+    const header = matchedProds.length === 1
+      ? `بيانات ${matchedProds[0].entity} (${matchedProds[0].product}):`
+      : `إليك تفاصيل المنتجات المتوفرة (${matchedProds.length}):`;
+    const advice = `${header}\n\n${matchedProds.map((p) => formatProductDetails(p, focus)).join('\n\n')}`;
+    const steps = [];
+    if (!askDocs) steps.push('يمكنك سؤالي عن "مستندات ' + matchedProds[0].entity + '" لعرض القائمة الكاملة.');
+    steps.push('يمكنك طلب حسبة سريعة مثل: "احسب قسط 500 الف في ' + matchedProds[0].entity + '".');
+    return { matched: true, title: matchedProds[0].entity, advice, steps, script: '' };
+  }
+
+  // 3. مقارنات واستعلامات عامة عن الجهات التمويلية والفوائد
+  if (/(اقل فايد|ارخص|مقارن|مقارنه|الفوايد|فوايد الشرك|فوايد الجه|نسب الفايد|نسبه الفايد)/.test(qNorm)) {
+    const ranked = [...products].sort((a, b) => (a.annualRate ?? 99) - (b.annualRate ?? 99));
+    const lines = ranked.map((p, i) => `${i + 1}. ${p.entity} (${p.product}) — الفائدة: ${p.rateText}${p.termMonths ? ` · المدة: ${p.termMonths} شهر` : ''}${p.maxAmount ? ` · حتى ${fmtMoneyAr(p.maxAmount)}` : ''}`);
+    return {
+      matched: true,
+      title: 'مقارنة نسب الفائدة في الجهات التمويلية',
+      advice: `مقارنة الفوائد للجهات التمويلية المفعّلة حالياً (${ranked.length} جهة/منتج) مرتبة من الأقل فائدة:\n\n${lines.join('\n')}`,
+      steps: ['للتفاصيل الكاملة أو المستندات، اكتب اسم الجهة (مثلاً: شروط شركة تأجير، أو مستندات إمكان).'],
+      script: '',
+    };
+  }
+
+  if (/(اطول مد|اعلي مبلغ|اكبر مبلغ|حد اقصي)/.test(qNorm)) {
+    const byTerm = [...products].filter((p) => p.termMonths).sort((a, b) => b.termMonths - a.termMonths);
+    const lines = byTerm.map((p) => `• ${p.entity} (${p.product}): المدة حتى ${p.termMonths} شهراً · الفائدة ${p.rateText}${p.maxAmount ? ` · الحد الأقصى ${fmtMoneyAr(p.maxAmount)}` : ''}`);
+    return {
+      matched: true,
+      title: 'مقارنة المدد والحدود القصوى للتمويل',
+      advice: `الجهات التمويلية مرتبة حسب أطول مدة سداد:\n\n${lines.join('\n')}`,
+      steps: ['ملاحظة: الراجحي وإمكان وتأجير تصل مدتها إلى 36 شهراً.'],
+      script: '',
+    };
+  }
+
+  if (/(نقاط بيع|نقاط البيع|pos|شبكه|مبيعات شبكه)/.test(qNorm)) {
+    const posProds = products.filter((p) => p.rules?.requirePOS || normAr(p.product).includes('نقاط'));
+    const lines = posProds.map((p) => formatProductDetails(p, 'rate'));
+    return {
+      matched: true,
+      title: 'جهات تمويل نقاط البيع (POS)',
+      advice: `الجهات المتاحة لتمويل نقاط البيع (${posProds.length}):\n\n${lines.join('\n\n')}`,
+      steps: ['استخدم أداة الترشيح الذكي لإدخال عمر المنشأة والتحقق من الأهلية الدقيقة.'],
+      script: '',
+    };
+  }
+
+  if (/(اقرار|ضريب|زكاه)/.test(qNorm)) {
+    const taxProds = products.filter((p) => normAr(p.product).includes('اقرار') || p.rules?.require24mReturns || (p.rules?.minTaxReturns || 0) > 0);
+    const lines = taxProds.map((p) => formatProductDetails(p, 'rate'));
+    return {
+      matched: true,
+      title: 'جهات تمويل الإقرارات الضريبية',
+      advice: `الجهات التي تعتمد على الإقرارات الضريبية (${taxProds.length}):\n\n${lines.join('\n\n')}`,
+      steps: ['الراجحي يشترط حساباً بنكياً لديه، بينما إمكان لا تشترط بنكاً محدداً وتقبل عميل نقاط الراجحي كتمويل إضافي.'],
+      script: '',
+    };
+  }
+
+  if (/(فواتير|مستخلص|مقاول|اجل)/.test(qNorm)) {
+    const invProds = products.filter((p) => p.rules?.requireDeferredInvoices || normAr(p.product).includes('فواتير'));
+    const lines = invProds.map((p) => formatProductDetails(p, 'full'));
+    return {
+      matched: true,
+      title: 'تمويل الفواتير الآجلة والمستخلصات',
+      advice: lines.length ? lines.join('\n\n') : 'لا توجد حالياً جهة مفعّلة لفواتير الآجل في الدليل.',
+      steps: [],
+      script: '',
+    };
+  }
+
+  if (/(اجنبي|مستثمر|استثمار اجنبي)/.test(qNorm)) {
+    const lines = products.map((p) => `• ${p.entity} (${p.product}): ${p.age} · الفائدة ${p.rateText}`);
+    return {
+      matched: true,
+      title: 'شروط عمر المنشأة للاستثمار الأجنبي',
+      advice: `متطلبات عمر المنشأة عبر الجهات التمويلية:\n\n${lines.join('\n')}`,
+      steps: ['للاستثمار الأجنبي يُضاف مستند «ترخيص الاستثمار الأجنبي» تلقائياً إلى قائمة المستندات.'],
+      script: '',
+    };
+  }
+
+  if (/(كل الجهات|الجهات التمويليه|الشركات التمويليه|قائمه الشركات|قائمه الجهات|ما هي الشركات|وش الشركات|وش الجهات|جهات التمويل|شركات التمويل)/.test(qNorm)) {
+    const lines = products.map((p, i) => `${i + 1}. ${p.entity} — ${p.product}\n   الفائدة: ${p.rateText}${p.termMonths ? ` · المدة: ${p.termMonths} شهر` : ''}${p.maxAmount ? ` · حتى ${fmtMoneyAr(p.maxAmount)}` : ''}`);
+    return {
+      matched: true,
+      title: `دليل الجهات التمويلية المفعّلة (${products.length})`,
+      advice: `الجهات والمنتجات التمويلية المسجلة حالياً في النظام:\n\n${lines.join('\n')}`,
+      steps: ['اكتب اسم أي جهة (مثل: فائدة تأجير، شروط إمكان، مستندات الراجحي) لعرض تفاصيلها الكاملة.'],
+      script: '',
+    };
+  }
+
+  // 4. استعلامات حية عن بيانات الفريق / الحضور / المعاملات / المنشآت / مهام الموظف
+  if (/(موظف|فريق|حضور|تأخير|تاخير|غياب|لم يحضر|طلبات التسجيل|موافقه)/.test(qNorm) && isAdmin) {
+    const emps = q.all("SELECT id, full_name, active, approval_status FROM users WHERE role = 'employee'");
+    const approved = emps.filter((e) => e.approval_status === 'approved' && e.active);
+    const pending = emps.filter((e) => e.approval_status === 'pending');
+    const att = q.all('SELECT a.user_id, a.late_minutes, a.check_in_at, u.full_name FROM attendance a JOIN users u ON u.id = a.user_id WHERE a.date = ? AND a.check_in_at IS NOT NULL', today);
+    const presentIds = new Set(att.map((a) => a.user_id));
+    const absent = approved.filter((e) => !presentIds.has(e.id));
+    const late = att.filter((a) => a.late_minutes > 0);
+    const advice = [
+      `ملخص الفريق والحضور اليوم (${today}):`,
+      `• الموظفون النشطون: ${approved.length}`,
+      `• الحاضرون اليوم: ${att.length} من ${approved.length}`,
+      late.length ? `• المتأخرون اليوم (${late.length}): ${late.map((x) => `${x.full_name} (${x.late_minutes} د)`).join('، ')}` : '• لا يوجد متأخرون اليوم.',
+      absent.length ? `• لم يسجلوا حضور بعد (${absent.length}): ${absent.map((x) => x.full_name).join('، ')}` : '• جميع الموظفين النشطين حاضرون ✓',
+      pending.length ? `• طلبات تسجيل بانتظار موافقتك (${pending.length}): ${pending.map((p) => p.full_name).join('، ')}` : '• لا توجد طلبات تسجيل معلقة حالياً.',
+    ].join('\n');
+    const steps = [];
+    if (pending.length) steps.push('اكتب «اعتمد كل الطلبات المعلقة» أو «اعتمد <الاسم>» للموافقة فوراً من هنا.');
+    if (absent.length) steps.push(`يمكنك إرسال تذكير فوري: «نبه ${absent[0].full_name}: يرجى تسجيل الحضور ومباشرة العمل».`);
+    return { matched: true, title: 'ملخص الفريق والحضور', advice, steps, script: '' };
+  }
+
+  if (!isAdmin && /(تارجت|الهدف|هدفي|تحفيز|كم باقي)/.test(qNorm)) {
+    const st = dayStats(userId, today, s);
+    const ev = computeEvaluation(userId, today, s);
+    const ncTarget = Number(s.daily_new_contacts_target) || 3;
+    const remT = Math.max(0, st.target - st.touches);
+    const remC = Math.max(0, ncTarget - st.newContacts);
+    const advice = [
+      `متابعة تارجت اليوم (${today}) — تقييمك الحالي: ${ev.score}/100 (${ev.grade}):`,
+      `• التواصل اليومي: ${st.touches} / ${st.target}${remT ? ` (متبقي ${remT})` : ' ✓ مكتمل!'}`,
+      `• منشآت / عملاء جدد: ${st.newContacts} / ${ncTarget}${remC ? ` (متبقي ${remC})` : ' ✓ مكتمل!'}`,
+      `• عروض تمويل مرسلة اليوم: ${st.offers}`,
+      remT > 0 || remC > 0
+        ? '\nأنت أفضل وقادر تقفّل التارجت اليوم! ابدأ الآن بـ 5 مكالمات مركزة وستشوف الفرق فوراً.'
+        : '\nأداء بطولي اليوم! حققت تارجت اليوم بالكامل — ركز الآن على إغلاق الصفقات الجارية.',
+    ].join('\n');
+    return { matched: true, title: 'متابعة تارجت اليوم', advice, steps: ['اكتب «أعطني مهام اليوم» لأجهز لك قائمة مهام فورية في صفحتك اليومية.'], script: '' };
+  }
+
+  if (!isAdmin && /(وسيط|وسطا|الوسطاء)/.test(qNorm)) {
+    const brokers = q.all("SELECT id, name, company, phone, last_contact_at, created_at FROM contacts WHERE owner_id = ? AND type = 'broker' AND archived = 0 ORDER BY COALESCE(last_contact_at, '1970-01-01') ASC LIMIT 8", userId);
+    if (!brokers.length) {
+      return {
+        matched: true,
+        title: 'متابعة الوسطاء',
+        advice: 'لا يوجد وسطاء مسجلون في قائمتك حالياً — إضافة 3 وسطاء نشطين (محاسبين أو معقبين) يضاعف صفقاتك الشهرية!',
+        steps: ['أضف أول وسيط من صفحة «المنشآت والعملاء».'],
+        script: '',
+      };
+    }
+    const lines = brokers.map((b, i) => {
+      const days = b.last_contact_at ? daysBetween(b.last_contact_at, s.timezone) : null;
+      return `${i + 1}. ${b.name}${b.company ? ` (${b.company})` : ''}${b.phone ? ` — ${b.phone}` : ''} · ${days === null ? 'لم تتواصل معه بعد ⚠️' : `آخر تواصل منذ ${daysText(days)}`}`;
+    });
+    return {
+      matched: true,
+      title: `الوسطاء الذين يحتاجون تواصلك (${brokers.length})`,
+      advice: `قائمة وسطائك مرتبة من الأقدم تواصلاً:\n\n${lines.join('\n')}`,
+      steps: ['تواصل مع أول وسيطين الآن واسألهم عن أي منشآت لديهم تحتاج تمويل هذا الأسبوع.'],
+      script: 'السلام عليكم أبو فلان، بشرني عنك؟ حبيت أطمن عليك وأذكرك إن عندنا عروض تمويل سريعة للمنشآت (نقاط بيع وإقرارات) — إذا عندك أي منشأة جاهزة أرسل لي بياناتها ونخدمها فوراً.',
+    };
+  }
+
+  if (!isAdmin && /(لم تستكمل|نواقص|ناقص|طلبات ناقص|غير مكتمل)/.test(qNorm)) {
+    const deals = q.all("SELECT * FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress') ORDER BY deadline_at ASC LIMIT 10", userId);
+    if (!deals.length) {
+      return { matched: true, title: 'الطلبات غير المكتملة', advice: 'ممتاز! ليس لديك أي طلبات أو معاملات ناقصة حالياً ✓', steps: ['استثمر وقتك الآن في التواصل مع عملاء ووسطاء جدد أو نشر إعلان تسويقي.'], script: '' };
+    }
+    const lines = deals.map((dl, i) => {
+      const label = dl.company || dl.client_name || dl.phone;
+      if (dl.status === 'pending_accept') return `${i + 1}. ${label} — بانتظار استلامك للطلب فوراً ⚠️`;
+      const m = getDealMissingDocs(dl);
+      return `${i + 1}. ${label} — ${m.missing.length ? `ينقصها (${m.missing.length}): ${m.missing.slice(0, 3).join('، ')}` : 'مستنداتها مكتملة وجاهزة للرفع ✓'}`;
+    });
+    return {
+      matched: true,
+      title: `طلبات تحتاج استكمالاً (${deals.length})`,
+      advice: `ملخص طلباتك الجارية والنواقص المطلوبة:\n\n${lines.join('\n')}`,
+      steps: ['تواصل مع أصحاب الطلبات الناقصة الآن واطلب المستندات عبر واتساب لتسريع الرفع.'],
+      script: '',
+    };
+  }
+
+  if (!isAdmin && /(اعلان|إعلان|منشور|تسويق|محتوي|محتوى)/.test(qNorm)) {
+    const ad = AD_TEMPLATES[Math.floor(Math.random() * AD_TEMPLATES.length)] || AD_TEMPLATES[0];
+    return {
+      matched: true,
+      title: `إعلان تسويقي جاهز — ${ad?.title || 'عرض تمويل منشآت'}`,
+      advice: 'انشر هذا الإعلان اليوم على حالات واتساب ومجموعات التجار ولينكدإن لجذب عملاء جدد (لا تترك يومك بدون تسويق!):',
+      steps: ['انسخ النص وعدّل رقم جوالك في الأسفل، ثم انشره الآن وسجّل أي استفسار فوراً.'],
+      script: ad?.body || 'تمويل سريع للمنشآت والمؤسسات عبر جنان برو — تواصل معنا الآن لدراسة أهليتك مجاناً!',
+    };
+  }
+
+  if (!isAdmin && /(ماذا افعل|وش اسوي|مهامي|خطتي|ابدأ ب|عملاء يحتاجون|من اتواصل|اولوياتي)/.test(qNorm)) {
+    const br = computeRobotBriefing(userId, '', s);
+    const staleContacts = q.all("SELECT name, company, phone, type, last_contact_at FROM contacts WHERE owner_id = ? AND archived = 0 ORDER BY COALESCE(last_contact_at, '1970-01-01') ASC LIMIT 5", userId);
+    const advice = [
+      'أولوياتك العملية الآن بناءً على بياناتك الحية:',
+      ...(br.messages.slice(0, 5).map((m, i) => `${i + 1}. ${m.text}`)),
+      staleContacts.length ? `\nأول 5 جهات اتصال تحتاج تواصلك الآن:\n${staleContacts.map((c) => `• ${c.type === 'broker' ? '[وسيط] ' : ''}${c.company || c.name}${c.phone ? ` (${c.phone})` : ''}`).join('\n')}` : '',
+    ].filter(Boolean).join('\n');
+    return { matched: true, title: 'خطة عملك الفورية', advice, steps: ['اكتب «أعطني مهام اليوم» وسأضيف هذه المهام تلقائياً إلى جدول مهامك اليومي لتنفذها واحدة تلو الأخرى!'], script: '' };
+  }
+
+  if (/(معامل|صفق|ملفاتي|متاخر)/.test(qNorm)) {
+    const rows = isAdmin
+      ? q.all("SELECT d.company, d.client_name, d.status, d.deadline_at, u.full_name AS emp FROM deals d JOIN users u ON u.id = d.assigned_to WHERE d.status != 'cancelled' ORDER BY d.created_at DESC LIMIT 50")
+      : q.all("SELECT company, client_name, status, deadline_at FROM deals WHERE assigned_to = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 50", userId);
+    const pend = rows.filter((x) => x.status === 'pending_accept');
+    const prog = rows.filter((x) => x.status === 'in_progress');
+    const comp = rows.filter((x) => x.status === 'completed');
+    const overdue = prog.filter((x) => x.deadline_at && new Date(x.deadline_at).getTime() < Date.now());
+    const advice = [
+      `${isAdmin ? 'ملخص معاملات الفريق' : 'ملخص معاملاتك الحالية'}:`,
+      `• بانتظار الاستلام: ${pend.length}`,
+      `• قيد التجهيز: ${prog.length}${overdue.length ? ` (منها ${overdue.length} متأخرة ⚠️)` : ''}`,
+      `• تم تقديمها: ${comp.length}`,
+      overdue.length ? `\nالمعاملات المتأخرة التي تحتاج تدخلاً فورياً:\n${overdue.slice(0, 5).map((r) => `• ${r.company || r.client_name}${r.emp ? ` — الموظف: ${r.emp}` : ''}`).join('\n')}` : '',
+      rows.length ? `\nأحدث المعاملات:\n${rows.slice(0, 5).map((r) => `• ${r.company || r.client_name}${r.emp ? ` (${r.emp})` : ''} — ${r.status === 'completed' ? 'مقدّمة' : r.status === 'pending_accept' ? 'بانتظار الاستلام' : 'قيد التجهيز'}`).join('\n')}` : '',
+    ].filter(Boolean).join('\n');
+    const steps = isAdmin && overdue.length ? [`يمكنك تنبيه الموظف فوراً بكتابة: «نبه ${overdue[0].emp}: يرجى سرعة إنجاز معاملة ${overdue[0].company || overdue[0].client_name}».`] : [];
+    return { matched: true, title: 'ملخص المعاملات', advice, steps, script: '' };
+  }
+
+  if (/(منشا|منشات|عملا|وسطا)/.test(qNorm) && /(كم|عدد|اخر|قائمه|ملخص|منشاتي)/.test(qNorm)) {
+    const ests = q.all('SELECT name, phone, city FROM establishments ORDER BY created_at DESC LIMIT 6');
+    const totalEst = q.get('SELECT COUNT(*) n FROM establishments').n;
+    const advice = `إجمالي المنشآت المسجلة في النظام: ${totalEst} منشأة.${ests.length ? `\n\nأحدث المنشآت:\n${ests.map((e) => `• ${e.name}${e.city ? ` (${e.city})` : ''}${e.phone ? ` — ${e.phone}` : ''}`).join('\n')}` : ''}`;
+    return { matched: true, title: 'ملخص المنشآت', advice, steps: [], script: '' };
+  }
+
+  if (/(خطاب|صياغ|رساله عرض|عرض تمويل|نموذج خطاب)/.test(qNorm)) {
+    const tpl = q.get('SELECT title, body FROM letter_templates ORDER BY id ASC LIMIT 1');
+    return {
+      matched: true,
+      title: tpl?.title || 'نموذج خطاب عرض تمويل',
+      advice: 'إليك صياغة جاهزة يمكنك نسخها وتعديل بيانات المنشأة فيها (أو استخدام «مولّد الخطابات» لطباعتها PDF):',
+      steps: ['استبدل القيم بين {{ }} ببيانات المنشأة والجهة المرشحة.'],
+      script: tpl?.body || 'السادة / {{اسم_المنشأة}} المحترمين، يسرنا في جنان برو تقديم عرض التمويل المبدئي لكم...',
+    };
+  }
+
+  // 5. بنك أسئلة المبيعات والتسويق (مع مطابقة عربية مرنة)
+  const matched = COACH_QA.find((item) => item.id === qText || item.keywords.some((kw) => qNorm.includes(normAr(kw))));
   if (matched) return { matched: true, ...matched };
-  const ev = computeEvaluation(userId, tzDate(new Date(), s.timezone), s);
-  const idea = ideaOfDay(userId, 0);
+
+  // 6. تقييم الأداء اليومي (يظهر فقط عند السؤال عنه)
+  if (/(تقييم|ادائي|نقاطي|درجتي|كم تقييمي)/.test(qNorm)) {
+    if (isAdmin) return buildTeamLeaderboard(today, s);
+    const ev = computeEvaluation(userId, today, s);
+    return {
+      matched: true,
+      title: 'تقييمك اليومي الآن',
+      advice: `تقييمك الحالي اليوم ${ev.score}/100 (${ev.grade}). ${ev.summary}`,
+      steps: ev.improvements.length ? ev.improvements : ['أداؤك ممتاز اليوم — استمر على هذا المستوى!'],
+      script: '',
+    };
+  }
+
+  // 7. رد تفاعلي واضح ومفيد حسب الدور (مدير / موظف)
+  const entityNames = [...new Set(products.map((p) => p.entity))].slice(0, 6).join('، ');
   return {
     matched: false,
-    title: 'توجيه المرشد الذكي لك الآن',
-    advice: `تقييمك الحالي اليوم ${ev.score}/100 (${ev.grade}). ${ev.summary}`,
-    steps: ev.improvements.length ? ev.improvements : ['استمر في التواصل مع العملاء الجدد وتحديث حالات المعاملات.'],
-    script: `فكرة تسويقية يمكنك تنفيذها الآن: ${idea.text}`,
+    title: isAdmin ? 'أوامر المشرف التنفيذي الذكي' : 'كيف أقدر أساعدك الآن؟',
+    advice: isAdmin
+      ? `أهلاً بك يا مدير — أنا مشرفك التنفيذي المتصل ببيانات الفريق والجهات التمويلية (${entityNames}). أستطيع التحليل والتنفيذ الفوري بأوامر مباشرة:`
+      : `لم أفهم سؤالك بدقة: "${qText}".\nأستطيع الإجابة فوراً على بيانات الموقع والجهات التمويلية المسجلة (${entityNames}) ومساعدتك في عملك اليومي.`,
+    steps: isAdmin
+      ? [
+        'إشراف فوري: «تقييم الفريق اليوم»، «تقرير <اسم الموظف>»، «من لم يحضر؟»، «من لم يرفع التقرير؟»، «المعاملات المتأخرة».',
+        'تنفيذ مباشر: «اعتمد <اسم الموظف>»، «اعتمد كل الطلبات المعلقة»، «نبه <اسم الموظف>: <رسالتك>»، «أرسل تعميم: <الرسالة>».',
+        'الجهات والترشيح: «فائدة شركة تأجير كم؟»، «أقل فائدة»، «رشح جهة لمنشأة عمرها 24 شهر ونقاط بيع»، «احسب قسط 500 الف في تأجير».',
+      ]
+      : [
+        'الجهات التمويلية: «فائدة شركة تأجير كم؟»، «شروط إمكان»، «مستندات الراجحي»، «أقل فائدة».',
+        'الترشيح والحاسبة: «رشح جهة لمنشأة عمرها 18 شهر ونقاط بيع»، «احسب قسط 500 الف على 36 شهر في تأجير».',
+        'عملك اليومي: «ماذا أفعل الآن؟»، «معاملاتي»، «خطاب عرض تمويل».',
+      ],
+    script: '',
   };
 }
 
@@ -766,6 +1368,6 @@ function computeAdminBriefing(s = getSettings()) {
 
 module.exports = {
   computeAlerts, dayStats, computeEvaluation, generateDailyTasks, computeRobotBriefing, computeAdminBriefing,
-  askMentor, COACH_QA, getDealMissingDocs, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES,
+  askMentor, normAr, findMentionedEmployee, COACH_QA, getDealMissingDocs, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES,
   tzDate, tzHour, addDays, dayStartIso, daysBetween,
 };
