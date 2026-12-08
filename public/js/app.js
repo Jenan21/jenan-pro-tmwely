@@ -713,10 +713,52 @@ function stopAnnouncements() {
   annQueue.length = 0; annSeen.clear(); annShowing = false;
   document.getElementById('ann-overlay')?.remove();
 }
+function playBellChime(urgent = false) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(urgent ? [220, 100, 220, 100, 220] : [180, 80, 180]);
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const notes = urgent ? [880, 1174.66, 880, 1318.5] : [880, 1174.66];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime + i * 0.16;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.34);
+    });
+    setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 1200);
+  } catch { /* audio autoplay blocked before interaction */ }
+}
+
+function notifyDesktop(ann) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const tag = ann.target_user_id ? 'رسالة خاصة من المدير' : ann.priority === 'urgent' ? 'تعميم عاجل — جنان برو' : 'تعميم جديد — جنان برو';
+    const n = new Notification(`${tag}: ${ann.title || ''}`, {
+      body: String(ann.body || '').slice(0, 160),
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: `jenan-ann-${ann.id}`,
+      requireInteraction: ann.priority === 'urgent',
+    });
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch { /* ignore */ }
+}
+
 function enqueueAnnouncement(ann) {
   if (!ann || annSeen.has(ann.id)) return;
   annSeen.add(ann.id);
   annQueue.push(ann);
+  playBellChime(ann.priority === 'urgent');
+  notifyDesktop(ann);
   if (!annShowing) showNextAnnouncement();
 }
 function showNextAnnouncement() {
@@ -873,6 +915,10 @@ function renderShell() {
         </form>
         <div class="top-secure" title="اتصال آمن ومشفّر">🔒 النظام آمن ومتصل</div>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
+        <button type="button" class="theme-btn" id="top-bell" title="مركز الإشعارات والتعاميم" style="position:relative">
+          ${icon('bell', 'sm')}
+          <span id="top-bell-cnt" class="hidden" style="position:absolute;top:-4px;left:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:#ef4444;color:#fff;font-size:.68rem;font-weight:800;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff">0</span>
+        </button>
         <button type="button" class="btn chrome sm" id="top-share" title="مشاركة رابط تحميل وتثبيت التطبيق">${icon('share', 'sm')} مشاركة</button>
         <button type="button" class="btn chrome sm ${showInstallBtn ? '' : 'hidden'}" id="top-install" title="تثبيت التطبيق كأيقونة على جهازك">${icon('download', 'sm')} تثبيت التطبيق</button>
         ${isAdmin ? `<button type="button" class="top-add-btn" id="top-add-deal">+ إضافة معاملة</button>` : ''}
@@ -891,6 +937,87 @@ function renderShell() {
   if ($('#top-add-deal')) $('#top-add-deal').onclick = () => go('#/admin/deals');
   if ($('#top-install')) $('#top-install').onclick = triggerAppInstall;
   if ($('#top-share')) $('#top-share').onclick = openShareAppSheet;
+  if ($('#top-bell')) {
+    $('#top-bell').onclick = async () => {
+      try {
+        const notifSupported = 'Notification' in window;
+        const notifPerm = notifSupported ? Notification.permission : 'unsupported';
+        const notifBanner = notifSupported && notifPerm !== 'granted'
+          ? `<div class="banner info" style="margin-bottom:8px">${icon('bell', 'sm')}<span class="grow">فعّل إشعارات الجهاز لتصلك تنبيهات التعاميم والرسائل الخاصة مع صوت الجرس حتى لو التطبيق بالخلفية.</span><button type="button" class="btn sm" id="bell-enable-notif">تفعيل الآن</button></div>`
+          : '';
+        if (isAdmin) {
+          const [reqs, ov] = await Promise.all([
+            api('/admin/requests').catch(() => ({ registrations: [], resets: [] })),
+            api('/admin/overview').catch(() => ({ adminBriefing: { messages: [] } })),
+          ]);
+          const msgs = ov.adminBriefing?.messages || [];
+          sheet({
+            title: 'مركز الإشعارات والتنبيهات — المدير',
+            body: `<div class="stack" style="gap:10px">
+              ${notifBanner}
+              <div class="row wrap" style="gap:8px">
+                <button type="button" class="btn outline sm" id="bell-test-sound">${icon('bell', 'sm')} تجربة صوت الجرس</button>
+                <button type="button" class="btn sm" id="bell-go-ann">إرسال تعميم / رسالة خاصة</button>
+              </div>
+              ${reqs.registrations?.length ? `<div class="alert-item danger"><div class="ai">${icon('users', 'sm')}</div><div class="tx"><div>يوجد <b>${reqs.registrations.length}</b> طلب تسجيل موظف جديد بانتظار موافقتك.</div><div class="acts"><button type="button" class="btn danger sm" data-bg="#/admin/users">مراجعة الآن</button></div></div></div>` : ''}
+              ${msgs.length ? msgs.slice(0, 6).map((m) => `<div class="alert-item ${m.tone || 'info'}"><div class="ai">${icon(m.icon || 'bell', 'sm')}</div><div class="tx"><div>${esc(m.text)}</div>${m.action ? `<div class="acts"><button type="button" class="btn sm" data-bg="${esc(m.action.href)}">${esc(m.action.label)}</button></div>` : ''}</div></div>`).join('') : '<p class="small muted">لا توجد تنبيهات جديدة حالياً.</p>'}
+            </div>`,
+            onMount: (sEl, close) => {
+              if ($('#bell-enable-notif', sEl)) {
+                $('#bell-enable-notif', sEl).onclick = async () => {
+                  const p = await Notification.requestPermission();
+                  if (p === 'granted') { playBellChime(false); toast('تم تفعيل إشعارات الجهاز بنجاح ✓'); close(); }
+                  else toast('لم يتم منح إذن الإشعارات من المتصفح', 'err');
+                };
+              }
+              $('#bell-test-sound', sEl).onclick = () => { playBellChime(true); toast('🔔 تم اختبار صوت جرس التنبيه'); };
+              $('#bell-go-ann', sEl).onclick = () => { close(); go('#/admin/announcements'); };
+              sEl.querySelectorAll('[data-bg]').forEach((b) => { b.onclick = () => { close(); go(b.dataset.bg); }; });
+            },
+          });
+        } else {
+          const { rows } = await api('/announcements').catch(() => ({ rows: [] }));
+          sheet({
+            title: 'مركز الإشعارات والتعاميم والرسائل الخاصة',
+            body: `<div class="stack" style="gap:10px">
+              ${notifBanner}
+              <div class="row wrap" style="gap:8px">
+                <button type="button" class="btn outline sm" id="bell-test-sound">${icon('bell', 'sm')} تجربة صوت الجرس</button>
+                <button type="button" class="btn sm" id="bell-go-all">فتح صفحة التعاميم الكاملة</button>
+              </div>
+              ${rows.length ? rows.slice(0, 10).map((a) => `
+                <div class="alert-item ${a.priority === 'urgent' ? 'danger' : a.read_at ? 'info' : 'warn'}">
+                  <div class="ai">${icon(a.priority === 'urgent' ? 'alert' : 'bell', 'sm')}</div>
+                  <div class="tx">
+                    <div style="font-weight:700">${esc(a.title)} ${a.target_user_id ? '<span class="badge aqua">رسالة خاصة</span>' : ''} ${!a.read_at ? '<span class="badge danger">جديد</span>' : ''}</div>
+                    <div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(a.body)}</div>
+                    <div class="xs muted" style="margin-top:4px">${esc(a.author_name || 'المدير')} · ${fmtDT(a.created_at)}</div>
+                    ${!a.read_at ? `<div class="acts"><button type="button" class="btn ok sm" data-bell-read="${a.id}">${icon('check', 'sm')} تم الاطلاع</button></div>` : ''}
+                  </div>
+                </div>`).join('') : '<p class="small muted">لا توجد تعاميم أو رسائل حالياً.</p>'}
+            </div>`,
+            onMount: (sEl, close) => {
+              if ($('#bell-enable-notif', sEl)) {
+                $('#bell-enable-notif', sEl).onclick = async () => {
+                  const p = await Notification.requestPermission();
+                  if (p === 'granted') { playBellChime(false); toast('تم تفعيل إشعارات الجهاز بنجاح ✓'); close(); }
+                  else toast('لم يتم منح إذن الإشعارات من المتصفح', 'err');
+                };
+              }
+              $('#bell-test-sound', sEl).onclick = () => { playBellChime(true); toast('🔔 تم اختبار صوت جرس التنبيه'); };
+              $('#bell-go-all', sEl).onclick = () => { close(); go('#/announcements'); };
+              sEl.querySelectorAll('[data-bell-read]').forEach((b) => {
+                b.onclick = async () => {
+                  b.disabled = true;
+                  try { await api(`/announcements/${b.dataset.bellRead}/read`, { method: 'POST' }); toast('تم تسجيل الاطلاع ✓'); refreshNavBadges(); close(); } catch (err) { fail(err); b.disabled = false; }
+                };
+              });
+            },
+          });
+        }
+      } catch (err) { fail(err); }
+    };
+  }
   if ($('#top-search-form')) {
     $('#top-search-form').onsubmit = (e) => {
       e.preventDefault();
@@ -1053,7 +1180,16 @@ export async function refreshNavBadges() {
   if (!state.me) return;
   try {
     const { badges } = await api('/nav-badges');
-    Object.entries(badges || {}).forEach(([href, c]) => setNavBadge(href, c));
+    let bellTotal = 0;
+    Object.entries(badges || {}).forEach(([href, c]) => {
+      setNavBadge(href, c);
+      bellTotal += Number(c) || 0;
+    });
+    const bellCnt = document.getElementById('top-bell-cnt');
+    if (bellCnt) {
+      bellCnt.textContent = bellTotal > 99 ? '99+' : String(bellTotal);
+      bellCnt.classList.toggle('hidden', bellTotal <= 0);
+    }
   } catch { /* ignore */ }
 }
 
