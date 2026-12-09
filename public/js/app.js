@@ -707,9 +707,11 @@ const annQueue = [];
 const annSeen = new Set();
 let annShowing = false;
 
+let annVisHandler = null;
 function stopAnnouncements() {
   if (sse) { try { sse.close(); } catch { /* ignore */ } sse = null; }
   if (annPoll) { clearInterval(annPoll); annPoll = null; }
+  if (annVisHandler) { document.removeEventListener('visibilitychange', annVisHandler); annVisHandler = null; }
   annQueue.length = 0; annSeen.clear(); annShowing = false;
   document.getElementById('ann-overlay')?.remove();
 }
@@ -815,7 +817,7 @@ function startAnnouncements() {
   if (!state.me || state.me.role === 'admin') return;
   stopAnnouncements();
   checkUnreadAnnouncements();
-  if ('EventSource' in window) {
+  if ('EventSource' in window && state.settings?.realtime_sse !== false) {
     try {
       sse = new EventSource('/api/stream');
       sse.addEventListener('announcement', (e) => {
@@ -823,7 +825,13 @@ function startAnnouncements() {
       });
     } catch { /* ignore */ }
   }
-  annPoll = setInterval(checkUnreadAnnouncements, 18000);
+  annPoll = setInterval(() => {
+    if (document.visibilityState === 'visible') checkUnreadAnnouncements();
+  }, state.settings?.realtime_sse === false ? 45000 : 25000);
+  annVisHandler = () => {
+    if (document.visibilityState === 'visible') { checkUnreadAnnouncements(); refreshNavBadges(); }
+  };
+  document.addEventListener('visibilitychange', annVisHandler);
 }
 
 // ---------- الهيكل والتوجيه ----------

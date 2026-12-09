@@ -20,7 +20,7 @@ app.use(express.json({ limit: '200kb' }));
 app.use((req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive'); next(); });
 // المزامنة السحابية الدائمة (Neon Postgres / Supabase)
 app.use('/api', async (req, res, next) => {
-  if (!isCloudDbEnabled) return next();
+  if (!isCloudDbEnabled || req.path === '/health' || req.path === '/stream') return next();
   try { await syncFromCloud(); } catch { /* ignore */ }
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
     const origJson = res.json.bind(res);
@@ -207,7 +207,7 @@ app.get('/api/me', auth, wrap((req, res) => {
   const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', req.user.id, today());
   res.json({
     user: publicUser(req.user), attendance: att || null, today: today(),
-    settings: { company_name: s.company_name, require_checkin: s.require_checkin, allow_local_wifi_checkin: s.allow_local_wifi_checkin !== false, require_contact_proof: !!s.require_contact_proof, offices_configured: (s.offices || []).length > 0, work_start: s.work_start, work_end: s.work_end, grace_minutes: Number(s.grace_minutes) || 0, daily_call_target: s.daily_call_target },
+    settings: { company_name: s.company_name, require_checkin: s.require_checkin, allow_local_wifi_checkin: s.allow_local_wifi_checkin !== false, require_contact_proof: !!s.require_contact_proof, offices_configured: (s.offices || []).length > 0, work_start: s.work_start, work_end: s.work_end, grace_minutes: Number(s.grace_minutes) || 0, daily_call_target: s.daily_call_target, realtime_sse: !process.env.VERCEL },
   });
 }));
 app.post('/api/me/onboarded', auth, (req, res) => { q.run('UPDATE users SET onboarded = 1 WHERE id = ?', req.user.id); res.json({ ok: true }); });
@@ -1379,6 +1379,8 @@ function pushAnnouncement(ann) {
   }
 }
 app.get('/api/stream', auth, (req, res) => {
+  // على Vercel Serverless لا نبقي اتصال SSE مفتوحاً حتى لا يستهلك حصة الوظائف الشهرية ويُوقف النشر
+  if (process.env.VERCEL) return res.status(204).end();
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
