@@ -237,6 +237,128 @@ app.post('/api/marketing/publish-log', auth, wrap((req, res) => {
   logActivity(req.user.id, 'ad_post', `نشر إعلان على (${platform}): ${title}`);
   res.json({ ok: true });
 }));
+
+// ---------- مؤلّف ومصمّم الإعلانات الذكي (بدون ذكر أي جهة تمويلية) ----------
+app.post('/api/marketing/generate-ad', auth, wrap(async (req, res) => {
+  const b = req.body || {};
+  const category = String(b.category || 'general');
+  const platform = String(b.platform || 'whatsapp');
+  const tone = String(b.tone || 'catchy');
+  const highlight = String(b.highlight || '').trim().slice(0, 140);
+  const empName = req.user.full_name || 'مستشار التمويل';
+  const empPhone = req.user.phone || '';
+
+  const CATS = {
+    pos: {
+      name: 'تمويل نقاط البيع (POS)',
+      headline: 'حوّل مبيعات نقاط البيع إلى سيولة فورية لمنشأتك',
+      badge: 'تمويل مرن بدون قوائم مالية · إجراءات سريعة',
+      bullets: ['متاح للمؤسسات والشركات المالكة لأجهزة نقاط البيع', 'سداد مرن وميسّر يصل حتى 36 شهراً', 'دراسة أهلية مجانية وسريعة لملف منشأتك'],
+      tags: '#تمويل_منشآت #نقاط_البيع #ريادة_الأعمال #السعودية #جنان_برو',
+    },
+    tax: {
+      name: 'تمويل الإقرارات الضريبية',
+      headline: 'تمويل تجاري ذكي بناءً على إقراراتك الضريبية',
+      badge: 'حلول تمويلية معتمدة · سداد حتى 36 شهراً',
+      bullets: ['مناسب للمنشآت القائمة بدون اشتراط أجهزة نقاط بيع', 'تقييم سريع بناءً على الإقرارات الضريبية للنشاط', 'متابعة كاملة لملفك حتى صدور الموافقة'],
+      tags: '#تمويل_تجاري #إقرارات_ضريبية #تمويل_شركات #السعودية #جنان_برو',
+    },
+    sme: {
+      name: 'تمويل المؤسسات والشركات',
+      headline: 'وسّع نشاطك اليوم بسيولة تمويلية تصل لمليون ريال وأكثر',
+      badge: 'تمويل منشآت · نسب منافسة · مرونة عالية',
+      bullets: ['يدعم شراء البضائع وتوسعة الفروع ورأس المال العامل', 'خيارات متعددة تناسب حجم إيرادات منشأتك', 'استشارة ودراسة أهلية مجانية خلال دقائق'],
+      tags: '#تمويل_مؤسسات #تمويل_شركات #تطوير_الأعمال #السعودية #جنان_برو',
+    },
+    contracting: {
+      name: 'تمويل المقاولات والمستخلصات',
+      headline: 'لا توقف مشاريعك — موّل مستخلصاتك وفواتيرك الآجلة الآن',
+      badge: 'حلول تمويلية لقطاع المقاولات والمشاريع',
+      bullets: ['سيولة سريعة لتغطية تكاليف المشاريع والمستخلصات', 'إجراءات واضحة ودعم كامل لتجهيز الملف', 'مخصص للمنشآت والمقاولين أصحاب العقود القائمة'],
+      tags: '#تمويل_مقاولات #مستخلصات #مشاريع_السعودية #تمويل_منشآت #جنان_برو',
+    },
+    mortgage: {
+      name: 'التمويل بالرهن العقاري',
+      headline: 'استثمر قيمة عقارك واحصل على سيولة تمويلية عالية',
+      badge: 'مبالغ تمويلية مرتفعة · حلول مرنة للملاك والمنشآت',
+      bullets: ['متاح للمنشآت القائمة أو العقارات المؤجرة بعوائد سنوية', 'سقف تمويلي أعلى وفترات سداد مريحة', 'سرية تامة ودراسة أولية مجانية لطلبك'],
+      tags: '#تمويل_عقاري #رهن_عقاري #سيولة_تجارية #السعودية #جنان_برو',
+    },
+    general: {
+      name: 'الحلول التمويلية الشاملة للمنشآت',
+      headline: 'حلول تمويلية متكاملة تدعم نمو منشأتك بثقة',
+      badge: 'جنان برو للاستشارات التمويلية · دراسة أهلية مجانية',
+      bullets: ['نقاط بيع · إقرارات ضريبية · تمويل مؤسسات ومقاولات', 'نرشّح لك الخيار الأنسب بأقل تكلفة وأطول مدة سداد', 'فريق متخصص يجهّز ملفك ويتابعه خطوة بخطوة'],
+      tags: '#تمويل_منشآت #حلول_تمويلية #الأعمال_السعودية #جنان_برو',
+    },
+  };
+  const cfg = CATS[category] || CATS.general;
+  const contactLine = empPhone ? `📞 للتواصل والاستشارة المجانية (اتصال / واتساب): ${empPhone}\n👤 مستشار التمويل: ${empName} — جنان برو` : `👤 تواصل معنا الآن عبر جنان برو للاستشارات التمويلية (${empName})`;
+
+  const apiKey = process.env.GEMINI_API_KEY || '';
+  if (apiKey) {
+    try {
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const prompt = `أنت خبير تسويق وإعلانات سعودي لشركة "جنان برو للاستشارات التمويلية".
+اكتب إعلاناً تسويقياً احترافياً بالعربية السعودية الجذابة لمنصة (${platform}) بأسلوب (${tone === 'pro' ? 'رسمي احترافي' : tone === 'urgent' ? 'عرض سريع محفّز' : 'جذاب ومباشر'}) حول: ${cfg.name}.
+${highlight ? `ميزة إضافية يريد الموظف إبرازها: ${highlight}` : ''}
+قواعد صارمة جداً:
+1. ممنوع منعاً باتاً ذكر اسم أي بنك أو شركة تمويلية (لا تذكر الراجحي أو إمكان أو تأجير أو التنمية أو الأولى أو أي جهة تمويلية نهائياً).
+2. اجعل الإعلان منظماً بأسطر واضحة ونقاط سريعة ومناسباً لطول منصة (${platform}).
+3. اختمه ببيانات التواصل التالية كما هي:
+${contactLine}`;
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+      });
+      const data = await r.json();
+      const aiText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (aiText) {
+        return res.json({
+          ad_text: aiText.trim(),
+          poster: {
+            headline: cfg.headline,
+            badge: highlight || cfg.badge,
+            bullets: cfg.bullets,
+            cta: empPhone ? `تواصل الآن: ${empPhone}` : 'دراسة أهليتك مجاناً الآن',
+          },
+          aiPowered: true,
+        });
+      }
+    } catch { /* fallback to local Saudi copywriter */ }
+  }
+
+  const opener = tone === 'pro'
+    ? `✨ ${cfg.headline}\nفي جنان برو للاستشارات التمويلية نساعدك في الحصول على التمويل الأنسب لمنشأتك بخطوات واضحة وموثوقة:`
+    : tone === 'urgent'
+      ? `🚀 فرصة لرفع سيولة منشأتك الآن!\n${cfg.headline}:`
+      : `💼 صاحب منشأة أو مؤسسة وتبحث عن سيولة تدعم توسّعك؟\n${cfg.headline}!`;
+
+  const bulletLines = cfg.bullets.map((x) => `✅ ${x}`);
+  if (highlight) bulletLines.push(`⭐ ${highlight}`);
+
+  const adParts = [
+    opener,
+    '',
+    ...bulletLines,
+    '',
+    '📋 أرسل لنا تفاصيل منشأتك الآن لدراسة أهليتك مجاناً وتجهيز ملفك بالكامل.',
+    contactLine,
+    platform !== 'whatsapp' ? `\n${cfg.tags}` : '',
+  ].filter((x) => x !== undefined);
+
+  res.json({
+    ad_text: adParts.join('\n').trim(),
+    poster: {
+      headline: cfg.headline,
+      badge: highlight || cfg.badge,
+      bullets: highlight ? [...cfg.bullets.slice(0, 2), highlight] : cfg.bullets,
+      cta: empPhone ? `اتصال / واتساب: ${empPhone}` : 'دراسة الأهلية مجاناً — جنان برو',
+    },
+    aiPowered: false,
+  });
+}));
 app.post('/api/me/password', auth, wrap((req, res) => {
   const { current, next } = req.body || {};
   if (!verifyPassword(current || '', req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');

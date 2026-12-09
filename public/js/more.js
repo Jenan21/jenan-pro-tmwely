@@ -453,6 +453,46 @@ export async function renderTips(el) {
         </form>
       </details>
 
+      <div class="card flat stack" style="gap:10px;background:linear-gradient(135deg,rgba(14,165,233,.07),rgba(7,26,40,.04));border:1px solid var(--aqua-200)">
+        <div class="spread wrap" style="gap:6px">
+          <div style="font-weight:800;color:var(--navy-900)">✨ مؤلّف الإعلانات الذكي (بدون ذكر أي جهة تمويلية)</div>
+          <span class="badge aqua">صياغة + تصميم بوستر فوري</span>
+        </div>
+        <div class="form-grid three">
+          <div class="field"><label>نوع الحل التمويلي</label>
+            <select class="input" id="ad-cat">
+              <option value="general">حلول تمويلية شاملة للمنشآت</option>
+              <option value="pos">تمويل نقاط البيع (POS)</option>
+              <option value="tax">تمويل الإقرارات الضريبية</option>
+              <option value="sme">تمويل المؤسسات والشركات</option>
+              <option value="contracting">تمويل المقاولات والمستخلصات</option>
+              <option value="mortgage">التمويل بالرهن العقاري</option>
+            </select>
+          </div>
+          <div class="field"><label>المنصة المستهدفة</label>
+            <select class="input" id="ad-plat">
+              <option value="whatsapp">واتساب (حالة / رسائل)</option>
+              <option value="instagram">إنستغرام</option>
+              <option value="x">تويتر (X)</option>
+              <option value="facebook">فيسبوك</option>
+              <option value="tiktok">تيك توك / سناب شات</option>
+              <option value="linkedin">لينكدإن</option>
+            </select>
+          </div>
+          <div class="field"><label>أسلوب الإعلان</label>
+            <select class="input" id="ad-tone">
+              <option value="catchy">جذاب ومباشر</option>
+              <option value="pro">رسمي احترافي</option>
+              <option value="urgent">عرض سريع ومحفّز</option>
+            </select>
+          </div>
+        </div>
+        <div class="row wrap" style="gap:8px">
+          <input class="input grow" id="ad-hi" placeholder="ميزة إضافية تريد إبرازها (اختياري — مثلاً: دراسة أهلية خلال 15 دقيقة، بدون ذكر جهات)…">
+          <button type="button" class="btn ok sm" id="ad-gen-btn">${icon('spark', 'sm')} صياغة الإعلان وتجهيز البوستر</button>
+        </div>
+      </div>
+
       <div class="field">
         <label>نص الإعلان الجاهز للنشر (اختر من القوالب أدناه أو عدّل النص مباشرة)</label>
         <textarea class="input" id="tp-pub-text" rows="5" style="line-height:1.8">${esc(defaultAdText)}</textarea>
@@ -475,6 +515,33 @@ export async function renderTips(el) {
           ${recentAds.map((r) => `<div class="xs muted">• ${esc(r.details)} — ${fmtDT(r.created_at)}</div>`).join('')}
         </div>
       </details>` : ''}
+    </section>
+
+    <section class="card stack" style="gap:12px">
+      <div class="card-h">
+        <h2>🎨 مصمّم بوستر الإعلان الجاهز (صورة PNG عالية الدقة 1080×1080)</h2>
+        <button type="button" class="btn ok sm" id="ps-download">${icon('download', 'sm')} تحميل صورة الإعلان (PNG)</button>
+      </div>
+      <div class="grid two" style="gap:14px;align-items:start">
+        <div class="stack" style="gap:8px">
+          <div class="field"><label>نمط وألوان التصميم</label>
+            <select class="input" id="ps-theme">
+              <option value="navy">أزرق ملكي — جنان برو</option>
+              <option value="emerald">أخضر تمويلي فاخر</option>
+              <option value="gold">ذهبي تنفيذي فخم</option>
+            </select>
+          </div>
+          <div class="field"><label>العنوان الرئيسي على البوستر</label><input class="input" id="ps-head" value="حلول تمويلية متكاملة تدعم نمو منشأتك بثقة"></div>
+          <div class="field"><label>الشارة البارزة</label><input class="input" id="ps-badge" value="جنان برو للاستشارات التمويلية · دراسة أهلية مجانية"></div>
+          <div class="field"><label>المزايا (كل ميزة في سطر)</label><textarea class="input small" id="ps-bullets" rows="3">تمويل نقاط البيع والإقرارات الضريبية والمؤسسات
+نرشّح لك الخيار الأنسب بأقل تكلفة وأطول مدة سداد
+فريق متخصص يجهّز ملفك ويتابعه خطوة بخطوة</textarea></div>
+          <div class="field"><label>سطر التواصل أسفل البوستر</label><input class="input" id="ps-cta" value="${esc(state.me?.phone ? `اتصال / واتساب: ${state.me.phone} · ${state.me.full_name}` : `تواصل معنا الآن · ${state.me?.full_name || 'جنان برو'}`)}"></div>
+        </div>
+        <div style="text-align:center">
+          <canvas id="ps-canvas" width="1080" height="1080" style="width:100%;max-width:380px;border-radius:16px;box-shadow:var(--shadow-2);border:1px solid var(--silver-200)"></canvas>
+        </div>
+      </div>
     </section>
 
     <section class="card">
@@ -527,6 +594,154 @@ export async function renderTips(el) {
     } catch (err) { fail(err); }
   };
   $('#tp-pub-copy', el).onclick = () => copyText($('#tp-pub-text', el).value);
+
+  // محرك رسم بوستر الإعلان (1080x1080 PNG) بشعار جنان برو بدون ذكر أي جهة تمويلية
+  const psCanvas = $('#ps-canvas', el);
+  const logoImg = new Image();
+  logoImg.crossOrigin = 'anonymous';
+  logoImg.src = LOGO_SRC;
+  const wrapLines = (ctx, text, maxW) => {
+    const words = String(text || '').trim().split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(test).width > maxW && cur) { lines.push(cur); cur = w; }
+      else cur = test;
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  };
+  const drawPoster = () => {
+    if (!psCanvas) return;
+    const ctx = psCanvas.getContext('2d');
+    const W = 1080, H = 1080;
+    const theme = $('#ps-theme', el).value || 'navy';
+    const palettes = {
+      navy: { bg1: '#071a28', bg2: '#0f344d', accent: '#2fd6ec', pillBg: 'rgba(47,214,236,0.18)', ctaBg: '#0ea5e9' },
+      emerald: { bg1: '#052e2b', bg2: '#0f5132', accent: '#34d399', pillBg: 'rgba(52,211,153,0.18)', ctaBg: '#10b981' },
+      gold: { bg1: '#1c1917', bg2: '#3f2e18', accent: '#fbbf24', pillBg: 'rgba(251,191,36,0.2)', ctaBg: '#d97706' },
+    };
+    const pal = palettes[theme] || palettes.navy;
+
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, pal.bg1);
+    grad.addColorStop(1, pal.bg2);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // زخارف هندسية ناعمة
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.beginPath(); ctx.arc(140, 140, 260, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(960, 960, 300, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'center';
+
+    // الشعار
+    if (logoImg.complete && logoImg.naturalWidth) {
+      const lh = 110;
+      const lw = (logoImg.naturalWidth / logoImg.naturalHeight) * lh;
+      ctx.drawImage(logoImg, (W - lw) / 2, 74, lw, lh);
+    }
+
+    // الشارة البارزة
+    const badgeTxt = $('#ps-badge', el).value.trim();
+    if (badgeTxt) {
+      ctx.font = '700 30px "IBM Plex Sans Arabic", Tahoma, sans-serif';
+      const bw = Math.min(W - 140, ctx.measureText(badgeTxt).width + 70);
+      ctx.fillStyle = pal.pillBg;
+      ctx.beginPath();
+      ctx.roundRect((W - bw) / 2, 220, bw, 62, 31);
+      ctx.fill();
+      ctx.fillStyle = pal.accent;
+      ctx.fillText(badgeTxt, W / 2, 262);
+    }
+
+    // العنوان الرئيسي
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 54px "IBM Plex Sans Arabic", Tahoma, sans-serif';
+    const headLines = wrapLines(ctx, $('#ps-head', el).value.trim(), W - 160).slice(0, 3);
+    let y = 360;
+    for (const ln of headLines) {
+      ctx.fillText(ln, W / 2, y);
+      y += 74;
+    }
+
+    // بطاقة المزايا
+    const bullets = $('#ps-bullets', el).value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 4);
+    const boxY = Math.max(540, y + 18);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath();
+    ctx.roundRect(86, boxY, W - 172, Math.max(180, bullets.length * 68 + 44), 26);
+    ctx.fill();
+
+    ctx.textAlign = 'right';
+    ctx.font = '600 32px "IBM Plex Sans Arabic", Tahoma, sans-serif';
+    let by = boxY + 64;
+    for (const bl of bullets) {
+      ctx.fillStyle = pal.accent;
+      ctx.fillText('✓', W - 122, by);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(bl.slice(0, 56), W - 160, by);
+      by += 68;
+    }
+
+    // شريط التواصل السفلي
+    ctx.textAlign = 'center';
+    const ctaTxt = $('#ps-cta', el).value.trim() || 'جنان برو للاستشارات التمويلية';
+    ctx.fillStyle = pal.ctaBg;
+    ctx.beginPath();
+    ctx.roundRect(110, H - 170, W - 220, 86, 43);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 34px "IBM Plex Sans Arabic", Tahoma, sans-serif';
+    ctx.fillText(ctaTxt, W / 2, H - 116);
+  };
+  logoImg.onload = drawPoster;
+  ['#ps-theme', '#ps-head', '#ps-badge', '#ps-bullets', '#ps-cta'].forEach((id) => {
+    $(id, el).oninput = drawPoster;
+    $(id, el).onchange = drawPoster;
+  });
+  drawPoster();
+
+  $('#ps-download', el).onclick = () => {
+    drawPoster();
+    const a = document.createElement('a');
+    a.download = `اعلان-جنان-برو-${Date.now()}.png`;
+    a.href = psCanvas.toDataURL('image/png');
+    a.click();
+    toast('تم تحميل صورة الإعلان (PNG) بجودة عالية ✓');
+  };
+
+  $('#ad-gen-btn', el).onclick = async (e) => {
+    const btn = e.currentTarget; btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.textContent = 'جارٍ الصياغة والتصميم…';
+    try {
+      const r = await api('/marketing/generate-ad', {
+        method: 'POST',
+        body: {
+          category: $('#ad-cat', el).value,
+          platform: $('#ad-plat', el).value,
+          tone: $('#ad-tone', el).value,
+          highlight: $('#ad-hi', el).value,
+        },
+      });
+      $('#tp-pub-text', el).value = r.ad_text || '';
+      if (r.poster) {
+        $('#ps-head', el).value = r.poster.headline || '';
+        $('#ps-badge', el).value = r.poster.badge || '';
+        $('#ps-bullets', el).value = (r.poster.bullets || []).join('\n');
+        if (r.poster.cta) $('#ps-cta', el).value = r.poster.cta;
+        drawPoster();
+      }
+      toast('تمت صياغة الإعلان وتجهيز البوستر بدون ذكر أي جهات تمويلية ✓');
+    } catch (err) { fail(err); } finally { btn.disabled = false; btn.innerHTML = orig; }
+  };
   $$('[data-use-ad]', el).forEach((b) => {
     b.onclick = () => {
       const ad = adTemplates[Number(b.dataset.useAd)];
