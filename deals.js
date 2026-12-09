@@ -201,6 +201,47 @@ function processDealTimers(pushAnnouncement) {
       );
       warned++;
     }
+    // تصعيد تلقائي عند تجاوز ساعة واحدة بدون تقييم الأهلية الأولي
+    let det = {};
+    try { det = d.details_json ? JSON.parse(d.details_json) : {}; } catch { det = {}; }
+    if (det.eval_deadline_at && !det.eval_result && !det.eval_overdue_notified && now > new Date(det.eval_deadline_at).getTime()) {
+      det.eval_overdue_notified = true;
+      q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(det), d.id);
+      const label = dealLabel(d);
+      q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+        d.id, d.assigned_to, 'eval_overdue', 'تجاوز مهلة الساعة الواحدة للرد على الأهلية الأولية');
+      notifyEmployee(
+        d.assigned_to,
+        `⚠️ تجاوزت مهلة الساعة للتقييم الأولي — ${label}`,
+        `مرّت أكثر من ساعة على استلامك لمعاملة (${label}) دون الرد هل المنشأة مناسبة ومؤهلة أم لا!\nافتح المعاملة الآن وسجّل قرارك فوراً (التأخير يؤثر على تقييم الـ 15 يوماً).`,
+        'urgent',
+        pushAnnouncement,
+        null,
+      );
+      warned++;
+    }
+  }
+
+  // تذكير تلقائي للمعاملات التي لم تُستلم لأكثر من ساعتين
+  const pendingRows = q.all("SELECT * FROM deals WHERE status = 'pending_accept'");
+  for (const d of pendingRows) {
+    const refMs = new Date(d.assigned_at || d.created_at).getTime();
+    if (now - refMs < 2 * 3600000) continue;
+    let det = {};
+    try { det = d.details_json ? JSON.parse(d.details_json) : {}; } catch { det = {}; }
+    if (det.pending_2h_notified) continue;
+    det.pending_2h_notified = true;
+    q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(det), d.id);
+    const label = dealLabel(d);
+    notifyEmployee(
+      d.assigned_to,
+      `⚠️ معاملة بانتظار استلامك منذ أكثر من ساعتين — ${label}`,
+      `لم تضغط «تم الاستلام» على معاملة (${label}) بعد — افتح قسم المعاملات واستلمها فوراً وقيّم أهليتها خلال ساعة!`,
+      'urgent',
+      pushAnnouncement,
+      null,
+    );
+    warned++;
   }
   // فحص مرور 90 يوماً على استلام التمويل لأي منشأة لإرسال تنبيه فوري للموظف
   const s = getSettings();

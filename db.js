@@ -341,7 +341,9 @@ const CLOUD_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || '';
 let pgPool = null;
 let cloudTableReady = false;
 let lastCloudUpdatedAt = null;
+let lastCloudCheckMs = 0;
 let cloudSyncPromise = null;
+const CLOUD_READ_TTL_MS = 3000;
 
 function getPgPool() {
   if (!CLOUD_URL) return null;
@@ -352,8 +354,9 @@ function getPgPool() {
   return pgPool;
 }
 
-async function syncFromCloud() {
+async function syncFromCloud(force = false) {
   if (!CLOUD_URL) return;
+  if (!force && lastCloudUpdatedAt && (Date.now() - lastCloudCheckMs) < CLOUD_READ_TTL_MS) return;
   if (cloudSyncPromise) return cloudSyncPromise;
   cloudSyncPromise = (async () => {
     try {
@@ -363,6 +366,7 @@ async function syncFromCloud() {
         cloudTableReady = true;
       }
       const meta = await pool.query('SELECT updated_at FROM jenan_snapshots WHERE id = 1');
+      lastCloudCheckMs = Date.now();
       if (!meta.rows.length) {
         await syncToCloud();
         return;
@@ -380,6 +384,7 @@ async function syncFromCloud() {
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
         try { db.exec('ALTER TABLE users ADD COLUMN permissions_json TEXT'); } catch { /* exists */ }
         lastCloudUpdatedAt = new Date(r.rows[0].updated_at).toISOString();
+        lastCloudCheckMs = Date.now();
       }
     } catch (e) {
       console.error('Cloud DB syncFromCloud error:', e.message);

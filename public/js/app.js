@@ -932,6 +932,7 @@ function renderShell() {
         </form>
         <div class="top-secure" title="اتصال آمن ومشفّر">🔒 النظام آمن ومتصل</div>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
+        <button type="button" class="theme-btn" id="top-cmd" title="محرك الأوامر والوصول السريع (Ctrl+K)">⚡</button>
         <button type="button" class="theme-btn" id="top-bell" title="مركز الإشعارات والتعاميم" style="position:relative">
           ${icon('bell', 'sm')}
           <span id="top-bell-cnt" class="hidden" style="position:absolute;top:-4px;left:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:#ef4444;color:#fff;font-size:.68rem;font-weight:800;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff">0</span>
@@ -1179,6 +1180,71 @@ function renderShell() {
   };
   $('#robot-orb').onclick = openRobotSheet;
   $('#side-robot').onclick = openRobotSheet;
+
+  const openCommandPalette = () => {
+    const actions = [
+      ...(isAdmin ? [
+        { title: 'توزيع معاملة جديدة (عشوائي / أفضل تقييم)', kw: 'توزيع معاملة اضافة مرفقات', run: () => go('#/admin/deals') },
+        { title: 'إدارة الموظفين والصلاحيات والموافقات', kw: 'موظف موافقة حذف صلاحيات', run: () => go('#/admin/users') },
+        { title: 'إرسال تعميم فوري أو رسالة خاصة', kw: 'تعميم رسالة جرس', run: () => go('#/admin/announcements') },
+        { title: 'المنشآت المسجلة وتصدير Excel', kw: 'منشآت اكسل', run: () => go('#/admin/establishments') },
+        { title: 'سجل الحضور والانصراف والتأخير', kw: 'حضور انصراف تأخير', run: () => go('#/admin/attendance') },
+        { title: 'إعدادات النظام والموقع والدوام', kw: 'اعدادات موقع دوام', run: () => go('#/admin/settings') },
+      ] : [
+        { title: 'معاملاتي النشطة وإضافة منشأة (10 أيام)', kw: 'معاملاتي منشأة اضافة', run: () => go('#/deals') },
+        { title: 'المنشآت والعملاء والوسطاء', kw: 'عملاء وسطاء منشآت تواصل', run: () => go('#/contacts') },
+        { title: 'رفع التقرير اليومي والمهام', kw: 'تقرير مهام يومي', run: () => go('#/daily') },
+        { title: 'التعاميم والتوجيهات وسجل الاطلاع', kw: 'تعاميم رسائل اطلاع', run: () => go('#/announcements') },
+      ]),
+      { title: 'أداة الترشيح الذكي للجهات التمويلية', kw: 'ترشيح اهلية جهات', run: () => go('#/recommend') },
+      { title: 'حاسبة التمويل والأقساط', kw: 'حاسبة قسط فائدة', run: () => go('#/calculator') },
+      { title: 'مولّد الخطابات الذكي وحفظ PDF والطباعة', kw: 'خطاب pdf طباعة', run: () => go('#/letters') },
+      { title: 'دليل جهات التمويل والشروط والفوائد', kw: 'جهات فوائد الراجحي تأجير امكان التنمية', run: () => go('#/guide') },
+      { title: 'فتح المشرف / المرشد الذكي (AI)', kw: 'مساعد مرشد ذكي تقييم', run: () => openRobotSheet() },
+      { title: 'مشاركة رابط تحميل وتثبيت التطبيق', kw: 'مشاركة رابط تثبيت ايفون', run: () => openShareAppSheet() },
+      { title: 'تبديل الوضع الفاتح / الداكن', kw: 'ثيم داكن فاتح ليلي', run: () => applyTheme((document.documentElement.getAttribute('data-theme') || 'light') === 'dark' ? 'light' : 'dark') },
+    ];
+    sheet({
+      title: '⚡ محرك الأوامر والوصول السريع (Ctrl+K)',
+      body: `<div class="stack" style="gap:10px">
+        <input class="input" id="cmd-in" placeholder="اكتب ما تريد الوصول إليه فوراً (مثلاً: خطاب، توزيع، موظف، فوائد، تعميم…)" autofocus>
+        <div id="cmd-list" class="stack" style="gap:6px;max-height:320px;overflow-y:auto"></div>
+      </div>`,
+      onMount: (sEl, close) => {
+        const inp = $('#cmd-in', sEl);
+        const listEl = $('#cmd-list', sEl);
+        const paintCmd = () => {
+          const q = inp.value.trim().toLowerCase();
+          const filtered = q ? actions.filter((a) => `${a.title} ${a.kw}`.toLowerCase().includes(q)) : actions;
+          listEl.innerHTML = filtered.length
+            ? filtered.map((a, i) => `<button type="button" class="adm-pop-item spread clickable" style="width:100%;text-align:right" data-cmd-i="${i}"><b>${esc(a.title)}</b><span class="xs muted">↵</span></button>`).join('')
+            : '<p class="xs muted">لا توجد أوامر مطابقة</p>';
+          listEl.querySelectorAll('[data-cmd-i]').forEach((b) => {
+            b.onclick = () => { const fn = filtered[Number(b.dataset.cmdI)]?.run; close(); fn?.(); };
+          });
+        };
+        inp.oninput = paintCmd;
+        inp.onkeydown = (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            listEl.querySelector('[data-cmd-i]')?.click();
+          }
+        };
+        paintCmd();
+        setTimeout(() => inp.focus(), 50);
+      },
+    });
+  };
+  if ($('#top-cmd')) $('#top-cmd').onclick = openCommandPalette;
+  if (!window.__jenanCmdBound) {
+    window.__jenanCmdBound = true;
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        document.getElementById('top-cmd')?.click();
+      }
+    });
+  }
   window.onhashchange = route;
   if (!isAdmin) startAnnouncements();
   refreshNavBadges();

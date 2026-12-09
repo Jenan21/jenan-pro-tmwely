@@ -146,10 +146,21 @@ export async function renderOverview(el) {
             <div class="adm-op-ic op-act">${icon('chart')}</div>
             <div class="adm-op-txt">
               <h3>سجل النشاط المباشر</h3>
-              <p>كل الحركات لحظة بلحظة</p>
+              <p>الحركات العملية المهمة لحظة بلحظة</p>
             </div>
           </div>
           <button type="button" class="adm-op-btn" data-pop="activity">📈 عرض السجل</button>
+        </article>
+
+        <article class="adm-op-card">
+          <div class="adm-op-top">
+            <div class="adm-op-ic op-spark">${icon('target')}</div>
+            <div class="adm-op-txt">
+              <h3>محرك الإنتاجية والتقييم (15 يوم)</h3>
+              <p>مؤشرات الأداء الـ 7، الرد خلال ساعة، وتصدير Excel</p>
+            </div>
+          </div>
+          <button type="button" class="adm-op-btn" data-pop="productivity">⚡ لوحة الإنتاجية</button>
         </article>
       </section>
 
@@ -545,6 +556,39 @@ export async function renderOverview(el) {
             b.onclick = () => { copyText(items[Number(b.dataset.copyTip)]?.body || ''); toast('تم نسخ النص بنجاح ✓'); };
           });
           $('#pop-go-tips', ov).onclick = () => { closePop(); go('#/tips'); };
+        } else if (kind === 'productivity') {
+          const pRes = await api('/admin/productivity?days=15').catch(() => ({ summary: {}, rows: [], distribution: {} }));
+          const sm = pRes.summary || {};
+          const pRows = pRes.rows || [];
+          buildModal(
+            'محرك الإنتاجية والتقييم الشامل (آخر 15 يوماً)',
+            pRes.distribution?.label || 'تحليل شامل من 7 محاور تشغيلية للفريق',
+            'op-spark', 'target',
+            `<div class="adm-pop-grid3">
+              <div class="adm-pop-stat"><span>متوسط تقييم الفريق</span><b class="num">${sm.avgScore ?? 0}/100</b></div>
+              <div class="adm-pop-stat"><span>الالتزام بالرد خلال ساعة</span><b class="num" style="color:var(--ok)">${sm.sla1hPct ?? 100}%</b></div>
+              <div class="adm-pop-stat"><span>التواصل الموثّق بصورة</span><b class="num" style="color:var(--aqua-700)">${sm.verifiedPct ?? 100}%</b></div>
+            </div>
+            <div class="adm-pop-table-wrap"><table class="t">
+              <thead><tr><th>#</th><th>الموظف</th><th>التقييم</th><th>المعاملات</th><th>الجودة</th><th>الرد 1س</th><th>التواصل</th></tr></thead>
+              <tbody>${pRows.length ? pRows.map((r, i) => `
+                <tr class="clickable" data-pe="${r.id}">
+                  <td class="num">${i + 1}</td>
+                  <td><b>${esc(r.full_name)}</b><div class="xs muted">${esc(r.grade)}</div></td>
+                  <td><span class="badge ${r.totalScore >= 70 ? 'ok' : r.totalScore >= 45 ? 'warn' : 'danger'}">${r.totalScore}/100</span></td>
+                  <td class="num">${r.breakdown.deals.score}/${r.breakdown.deals.max}</td>
+                  <td class="num">${r.breakdown.quality.score}/${r.breakdown.quality.max}</td>
+                  <td class="num">${r.breakdown.evalSpeed.score}/${r.breakdown.evalSpeed.max}</td>
+                  <td class="num">${r.breakdown.communication.score}/${r.breakdown.communication.max}</td>
+                </tr>`).join('') : '<tr><td colspan="7" class="muted">لا توجد بيانات موظفين بعد</td></tr>'}</tbody>
+            </table></div>
+            <div class="row wrap" style="gap:8px">
+              <a class="btn ok sm grow" href="/api/admin/productivity?days=15&format=csv" style="justify-content:center">${icon('download', 'sm')} تصدير تقرير الإنتاجية Excel</a>
+              <button type="button" class="btn outline sm grow" id="pop-go-deals-p">فتح توزيع المعاملات</button>
+            </div>`
+          );
+          ov.querySelectorAll('[data-pe]').forEach((tr) => { tr.onclick = () => { closePop(); go(`#/admin/emp/${tr.dataset.pe}`); }; });
+          $('#pop-go-deals-p', ov).onclick = () => { closePop(); go('#/admin/deals'); };
         } else if (kind === 'settings') {
           const sRes = await api('/admin/settings').catch(() => ({ settings: {} }));
           const st = sRes.settings || {};

@@ -18,11 +18,12 @@ app.set('trust proxy', true);
 app.use(express.json({ limit: '200kb' }));
 // حماية الخصوصية: التطبيق خاص بفريق جنان برو فقط ولا يُفهرس في محركات البحث
 app.use((req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive'); next(); });
-// المزامنة السحابية الدائمة (Neon Postgres / Supabase)
+// المزامنة السحابية الدائمة (Neon Postgres / Supabase) — مع كاش قراءة ذكي 3 ثوانٍ وتحديث فوري قبل كل كتابة
 app.use('/api', async (req, res, next) => {
   if (!isCloudDbEnabled || req.path === '/health' || req.path === '/stream') return next();
-  try { await syncFromCloud(); } catch { /* ignore */ }
-  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+  const isWrite = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method);
+  try { await syncFromCloud(isWrite); } catch { /* ignore */ }
+  if (isWrite) {
     const origJson = res.json.bind(res);
     res.json = (body) => {
       if (res.statusCode >= 400) return origJson(body);
@@ -1915,8 +1916,53 @@ app.delete('/api/letters/templates/:id', admin, (req, res) => {
   res.json({ ok: true });
 });
 
-// فحص صحة السيرفر وشارات الإشعارات الحية
-app.get('/api/health', (req, res) => res.json({ ok: true, app: 'jenan-pro', time: new Date().toISOString() }));
+// فحص صحة السيرفر والمحركات التشغيلية وشارات الإشعارات الحية
+app.get('/api/health', (req, res) => res.json({
+  ok: true,
+  app: 'jenan-pro',
+  time: new Date().toISOString(),
+  uptime_sec: Math.round(process.uptime()),
+  cloud_db: isCloudDbEnabled,
+  serverless: !!process.env.VERCEL,
+}));
+app.get('/api/admin/productivity', admin, wrap((req, res) => {
+  const s = getSettings();
+  const days = Math.max(7, Math.min(60, Number(req.query.days) || 15));
+  const emps = q.all("SELECT id, full_name, username, active FROM users WHERE role = 'employee' AND approval_status = 'approved' ORDER BY full_name");
+  const rows = emps.map((e) => {
+    const comp = A.computeComprehensiveScore(e.id, days, s);
+    return { id: e.id, full_name: e.full_name, username: e.username, active: !!e.active, ...comp };
+  }).sort((a, b) => b.totalScore - a.totalScore);
+
+  const avgScore = rows.length ? Math.round(rows.reduce((acc, r) => acc + r.totalScore, 0) / rows.length) : 0;
+  const totCompleted = rows.reduce((acc, r) => acc + r.breakdown.deals.completed, 0);
+  const totOverdue = rows.reduce((acc, r) => acc + r.breakdown.deals.overdue, 0);
+  const totTouches = rows.reduce((acc, r) => acc + r.breakdown.communication.touches, 0);
+  const totVerified = rows.reduce((acc, r) => acc + r.breakdown.communication.verifiedTouches, 0);
+  const totEvalOnTime = rows.reduce((acc, r) => acc + r.breakdown.evalSpeed.onTime, 0);
+  const totEvalAll = rows.reduce((acc, r) => acc + r.breakdown.evalSpeed.total, 0);
+  const verifiedPct = totTouches > 0 ? Math.round((totVerified / totTouches) * 100) : 100;
+  const sla1hPct = totEvalAll > 0 ? Math.round((totEvalOnTime / totEvalAll) * 100) : 100;
+
+  if (req.query.format === 'csv') {
+    const hdr = ['الموظف', 'التقييم الشامل (100)', 'التقدير', 'المعاملات (20)', 'جودة الطلبات (15)', 'الرد خلال ساعة (10)', 'الحضور (15)', 'التواصل الموثق (15)', 'التقارير (15)', 'المهام والتعاميم (10)'].join(',');
+    const lines = [hdr, ...rows.map((r) => [
+      r.full_name, r.totalScore, r.grade,
+      r.breakdown.deals.score, r.breakdown.quality.score, r.breakdown.evalSpeed.score,
+      r.breakdown.attendance.score, r.breakdown.communication.score, r.breakdown.reports.score, r.breakdown.discipline.score,
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="productivity_${days}d.csv"`);
+    return res.send('\uFEFF' + lines.join('\n'));
+  }
+
+  res.json({
+    days,
+    distribution: Deals.getDistributionStatus(),
+    summary: { avgScore, totCompleted, totOverdue, totTouches, totVerified, verifiedPct, sla1hPct, empCount: rows.length },
+    rows,
+  });
+}));
 app.get('/api/nav-badges', auth, wrap((req, res) => {
   if (req.user.role === 'admin') {
     const pendingUsers = q.get("SELECT COUNT(*) c FROM users WHERE approval_status = 'pending'").c;
