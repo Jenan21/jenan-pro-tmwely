@@ -86,7 +86,17 @@ function sanitizePerms(raw) {
   }
   return JSON.stringify(out);
 }
-const publicUser = (u) => u && ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, phone: u.phone, active: !!u.active, approval_status: u.approval_status || 'approved', onboarded: !!u.onboarded, must_change_password: !!u.must_change_password, permissions: parsePerms(u), created_at: u.created_at, last_login_at: u.last_login_at });
+function parseSocial(u) {
+  const empty = { x: '', facebook: '', instagram: '', linkedin: '', tiktok: '', snapchat: '' };
+  if (!u || !u.social_json) return empty;
+  try {
+    const raw = JSON.parse(u.social_json);
+    const out = { ...empty };
+    for (const k of Object.keys(empty)) if (raw[k]) out[k] = String(raw[k]).trim().slice(0, 180);
+    return out;
+  } catch { return empty; }
+}
+const publicUser = (u) => u && ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, phone: u.phone, active: !!u.active, approval_status: u.approval_status || 'approved', onboarded: !!u.onboarded, must_change_password: !!u.must_change_password, permissions: parsePerms(u), social: parseSocial(u), created_at: u.created_at, last_login_at: u.last_login_at });
 
 const SESSION_SECRET = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD || 'jenan-pro-secret-key-2026';
 function signSession(userId, expMs) {
@@ -212,6 +222,21 @@ app.get('/api/me', auth, wrap((req, res) => {
   });
 }));
 app.post('/api/me/onboarded', auth, (req, res) => { q.run('UPDATE users SET onboarded = 1 WHERE id = ?', req.user.id); res.json({ ok: true }); });
+app.put('/api/me/social', auth, wrap((req, res) => {
+  const b = req.body || {};
+  const clean = {};
+  for (const k of ['x', 'facebook', 'instagram', 'linkedin', 'tiktok', 'snapchat']) {
+    clean[k] = String(b[k] || '').trim().slice(0, 180);
+  }
+  q.run('UPDATE users SET social_json = ? WHERE id = ?', JSON.stringify(clean), req.user.id);
+  res.json({ social: clean });
+}));
+app.post('/api/marketing/publish-log', auth, wrap((req, res) => {
+  const platform = String(req.body?.platform || 'منصة تواصل').trim().slice(0, 40);
+  const title = String(req.body?.title || 'إعلان تمويلي').trim().slice(0, 120);
+  logActivity(req.user.id, 'ad_post', `نشر إعلان على (${platform}): ${title}`);
+  res.json({ ok: true });
+}));
 app.post('/api/me/password', auth, wrap((req, res) => {
   const { current, next } = req.body || {};
   if (!verifyPassword(current || '', req.user.password_hash)) return bad(res, 'كلمة المرور الحالية غير صحيحة');
@@ -1097,7 +1122,10 @@ ${productsCtx}
   }
   res.json({ reply: parts.join('\n\n'), aiPowered: false });
 }));
-app.get('/api/tips', auth, (req, res) => res.json({ tips: A.TIPS, ideas: A.IDEAS, adTemplates: A.AD_TEMPLATES }));
+app.get('/api/tips', auth, (req, res) => {
+  const recentAds = q.all("SELECT id, details, created_at FROM activity WHERE user_id = ? AND action = 'ad_post' ORDER BY created_at DESC LIMIT 10", req.user.id);
+  res.json({ tips: A.TIPS, ideas: A.IDEAS, adTemplates: A.AD_TEMPLATES, recentAds, social: parseSocial(req.user) });
+});
 
 // ---------- الترشيح وجهات التمويل الديناميكية ----------
 app.get('/api/products', auth, (req, res) => {

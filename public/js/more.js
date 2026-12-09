@@ -422,19 +422,72 @@ export async function renderGuide(el) {
 }
 
 export async function renderTips(el) {
-  setTitle('أفكار التسويق والإعلانات', 'أفكار عملية لرفع مبيعاتك يومياً');
-  const { tips, ideas, adTemplates } = await api('/tips');
+  setTitle('استوديو النشر التسويقي والإعلانات', 'اربط منصات التواصل وانشر إعلاناتك فوراً بضغطة واحدة');
+  const { tips, ideas, adTemplates, recentAds = [], social = {} } = await api('/tips');
+  const mePhone = state.me?.phone ? `\nللتواصل واتساب أو اتصال: ${state.me.phone} (${state.me.full_name})` : '';
+  const defaultAdText = (adTemplates?.[0]?.text || 'تمويل سريع للمنشآت والمؤسسات عبر جنان برو — تواصل معنا الآن لدراسة أهليتك مجاناً!') + mePhone;
+
   el.innerHTML = `<div class="stack">
     <button class="btn ghost sm" style="align-self:flex-start" id="tp-back">${icon('right', 'sm')} رجوع</button>
 
+    <section class="card stack" style="gap:12px;border:1.5px solid var(--aqua-300)">
+      <div class="card-h">
+        <h2>${icon('share')} استوديو النشر الفوري على منصات التواصل</h2>
+        <span class="badge ok">يوثّق النشر في تقييمك تلقائياً ✓</span>
+      </div>
+
+      <details style="background:var(--aqua-50);padding:10px 12px;border-radius:12px">
+        <summary class="small" style="cursor:pointer;font-weight:700;color:var(--navy-900)">🔗 ربط حسابات التواصل الاجتماعي الخاصة بك (فيسبوك · إنستغرام · تويتر X · لينكدإن · تيك توك · سناب)</summary>
+        <form class="stack" id="tp-soc-form" style="gap:8px;margin-top:10px">
+          <div class="form-grid three">
+            <div class="field"><label>حساب X (تويتر)</label><input class="input ltr" id="sc-x" value="${esc(social.x || '')}" placeholder="@username أو الرابط"></div>
+            <div class="field"><label>صفحة فيسبوك</label><input class="input ltr" id="sc-fb" value="${esc(social.facebook || '')}" placeholder="facebook.com/..."></div>
+            <div class="field"><label>حساب إنستغرام</label><input class="input ltr" id="sc-ig" value="${esc(social.instagram || '')}" placeholder="@username أو الرابط"></div>
+          </div>
+          <div class="form-grid three">
+            <div class="field"><label>حساب لينكدإن</label><input class="input ltr" id="sc-li" value="${esc(social.linkedin || '')}" placeholder="linkedin.com/in/..."></div>
+            <div class="field"><label>حساب تيك توك</label><input class="input ltr" id="sc-tt" value="${esc(social.tiktok || '')}" placeholder="@username"></div>
+            <div class="field"><label>حساب سناب شات</label><input class="input ltr" id="sc-sn" value="${esc(social.snapchat || '')}" placeholder="@username"></div>
+          </div>
+          <button type="submit" class="btn sm" style="align-self:flex-start">${icon('check', 'sm')} حفظ حساباتي المربوطة</button>
+        </form>
+      </details>
+
+      <div class="field">
+        <label>نص الإعلان الجاهز للنشر (اختر من القوالب أدناه أو عدّل النص مباشرة)</label>
+        <textarea class="input" id="tp-pub-text" rows="5" style="line-height:1.8">${esc(defaultAdText)}</textarea>
+      </div>
+
+      <div class="row wrap" style="gap:8px">
+        <button type="button" class="btn sm" style="background:#0f172a;color:#fff" data-pub="x">𝕏 نشر على تويتر (X)</button>
+        <button type="button" class="btn sm" style="background:#1877f2;color:#fff" data-pub="facebook">📘 نشر على فيسبوك</button>
+        <button type="button" class="btn sm" style="background:linear-gradient(45deg,#f09433,#dc2743,#bc1888);color:#fff" data-pub="instagram">📸 نشر على إنستغرام</button>
+        <button type="button" class="btn sm" style="background:#0a66c2;color:#fff" data-pub="linkedin">💼 نشر على لينكدإن</button>
+        <button type="button" class="btn ok sm" data-pub="whatsapp">💬 نشر على واتساب</button>
+        <button type="button" class="btn outline sm" data-pub="tiktok">🎵 تيك توك / 👻 سناب</button>
+        <button type="button" class="btn outline sm" id="tp-pub-copy">${icon('copy', 'sm')} نسخ الإعلان</button>
+      </div>
+      <div class="xs muted">عند الضغط على أي منصة يتم نسخ النص تلقائياً وفتح نافذة النشر الرسمية (أو مشاركة الجهاز على الجوال) وتوثيق النشر في سجل نشاطك وتقييمك فوراً.</div>
+
+      ${recentAds.length ? `<details style="background:var(--silver-50);padding:8px 12px;border-radius:10px">
+        <summary class="xs" style="cursor:pointer;font-weight:700">سجل إعلاناتك المنشورة مؤخراً (${recentAds.length})</summary>
+        <div class="stack" style="gap:4px;margin-top:6px">
+          ${recentAds.map((r) => `<div class="xs muted">• ${esc(r.details)} — ${fmtDT(r.created_at)}</div>`).join('')}
+        </div>
+      </details>` : ''}
+    </section>
+
     <section class="card">
-      <div class="card-h"><h2>${icon('copy')} إعلانات ورسائل جاهزة للنسخ والنشر</h2></div>
+      <div class="card-h"><h2>${icon('copy')} إعلانات ورسائل جاهزة (اضغط «استخدام في الاستوديو» للنشر فوراً)</h2></div>
       <div class="stack" style="gap:10px">
         ${(adTemplates || []).map((a, i) => `
           <div class="card flat" style="background:var(--silver-50)">
-            <div class="spread" style="margin-bottom:8px">
+            <div class="spread wrap" style="margin-bottom:8px;gap:6px">
               <span class="badge aqua">${esc(a.channel)}</span>
-              <button class="btn sm" data-cp-ad="${i}">${icon('copy', 'sm')} نسخ</button>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn outline sm" data-use-ad="${i}">📢 استخدام في الاستوديو</button>
+                <button type="button" class="btn sm" data-cp-ad="${i}">${icon('copy', 'sm')} نسخ</button>
+              </div>
             </div>
             <pre style="margin:0;white-space:pre-wrap;font-family:inherit;font-size:.88rem;line-height:1.7">${esc(a.text)}</pre>
           </div>`).join('')}
@@ -461,7 +514,63 @@ export async function renderTips(el) {
     </section>
   </div>`;
   $('#tp-back', el).onclick = () => go('#/more');
-  $$('[data-cp-ad]', el).forEach((b) => { b.onclick = () => copyText(adTemplates[Number(b.dataset.cpAd)].text); });
+  $('#tp-soc-form', el).onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        x: $('#sc-x', el).value, facebook: $('#sc-fb', el).value, instagram: $('#sc-ig', el).value,
+        linkedin: $('#sc-li', el).value, tiktok: $('#sc-tt', el).value, snapchat: $('#sc-sn', el).value,
+      };
+      await api('/me/social', { method: 'PUT', body: payload });
+      state.me.social = payload;
+      toast('تم حفظ حسابات التواصل الاجتماعي بنجاح ✓');
+    } catch (err) { fail(err); }
+  };
+  $('#tp-pub-copy', el).onclick = () => copyText($('#tp-pub-text', el).value);
+  $$('[data-use-ad]', el).forEach((b) => {
+    b.onclick = () => {
+      const ad = adTemplates[Number(b.dataset.useAd)];
+      $('#tp-pub-text', el).value = (ad?.text || '') + mePhone;
+      $('#tp-pub-text', el).scrollIntoView({ behavior: 'smooth', block: 'center' });
+      toast('تم تحميل الإعلان في الاستوديو — اختر المنصة للنشر فوراً!');
+    };
+  });
+  const normalizeUrl = (val, base) => {
+    const v = String(val || '').trim();
+    if (!v) return base;
+    if (/^https?:\/\//i.test(v)) return v;
+    return base + v.replace(/^@/, '');
+  };
+  $$('[data-pub]', el).forEach((b) => {
+    b.onclick = async () => {
+      const plat = b.dataset.pub;
+      const text = $('#tp-pub-text', el).value.trim();
+      if (!text) return toast('اكتب نص الإعلان أولاً', 'err');
+      try { await navigator.clipboard?.writeText(text); } catch { /* ignore */ }
+      const names = { x: 'تويتر X', facebook: 'فيسبوك', instagram: 'إنستغرام', linkedin: 'لينكدإن', whatsapp: 'واتساب', tiktok: 'تيك توك / سناب' };
+      const titleSnip = text.split('\n')[0].slice(0, 80);
+      api('/marketing/publish-log', { method: 'POST', body: { platform: names[plat] || plat, title: titleSnip } }).catch(() => {});
+
+      if (plat === 'x') {
+        window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+      } else if (plat === 'whatsapp') {
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+      } else if (plat === 'facebook') {
+        const fbUrl = social.facebook ? normalizeUrl(social.facebook, 'https://www.facebook.com/') : `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(location.origin)}&quote=${encodeURIComponent(text)}`;
+        window.open(fbUrl, '_blank', 'noopener');
+      } else if (plat === 'linkedin') {
+        window.open(`https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+      } else if (navigator.share) {
+        try { await navigator.share({ title: 'إعلان جنان برو', text }); } catch { /* cancelled */ }
+      } else if (plat === 'instagram') {
+        window.open(normalizeUrl(social.instagram, 'https://www.instagram.com/'), '_blank', 'noopener');
+      } else {
+        window.open(normalizeUrl(social.tiktok || social.snapchat, 'https://www.tiktok.com/@'), '_blank', 'noopener');
+      }
+      toast(`تم نسخ الإعلان وفتح ${names[plat] || plat} وتوثيق النشر في تقييمك ✓`);
+    };
+  });
+  $$('[data-cp-ad]', el).forEach((b) => { b.onclick = () => copyText(adTemplates[Number(b.dataset.cpAd)].text + mePhone); });
   $$('[data-add-t]', el).forEach((b) => {
     b.onclick = async () => {
       try { await api('/tasks', { method: 'POST', body: { title: b.dataset.addT, source: 'idea' } }); toast('أُضيفت الفكرة إلى مهامك اليوم'); } catch (e) { fail(e); }
