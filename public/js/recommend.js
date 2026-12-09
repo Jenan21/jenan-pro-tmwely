@@ -206,6 +206,7 @@ function renderResults(box, res, contactId, contactPhone) {
       </div>
       <div class="row wrap" style="margin-top:14px">
         <button class="btn chrome sm" id="ro-copy">${icon('copy', 'sm')} نسخ ملخص العرض</button>
+        ${eligible.length ? `<button class="btn sm" id="ro-compare-pdf" style="background:rgba(255,255,255,.18);box-shadow:none">${icon('file', 'sm')} بطاقة مقارنة للعميل (PDF / طباعة)</button>` : ''}
         ${contactPhone ? `<a class="btn ok sm" target="_blank" rel="noopener" id="ro-wa" href="${waLink(contactPhone, offerText)}">${icon('wa', 'sm')} إرسال عبر واتساب</a>` : ''}
         ${contactId ? `<button class="btn sm" id="ro-log" style="background:rgba(255,255,255,.15);box-shadow:none">${icon('send', 'sm')} تسجيل كعرض مرسل للعميل</button>` : ''}
       </div>
@@ -269,6 +270,37 @@ function renderResults(box, res, contactId, contactPhone) {
     };
   });
   if ($('#ro-copy', box)) $('#ro-copy', box).onclick = () => copyText(offerText);
+  if ($('#ro-compare-pdf', box)) {
+    $('#ro-compare-pdf', box).onclick = () => {
+      const top = eligible.slice(0, 3);
+      const w = window.open('', '_blank', 'width=880,height=900');
+      if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
+      w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>مقارنة عروض التمويل — جنان برو</title>
+        <style>body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;padding:34px 40px;color:#0f172a;line-height:1.8}
+        .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #071a28;padding-bottom:12px;margin-bottom:22px}
+        table{width:100%;border-collapse:collapse;margin:18px 0;font-size:14px}
+        th{background:#071a28;color:#fff;padding:10px;border:1px solid #cbd5e1;text-align:right}
+        td{padding:10px;border:1px solid #cbd5e1}</style></head>
+        <body>
+          <div class="hdr"><div><h2 style="margin:0;color:#071a28">مقارنة أفضل العروض التمويلية المرشحة</h2><div style="color:#64748b;font-size:13px">للمنشأة: ${esc(res.input.name || 'منشأتكم الكريمة')}</div></div><div style="text-align:left"><b>جنان برو للاستشارات التمويلية</b></div></div>
+          <table>
+            <thead><tr><th>#</th><th>الجهة التمويلية</th><th>المنتج</th><th>الفائدة / الرسوم</th><th>المدة</th><th>القسط التقريبي</th><th>الأهلية</th></tr></thead>
+            <tbody>${top.map((r, i) => `<tr>
+              <td><b>${i + 1}</b></td>
+              <td><b>${esc(r.entity)}</b></td>
+              <td>${esc(r.product)}</td>
+              <td>${esc(r.rateText)}</td>
+              <td>${r.termMonths ? `${r.termMonths} شهراً` : 'حسب التقييم'}</td>
+              <td><b>${r.estimate ? esc(money(r.estimate.monthly)) : 'حسب المبلغ'}</b></td>
+              <td>${r.status === 'eligible' ? 'مؤهل بالكامل ✓' : 'مؤهل بشروط'}</td>
+            </tr>`).join('')}</tbody>
+          </table>
+          <p style="font-size:13px;color:#475569">* الأرقام والأقساط تقريبية وتخضع للتقييم النهائي من الجهة التمويلية بعد استكمال المستندات.</p>
+          <script>window.onload=()=>setTimeout(()=>window.print(),250);</script>
+        </body></html>`);
+      w.document.close();
+    };
+  }
   const logOffer = async () => {
     if (!contactId || !res.id) return;
     try { await api(`/recommendations/${res.id}/offer`, { method: 'POST', body: { contact_id: contactId } }); toast('تم تسجيل إرسال العرض وتحديث حالة العميل'); } catch (e) { fail(e); }

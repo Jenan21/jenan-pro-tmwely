@@ -17,7 +17,11 @@ const ROBOT_SVG = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
 
 export async function renderHome(el) {
   setTitle('المرشد الذكي', state.attendance?.check_in_at ? `حضورك اليوم ${fmtTime(state.attendance.check_in_at)}` : 'جاهز للإنجاز');
-  const [d, dealsData] = await Promise.all([api('/assistant'), api('/deals')]);
+  const [d, dealsData, rankData] = await Promise.all([
+    api('/assistant'),
+    api('/deals'),
+    api('/me/rank').catch(() => null),
+  ]);
   const myDeals = (dealsData.rows || []).filter((x) => x.status === 'pending_accept' || x.status === 'in_progress');
   const urgent = d.alerts.filter((a) => a.level === 'danger' || a.level === 'warn');
   setBadge(urgent.length + myDeals.filter((x) => x.status === 'pending_accept').length);
@@ -75,11 +79,32 @@ export async function renderHome(el) {
         <div class="kpi"><div class="l">مهام منجزة</div><div class="v num">${s.tasksDone}<small> / ${s.tasksTotal}</small></div><div class="bar"><i style="width:${pct(s.tasksDone, s.tasksTotal)}%"></i></div></div>
       </div>
       <div class="row wrap" style="margin-top:14px">
+        <button class="btn ok sm" id="hm-next-leads">🎯 ابدأ جلسة التواصل السريع</button>
+        <button class="btn chrome sm" id="hm-focus-sprint">🔥 جلسة تركيز 25د</button>
         <button class="btn chrome sm" id="hm-ask">${icon('spark', 'sm')} اسأل المرشد (تسويق ومبيعات)</button>
         <button class="btn sm" id="hm-rec" style="background:rgba(47,214,236,.2);border:1px solid rgba(47,214,236,.38);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة لعميل</button>
         <button class="btn sm" id="hm-calc" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('calc', 'sm')} حاسبة التمويل</button>
         <button class="btn sm" id="hm-add" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('plus', 'sm')} إضافة عميل / وسيط</button>
         <button class="btn sm" id="hm-daily" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('calendar', 'sm')} خطة وتقرير اليوم</button>
+      </div>
+      <div id="hm-focus-bar" class="hidden" style="margin-top:12px;background:rgba(255,255,255,.12);padding:10px 14px;border-radius:12px">
+        <div class="spread wrap" style="gap:8px">
+          <div><b>🔥 جلسة تركيز نشطة (تحدي 5 مكالمات)</b> · متبقي: <b class="num" id="hm-focus-tm" style="color:#86efac;font-size:1.05rem">25:00</b></div>
+          <button type="button" class="btn danger sm" id="hm-focus-stop">إيقاف الجلسة</button>
+        </div>
+      </div>
+    </section>` : ''}
+
+    ${rankData ? `<section class="card" style="background:linear-gradient(135deg,rgba(14,165,233,.08),rgba(16,185,129,.08));border:1px solid var(--aqua-200)">
+      <div class="spread wrap" style="gap:10px">
+        <div class="row" style="gap:10px;align-items:center">
+          <span class="badge ok" style="font-size:.9rem;padding:6px 12px">${esc(rankData.tier)}</span>
+          <div>
+            <div style="font-weight:800;color:var(--navy-900)">ترتيبك بين الفريق: المركز #${rankData.rank} من ${rankData.total_emps} · تقييم 15 يوم: ${rankData.score_15d}/100</div>
+            <div class="xs muted">${rankData.points_to_first === 0 ? '🏆 أنت المتصدر حالياً ولك أولوية توزيع المعاملات الجديدة!' : `تحتاج فقط <b>${rankData.points_to_first}</b> نقطة لتتصدر الفريق وتحصل على أولوية توزيع المعاملات!`} · ${esc(rankData.distribution?.label || '')}</div>
+          </div>
+        </div>
+        <button type="button" class="btn ok sm" id="hm-next-leads-2">🎯 ارفع نقاطك الآن</button>
       </div>
     </section>` : ''}
 
@@ -202,6 +227,101 @@ export async function renderHome(el) {
     </div>
   </div>`;
 
+  const openRapidQueue = async () => {
+    try {
+      const { rows } = await api('/next-leads');
+      if (!rows || !rows.length) {
+        toast('لا توجد جهات اتصال متأخرة حالياً — أضف عملاء أو وسطاء جدد!', 'info');
+        return;
+      }
+      let idx = 0;
+      sheet({
+        title: `🎯 جلسة التواصل السريع (${rows.length} أولويات الآن)`,
+        wide: true,
+        body: '<div id="rq-body" class="stack" style="gap:12px"></div>',
+        onMount: (sEl, close) => {
+          const paintLead = () => {
+            const c = rows[idx];
+            if (!c) { close(); renderHome(el); return; }
+            const box = $('#rq-body', sEl);
+            box.innerHTML = `
+              <div class="spread">
+                <span class="badge aqua">الأولوية ${idx + 1} من ${rows.length}</span>
+                <span class="badge danger">${esc(c.reason)}</span>
+              </div>
+              <div class="card flat stack" style="gap:6px;background:var(--aqua-50)">
+                <div style="font-size:1.1rem;font-weight:800;color:var(--navy-900)">${esc(c.company || c.name)} ${c.type === 'broker' ? '<span class="badge navy">وسيط</span>' : ''}</div>
+                <div class="small muted">${c.company && c.name ? `المسؤول: ${esc(c.name)} · ` : ''}الجوال: <b class="ltr">${esc(c.phone || 'غير مسجل')}</b></div>
+              </div>
+              <div class="field">
+                <label>💬 رسالة واتساب الذكية الجاهزة (يمكنك تعديلها قبل الإرسال)</label>
+                <textarea class="input small" id="rq-wa-txt" rows="3" style="line-height:1.7">${esc(c.suggested_wa)}</textarea>
+              </div>
+              <div class="row wrap" style="gap:8px">
+                ${c.phone ? `<a class="btn chrome grow" href="${telLink(c.phone)}">${icon('phone', 'sm')} اتصال الآن</a>` : ''}
+                ${c.phone ? `<button type="button" class="btn ok grow" id="rq-send-wa">${icon('wa', 'sm')} إرسال عبر واتساب</button>` : ''}
+                <button type="button" class="btn grow" id="rq-log">${icon('check', 'sm')} توثيق الاتصال (مع الصورة)</button>
+                <button type="button" class="btn outline" id="rq-next">⏭️ التالي</button>
+              </div>`;
+            if ($('#rq-send-wa', box)) {
+              $('#rq-send-wa', box).onclick = () => {
+                window.open(waLink(c.phone, $('#rq-wa-txt', box).value), '_blank', 'noopener');
+              };
+            }
+            $('#rq-log', box).onclick = () => {
+              openLogSheet(c, () => {
+                toast('تم توثيق التواصل ✓ — ننتقل للعميل التالي!');
+                idx++;
+                if (idx >= rows.length) { close(); renderHome(el); }
+                else paintLead();
+              });
+            };
+            $('#rq-next', box).onclick = () => {
+              idx = (idx + 1) % rows.length;
+              paintLead();
+            };
+          };
+          paintLead();
+        },
+      });
+    } catch (err) { fail(err); }
+  };
+
+  if ($('#hm-next-leads', el)) $('#hm-next-leads', el).onclick = openRapidQueue;
+  if ($('#hm-next-leads-2', el)) $('#hm-next-leads-2', el).onclick = openRapidQueue;
+  if ($('#hm-focus-sprint', el)) {
+    let focusIv = null;
+    $('#hm-focus-sprint', el).onclick = () => {
+      const bar = $('#hm-focus-bar', el);
+      const tm = $('#hm-focus-tm', el);
+      if (focusIv) clearInterval(focusIv);
+      let secs = 25 * 60;
+      bar.classList.remove('hidden');
+      const tick = () => {
+        if (!document.body.contains(tm)) { clearInterval(focusIv); return; }
+        const m = String(Math.floor(secs / 60)).padStart(2, '0');
+        const s2 = String(secs % 60).padStart(2, '0');
+        tm.textContent = `${m}:${s2}`;
+        if (secs <= 0) {
+          clearInterval(focusIv);
+          bar.classList.add('hidden');
+          toast('🎉 كفو! أنهيت جلسة التركيز 25 دقيقة بنجاح — استراحة 5 دقائق ثم جولة جديدة!');
+          return;
+        }
+        secs--;
+      };
+      tick();
+      focusIv = setInterval(tick, 1000);
+      toast('🔥 بدأت جلسة تركيز 25 دقيقة — انطلق في 5 مكالمات مركزة!');
+    };
+    if ($('#hm-focus-stop', el)) {
+      $('#hm-focus-stop', el).onclick = () => {
+        if (focusIv) clearInterval(focusIv);
+        $('#hm-focus-bar', el)?.classList.add('hidden');
+        toast('تم إيقاف جلسة التركيز');
+      };
+    }
+  }
   if ($('#hm-ask', el)) $('#hm-ask', el).onclick = () => openAskMentorSheet(d.coachTopics || []);
   $('#hm-rec', el).onclick = () => go('#/recommend');
   $('#hm-calc', el).onclick = () => go('#/calculator');

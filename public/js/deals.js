@@ -689,6 +689,7 @@ export async function renderDealDetail(el, id) {
       <div class="row wrap" style="margin-top:14px">
         ${d.phone && d.phone !== '—' ? `<a class="btn chrome sm" href="${telLink(d.phone)}">${icon('phone', 'sm')} اتصال</a>` : ''}
         ${d.phone && d.phone !== '—' ? `<a class="btn ok sm" target="_blank" rel="noopener" href="${waLink(d.phone)}">${icon('wa', 'sm')} واتساب</a>` : ''}
+        ${d.phone && d.phone !== '—' ? `<button type="button" class="btn chrome sm" id="dd-smart-wa">${icon('spark', 'sm')} رسائل واتساب جاهزة</button>` : ''}
         ${d.contact_id ? `<a class="btn sm" href="#/recommend/${d.contact_id}" style="background:rgba(255,255,255,.15);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة</a>` : ''}
         ${!isAdmin && d.status === 'pending_accept' ? `<button class="btn ok sm" id="dd-accept">${icon('check', 'sm')} تم الاستلام (ابدأ العد 10 أيام)</button>` : ''}
         ${d.status === 'in_progress' ? `<button class="btn ok sm" id="dd-complete">${icon('shield', 'sm')} مراجعة ورفع الطلب (المراجع الذكي)</button>` : ''}
@@ -932,6 +933,51 @@ export async function renderDealDetail(el, id) {
     if (!missing.length) return toast('جميع المستندات مكتملة 🎉');
     copyText(`المستندات المطلوبة لاستكمال طلب التمويل:\n` + missing.map((x, i) => `${i + 1}. ${x}`).join('\n'));
   };
+  if ($('#dd-smart-wa', el)) {
+    $('#dd-smart-wa', el).onclick = () => {
+      const missing = currentDocsList().filter((x) => !checkedDocs.has(x));
+      const est = d.company || d.client_name || 'منشأتكم';
+      const cname = d.client_name || 'الكريم';
+      const scripts = [
+        {
+          title: '👋 ترحيب وتأكيد استلام الطلب',
+          body: `السلام عليكم أستاذ ${cname}، معك ${state.me.full_name} من شركة جنان برو للاستشارات التمويلية.\nتم استلام طلب التمويل الخاص بـ «${est}» وبدأنا فوراً بدراسة الأهلية لترشيح أفضل جهة تمويلية لكم.`,
+        },
+        {
+          title: `📎 طلب المستندات الناقصة (${missing.length})`,
+          body: missing.length
+            ? `السلام عليكم أستاذ ${cname}، لاستكمال رفع ملف تمويل «${est}» نرجو تزويدنا بالمستندات التالية:\n${missing.map((x, i) => `${i + 1}. ${x}`).join('\n')}\nبمجرد وصولها نرفع الطلب فوراً بإذن الله.`
+            : `السلام عليكم أستاذ ${cname}، نود إفادتكم بأن جميع مستندات ملف «${est}» مكتملة وجاهزة للرفع للجهة التمويلية.`,
+        },
+        {
+          title: '🔄 متابعة سريعة بعد إرسال العرض',
+          body: `السلام عليكم أستاذ ${cname}، حبيت أتابع معك بخصوص عرض التمويل لـ «${est}» — هل عندك أي استفسار أو نعتمد ونبدأ إجراءات الرفع اليوم؟`,
+        },
+        {
+          title: '✅ تبشير برفع الطلب للجهة',
+          body: `السلام عليكم أستاذ ${cname}، نبشّركم بأنه تم رفع ملف التمويل الخاص بـ «${est}» إلى الجهة التمويلية بنجاح، وسنتابع معهم أولاً بأول ونوافيكم فور صدور الموافقة.`,
+        },
+      ];
+      sheet({
+        title: `💬 رسائل واتساب الذكية — ${esc(est)}`,
+        body: `<div class="stack" style="gap:10px">
+          ${scripts.map((sc, i) => `
+            <div class="card flat stack" style="gap:6px;background:var(--aqua-50)">
+              <div class="spread"><b>${esc(sc.title)}</b>
+                <div class="row" style="gap:6px">
+                  <button type="button" class="btn outline sm" data-sw-copy="${i}">${icon('copy', 'sm')} نسخ</button>
+                  <a class="btn ok sm" target="_blank" rel="noopener" href="${waLink(d.phone, sc.body)}">${icon('wa', 'sm')} إرسال</a>
+                </div>
+              </div>
+              <div class="xs muted" style="white-space:pre-wrap;line-height:1.7">${esc(sc.body)}</div>
+            </div>`).join('')}
+        </div>`,
+        onMount: (sEl) => {
+          $$('[data-sw-copy]', sEl).forEach((b) => { b.onclick = () => copyText(scripts[Number(b.dataset.swCopy)].body); });
+        },
+      });
+    };
+  }
   paintDocs();
 
   $('#dd-form', el).onsubmit = async (e) => {

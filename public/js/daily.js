@@ -60,7 +60,10 @@ export async function renderDaily(el) {
     <section class="card">
       <div class="card-h">
         <h2>${icon('file')} التقرير اليومي — ماذا فعلت وماذا ستفعل؟</h2>
-        ${rep ? '<span class="badge ok">تم الحفظ</span>' : '<span class="badge warn">لم يُكتب بعد</span>'}
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn outline sm" id="dy-auto-draft">${icon('spark', 'sm')} تعبئة تلقائية من إنجازات اليوم</button>
+          ${rep ? '<span class="badge ok">تم الحفظ</span>' : '<span class="badge warn">لم يُكتب بعد</span>'}
+        </div>
       </div>
 
       <div class="kpis" style="margin-bottom:14px">
@@ -173,6 +176,17 @@ export async function renderDaily(el) {
   $$('[data-del-tk]', el).forEach((b) => {
     b.onclick = async () => { try { await api(`/tasks/${b.dataset.delTk}`, { method: 'DELETE' }); renderDaily(el); } catch (err) { fail(err); } };
   });
+  if ($('#dy-auto-draft', el)) {
+    $('#dy-auto-draft', el).onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        const dr = await api('/daily/auto-draft');
+        if (dr.done_text) $('#dy-done', el).value = dr.done_text;
+        if (dr.plan_text) $('#dy-plan', el).value = dr.plan_text;
+        toast('تمت تعبئة التقرير اليومي وخطة الغد تلقائياً من إنجازاتك ✓');
+      } catch (err) { fail(err); } finally { btn.disabled = false; }
+    };
+  }
   $('#dy-rep-form', el).onsubmit = async (e) => {
     e.preventDefault();
     try {

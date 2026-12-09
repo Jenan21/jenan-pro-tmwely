@@ -713,6 +713,109 @@ app.get('/api/reports/mine', auth, (req, res) => {
   res.json({ rows: q.all('SELECT * FROM reports WHERE user_id = ? ORDER BY date DESC LIMIT 30', req.user.id) });
 });
 
+// ---------- محرك التعبئة التلقائية للتقرير اليومي ----------
+app.get('/api/daily/auto-draft', auth, wrap((req, res) => {
+  const d = today();
+  const s = getSettings();
+  const from = A.dayStartIso(d, s.timezone);
+  const st = A.dayStats(req.user.id, d, s);
+  const log = q.all(`SELECT i.type, i.outcome, c.name, c.company, c.type AS ctype FROM interactions i JOIN contacts c ON c.id = i.contact_id WHERE i.user_id = ? AND i.created_at >= ? ORDER BY i.created_at`, req.user.id, from);
+  const newCons = q.all('SELECT name, company, type FROM contacts WHERE owner_id = ? AND created_at >= ?', req.user.id, from);
+  const doneTasks = q.all('SELECT title FROM tasks WHERE user_id = ? AND date = ? AND done = 1', req.user.id, d);
+  const completedToday = q.all("SELECT company, client_name FROM deals WHERE assigned_to = ? AND status = 'completed' AND completed_at >= ?", req.user.id, from);
+  const acceptedToday = q.all('SELECT company, client_name FROM deals WHERE assigned_to = ? AND accepted_at >= ?', req.user.id, from);
+
+  const doneLines = [];
+  doneLines.push(`• إجمالي التواصل اليوم: ${st.touches} تواصل (مكالمات: ${st.calls} · عروض تمويل: ${st.offers}).`);
+  if (newCons.length) doneLines.push(`• إضافة (${newCons.length}) منشأة/جهة جديدة: ${newCons.slice(0, 5).map((c) => c.company || c.name).join('، ')}.`);
+  if (acceptedToday.length) doneLines.push(`• استلام (${acceptedToday.length}) معاملة جديدة: ${acceptedToday.slice(0, 4).map((x) => x.company || x.client_name).join('، ')}.`);
+  if (completedToday.length) doneLines.push(`• إكمال وتقديم (${completedToday.length}) معاملة للجهة التمويلية: ${completedToday.map((x) => x.company || x.client_name).join('، ')}.`);
+  if (doneTasks.length) doneLines.push(`• المهام المنجزة (${doneTasks.length}): ${doneTasks.slice(0, 5).map((t) => t.title).join(' | ')}.`);
+  if (log.length) {
+    const names = [...new Set(log.map((x) => x.company || x.name))].slice(0, 6);
+    doneLines.push(`• أبرز العملاء والوسطاء الذين تم التواصل معهم: ${names.join('، ')}.`);
+  }
+
+  const planLines = [];
+  const openDeals = q.all("SELECT company, client_name, status FROM deals WHERE assigned_to = ? AND status IN ('pending_accept','in_progress') ORDER BY deadline_at ASC LIMIT 4", req.user.id);
+  for (const dl of openDeals) {
+    planLines.push(`متابعة واستكمال معاملة ${dl.company || dl.client_name}`);
+  }
+  const staleBrokers = q.all("SELECT name, company FROM contacts WHERE owner_id = ? AND type = 'broker' AND archived = 0 ORDER BY COALESCE(last_contact_at, '1970-01-01') ASC LIMIT 2", req.user.id);
+  for (const b of staleBrokers) {
+    planLines.push(`التواصل مع الوسيط ${b.name}${b.company ? ` (${b.company})` : ''} لمتابعة المنشآت الجديدة`);
+  }
+  planLines.push(`تحقيق تارجت التواصل اليومي (${s.daily_call_target || 15} تواصل) ونشر إعلان تمويلي`);
+
+  res.json({ done_text: doneLines.join('\n'), plan_text: planLines.join('\n') });
+}));
+
+// ---------- محرك "العميل التالي فوراً" (قائمة التواصل السريع حسب الأولوية) ----------
+app.get('/api/next-leads', auth, wrap((req, res) => {
+  const s = getSettings();
+  const tz = s.timezone || 'Asia/Riyadh';
+  const d = today();
+  const bDays = Number(s.broker_followup_days) || 3;
+  const cDays = Number(s.client_followup_days) || 2;
+  const oDays = Number(s.offer_followup_days) || 2;
+  const rows = q.all("SELECT * FROM contacts WHERE owner_id = ? AND archived = 0 AND status NOT IN ('funded','rejected','lost','inactive') ORDER BY COALESCE(last_contact_at, created_at) ASC LIMIT 60", req.user.id);
+  const scored = rows.map((c) => {
+    const gap = A.daysBetween(c.last_contact_at || c.created_at, tz);
+    let priority = 50;
+    let reason = `آخر تواصل منذ ${gap} يوم`;
+    let script = `السلام عليكم أستاذ ${c.name}، معك ${req.user.full_name} من جنان برو للحلول التمويلية، حبيت أتابع معك بخصوص تمويل ${c.company || 'منشأتكم'} — متى يناسبك نتواصل لدقائق؟`;
+    if (c.type === 'broker' && gap >= bDays) {
+      priority = 100 + gap;
+      reason = `وسيط لم يُتواصل معه منذ ${gap} أيام ⚠️`;
+      script = `السلام عليكم أستاذ ${c.name}، بشرني عنك؟ معك ${req.user.full_name} من جنان برو، حبيت أطمّن عليك وأذكرك إن عندنا عروض تمويل سريعة للمنشآت (نقاط بيع وإقرارات) — إذا عندك منشأة جاهزة أرسلها لي ونخدمها فوراً.`;
+    } else if (c.status === 'offer_sent' && gap >= oDays) {
+      priority = 90 + gap;
+      reason = `تم إرسال عرض منذ ${gap} أيام ولم يُتابع`;
+      script = `السلام عليكم أستاذ ${c.name}، معك ${req.user.full_name} من جنان برو، بخصوص عرض التمويل المرسل لـ ${c.company || 'منشأتكم'} — هل عندك أي استفسار أو نبدأ برفع الطلب اليوم؟`;
+    } else if (c.next_followup && c.next_followup <= d) {
+      priority = 85;
+      reason = `موعد متابعة مستحق (${c.next_followup})`;
+    } else if (!c.last_contact_at) {
+      priority = 80;
+      reason = 'عميل جديد لم يُتواصل معه بعد';
+      script = `السلام عليكم أستاذ ${c.name}، معك ${req.user.full_name} من شركة جنان برو للاستشارات التمويلية، يسعدنا دراسة أهلية ${c.company || 'منشأتكم'} وترشيح أفضل جهة تمويلية بأقل فائدة ممكنة.`;
+    } else if (gap >= cDays) {
+      priority = 65 + gap;
+      reason = `عميل متأخر عن المتابعة (${gap} أيام)`;
+    }
+    return {
+      id: c.id, name: c.name, company: c.company, phone: c.phone, type: c.type, status: c.status,
+      days_since: gap, priority, reason, suggested_wa: script,
+    };
+  }).sort((a, b) => b.priority - a.priority).slice(0, 15);
+  res.json({ rows: scored });
+}));
+
+// ---------- محرك التحفيز ومستوى الأداء وترتيب الموظف (أولوية الـ 15 يوماً) ----------
+app.get('/api/me/rank', auth, wrap((req, res) => {
+  const s = getSettings();
+  const emps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND active = 1 AND approval_status = 'approved'");
+  const board = emps.map((e) => ({ id: e.id, score: A.computeComprehensiveScore(e.id, 15, s).totalScore }))
+    .sort((a, b) => b.score - a.score);
+  const myComp = A.computeComprehensiveScore(req.user.id, 15, s);
+  const myIdx = board.findIndex((x) => x.id === req.user.id);
+  const rank = myIdx >= 0 ? myIdx + 1 : 1;
+  const topScore = board[0]?.score || myComp.totalScore;
+  const tier = myComp.totalScore >= 85 ? '💎 نجم الفريق'
+    : myComp.totalScore >= 70 ? '🥇 مستوى ذهبي'
+      : myComp.totalScore >= 50 ? '🥈 مستوى فضي'
+        : '🥉 مستوى برونزي';
+  res.json({
+    score_15d: myComp.totalScore,
+    grade_15d: myComp.grade,
+    tier,
+    rank,
+    total_emps: Math.max(1, board.length),
+    points_to_first: Math.max(0, topScore - myComp.totalScore),
+    distribution: Deals.getDistributionStatus(),
+  });
+}));
+
 // ---------- المرشد ----------
 app.get('/api/assistant', auth, wrap((req, res) => {
   const s = getSettings();
