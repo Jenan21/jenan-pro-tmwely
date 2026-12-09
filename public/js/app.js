@@ -702,7 +702,7 @@ export async function logout() {
 }
 
 // ---------- التعاميم الفورية للموظف ----------
-let sse = null, annPoll = null;
+let sse = null, annPoll = null, liveRefreshTimer = null, liveOnlineHandler = null;
 const annQueue = [];
 const annSeen = new Set();
 let annShowing = false;
@@ -711,7 +711,9 @@ let annVisHandler = null;
 function stopAnnouncements() {
   if (sse) { try { sse.close(); } catch { /* ignore */ } sse = null; }
   if (annPoll) { clearInterval(annPoll); annPoll = null; }
+  if (liveRefreshTimer) { clearInterval(liveRefreshTimer); liveRefreshTimer = null; }
   if (annVisHandler) { document.removeEventListener('visibilitychange', annVisHandler); annVisHandler = null; }
+  if (liveOnlineHandler) { window.removeEventListener('online', liveOnlineHandler); liveOnlineHandler = null; }
   annQueue.length = 0; annSeen.clear(); annShowing = false;
   document.getElementById('ann-overlay')?.remove();
 }
@@ -930,7 +932,7 @@ function renderShell() {
           <span class="ts-ic" aria-hidden="true">🔍</span>
           <input class="ts-inp" id="top-search-in" type="search" placeholder="بحث في المعاملات، الموظفين، والمنشآت…">
         </form>
-        <div class="top-secure" title="اتصال آمن ومشفّر">🔒 النظام آمن ومتصل</div>
+        <button type="button" class="top-secure" id="top-live-sync" title="تحديث تلقائي دوري كل 30 ثانية — اضغط للتحديث الفوري الآن" style="cursor:pointer;border:0">🔄 <span id="top-sync-txt">محدّث الآن</span></button>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
         <button type="button" class="theme-btn" id="top-cmd" title="محرك الأوامر والوصول السريع (Ctrl+K)">⚡</button>
         <button type="button" class="theme-btn" id="top-bell" title="مركز الإشعارات والتعاميم" style="position:relative">
@@ -1247,6 +1249,48 @@ function renderShell() {
   }
   window.onhashchange = route;
   if (!isAdmin) startAnnouncements();
+
+  // محرك التحديث الدوري الذكي للبيانات (كل 30 ثانية + فور العودة للصفحة أو الاتصال) دون إزعاج أثناء الكتابة
+  const LIVE_VIEWS = new Set(['#/admin', '#/admin/deals', '#/admin/users', '#/admin/establishments', '#/admin/attendance', '#/admin/activity', '#/admin/announcements', '#/home', '#/deals', '#/announcements']);
+  const stampSync = () => {
+    const el = document.getElementById('top-sync-txt');
+    if (el) el.textContent = `محدّث ${fmtTime(new Date().toISOString())}`;
+  };
+  const hasUnsavedInput = () => {
+    const ae = document.activeElement;
+    if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return true;
+    const view = document.getElementById('view');
+    if (!view) return false;
+    for (const f of view.querySelectorAll('form textarea, form input[type="text"], form input[type="tel"], form input[type="number"]')) {
+      if (f.id && ['dl-search', 'md-search', 'us-search', 'top-search-in'].includes(f.id)) continue;
+      if (f.value && f.value.trim().length > 0 && !f.readOnly && f.defaultValue !== f.value) return true;
+    }
+    return false;
+  };
+  const runLiveRefresh = async (manual = false) => {
+    if (!state.me || document.visibilityState !== 'visible') return;
+    await refreshNavBadges();
+    if (!isAdmin) checkUnreadAnnouncements();
+    const curHash = (location.hash || (isAdmin ? '#/admin' : '#/home')).split('?')[0];
+    if (!manual) {
+      if (document.querySelector('.overlay') || hasUnsavedInput() || !LIVE_VIEWS.has(curHash)) {
+        stampSync();
+        return;
+      }
+    }
+    const y = window.scrollY;
+    await route(true);
+    window.scrollTo(0, y);
+    stampSync();
+    if (manual) toast('تم تحديث جميع البيانات والمؤشرات الآن ✓');
+  };
+  if ($('#top-live-sync')) $('#top-live-sync').onclick = () => runLiveRefresh(true);
+  if (liveRefreshTimer) clearInterval(liveRefreshTimer);
+  liveRefreshTimer = setInterval(() => runLiveRefresh(false), 30000);
+  liveOnlineHandler = () => runLiveRefresh(false);
+  window.addEventListener('online', liveOnlineHandler);
+  stampSync();
+
   refreshNavBadges();
   if (!location.hash || location.hash === '#/' || (isAdmin && location.hash === '#/home')) location.hash = isAdmin ? '#/admin' : '#/home';
   else route();
@@ -1277,7 +1321,7 @@ export async function refreshNavBadges() {
 }
 
 let routeSeq = 0;
-async function route() {
+async function route(silent = false) {
   if (!state.me) return;
   const view = document.getElementById('view');
   if (!view) return;
@@ -1297,8 +1341,10 @@ async function route() {
       || (h === '#/more' && /^#\/admin\/(establishments|attendance|announcements|reports|activity|settings)/.test(hash)));
   });
   const seq = ++routeSeq;
-  view.innerHTML = loading();
-  window.scrollTo(0, 0);
+  if (!silent) {
+    view.innerHTML = loading();
+    window.scrollTo(0, 0);
+  }
   try {
     let mod, fn, arg;
     switch (parts[0]) {
