@@ -753,6 +753,88 @@ function findMentionedEmployee(qNorm, history = []) {
   return null;
 }
 
+/** محرك تقييم الوسيط من جميع الجوانب (التواصل، فاعلية طلباته، استكمالها ونجاحها، والنشاط الحديث) */
+function computeBrokerScore(brokerId, s = getSettings()) {
+  const tz = s.timezone || 'Asia/Riyadh';
+  const b = q.get('SELECT * FROM contacts WHERE id = ?', Number(brokerId));
+  if (!b) return null;
+  const bDays = Number(s.broker_followup_days) || 3;
+  const daysSinceContact = b.last_contact_at ? daysBetween(b.last_contact_at, tz) : daysBetween(b.created_at, tz);
+  const interactionsCount = q.get('SELECT COUNT(*) n FROM interactions WHERE contact_id = ?', b.id).n;
+  const since30 = new Date(Date.now() - 30 * 86400000).toISOString();
+
+  // 1. انتظام التواصل والتفاعل مع الوسيط (25 نقطة)
+  const commBase = Math.min(15, interactionsCount * 3);
+  const recencyBonus = !b.last_contact_at ? 0 : daysSinceContact <= bDays ? 10 : daysSinceContact <= bDays * 2 ? 6 : 2;
+  const commScore = Math.max(0, Math.min(25, commBase + recencyBonus));
+
+  // الطلبات المحوّلة من هذا الوسيط
+  const referred = q.all('SELECT id, name, company, status, incomplete_reason, created_at FROM contacts WHERE broker_id = ? AND archived = 0', b.id);
+  const referredTotal = referred.length;
+  const recentReferred30d = referred.filter((r) => r.created_at >= since30).length;
+
+  let successful = 0, rejected = 0, incomplete = 0, inProgress = 0;
+  for (const r of referred) {
+    const linkedDeal = q.get('SELECT status, details_json FROM deals WHERE contact_id = ? ORDER BY id DESC LIMIT 1', r.id);
+    if (r.status === 'funded' || r.status === 'submitted' || linkedDeal?.status === 'completed') {
+      successful++;
+    } else if (r.status === 'rejected' || r.status === 'lost') {
+      rejected++;
+    } else {
+      inProgress++;
+    }
+    if (r.incomplete_reason && String(r.incomplete_reason).trim()) incomplete++;
+  }
+
+  // 2. حجم وفاعلية الطلبات المحوّلة منه (25 نقطة)
+  const volumeScore = Math.min(25, referredTotal * 5);
+
+  // 3. نسبة استكمال ونجاح الطلبات (35 نقطة)
+  const completionRate = referredTotal > 0 ? Math.round((successful / referredTotal) * 100) : 0;
+  let completionScore = 0;
+  if (referredTotal > 0) {
+    const baseRateScore = Math.round((completionRate / 100) * 30) + Math.min(5, successful * 2);
+    const penalty = rejected * 3 + incomplete * 2;
+    completionScore = Math.max(0, Math.min(35, baseRateScore - penalty));
+  }
+
+  // 4. النشاط الحديث خلال آخر 30 يوماً (15 نقطة)
+  const recentScore = Math.min(15, recentReferred30d * 5 + (b.last_contact_at && daysSinceContact <= 7 ? 5 : 0));
+
+  const score = Math.max(0, Math.min(100, commScore + volumeScore + completionScore + recentScore));
+  const grade = score >= 80 ? 'وسيط مميز ⭐' : score >= 60 ? 'وسيط فعال ✓' : score >= 40 ? 'وسيط متوسط' : 'وسيط ضعيف / خامل';
+  const tone = score >= 80 ? 'ok' : score >= 60 ? 'aqua' : score >= 40 ? 'warn' : 'danger';
+
+  const summary = referredTotal === 0
+    ? (b.last_contact_at ? `لم يحِل أي منشآت بعد (آخر تواصل منذ ${daysText(daysSinceContact)}) — حفّزه بطلب أول منشأة هذا الأسبوع.` : 'وسيط جديد لم يُتواصل معه بعد — ابدأ أول اتصال لتفعيله.')
+    : `أحال ${referredTotal} طلبات (ناجحة/مكتملة: ${successful} · قيد العمل: ${inProgress} · مرفوضة: ${rejected} · ناقصة: ${incomplete}) بنسبة استكمال ${completionRate}%.`;
+
+  return {
+    id: b.id,
+    name: b.name,
+    company: b.company,
+    score,
+    grade,
+    tone,
+    referredTotal,
+    successful,
+    inProgress,
+    rejected,
+    incomplete,
+    completionRate,
+    interactionsCount,
+    daysSinceContact,
+    recentReferred30d,
+    summary,
+    breakdown: [
+      { label: 'انتظام التواصل والتفاعل', got: commScore, max: 25, detail: `${interactionsCount} تواصل · آخر تواصل ${b.last_contact_at ? `منذ ${daysText(daysSinceContact)}` : 'لا يوجد'}` },
+      { label: 'حجم وفاعلية الطلبات المحوّلة', got: volumeScore, max: 25, detail: `${referredTotal} طلب محوّل` },
+      { label: 'استكمال ونجاح الطلبات', got: completionScore, max: 35, detail: `مكتملة ${successful} · مرفوضة ${rejected} · ناقصة ${incomplete} (${completionRate}%)` },
+      { label: 'النشاط الحديث (آخر 30 يوماً)', got: recentScore, max: 15, detail: `${recentReferred30d} طلبات جديدة هذا الشهر` },
+    ],
+  };
+}
+
 /** تقييم شامل لأداء الموظف من جميع الجوانب خلال آخر N يوماً (افتراضياً 15 يوماً) */
 function computeComprehensiveScore(userId, days = 15, s = getSettings()) {
   const tz = s.timezone || 'Asia/Riyadh';
@@ -1218,6 +1300,24 @@ function askMentor(question = '', userId, s = getSettings(), opts = {}) {
     return { matched: true, title: 'متابعة تارجت اليوم', advice, steps: ['اكتب «أعطني مهام اليوم» لأجهز لك قائمة مهام فورية في صفحتك اليومية.'], script: '' };
   }
 
+  if (/(تقييم الوسطا|افضل وسيط|اداء الوسطا|ترتيب الوسطا)/.test(qNorm)) {
+    const brokers = isAdmin
+      ? q.all("SELECT id, name, company FROM contacts WHERE type = 'broker' AND archived = 0 LIMIT 40")
+      : q.all("SELECT id, name, company FROM contacts WHERE owner_id = ? AND type = 'broker' AND archived = 0 LIMIT 40", userId);
+    if (!brokers.length) {
+      return { matched: true, title: 'تقييم الوسطاء', advice: 'لا يوجد وسطاء مسجلون حالياً لتقييمهم.', steps: ['أضف الوسطاء في قسم «المنشآت والعملاء ← وسطائي» ليتم تقييم أدائهم تلقائياً.'], script: '' };
+    }
+    const ranked = brokers.map((b) => computeBrokerScore(b.id, s)).filter(Boolean).sort((a, b) => b.score - a.score);
+    const lines = ranked.slice(0, 8).map((r, i) => `${i + 1}. ${r.name}${r.company ? ` (${r.company})` : ''} — ${r.score}/100 (${r.grade}) · طلباته: ${r.referredTotal} (مكتملة: ${r.successful} · مرفوضة: ${r.rejected} · ناقصة: ${r.incomplete} · استكمال ${r.completionRate}%)`);
+    return {
+      matched: true,
+      title: `تقييم الوسطاء (${ranked.length})`,
+      advice: `ترتيب وتقييم الوسطاء حسب التواصل وفاعلية واستكمال الطلبات:\n\n${lines.join('\n')}`,
+      steps: [`الأقوى أداءً: ${ranked[0].name} (${ranked[0].score}/100) — ركّز على تقوية العلاقة معه.`],
+      script: '',
+    };
+  }
+
   if (!isAdmin && /(وسيط|وسطا|الوسطاء)/.test(qNorm)) {
     const brokers = q.all("SELECT id, name, company, phone, last_contact_at, created_at FROM contacts WHERE owner_id = ? AND type = 'broker' AND archived = 0 ORDER BY COALESCE(last_contact_at, '1970-01-01') ASC LIMIT 8", userId);
     if (!brokers.length) {
@@ -1502,7 +1602,7 @@ function computeAdminBriefing(s = getSettings()) {
 }
 
 module.exports = {
-  computeAlerts, dayStats, computeEvaluation, computeComprehensiveScore, generateDailyTasks, computeRobotBriefing, computeAdminBriefing,
+  computeAlerts, dayStats, computeEvaluation, computeComprehensiveScore, computeBrokerScore, generateDailyTasks, computeRobotBriefing, computeAdminBriefing,
   askMentor, normAr, findMentionedEmployee, COACH_QA, getDealMissingDocs, tipOfDay, ideaOfDay, TIPS, IDEAS, AD_TEMPLATES,
   tzDate, tzHour, addDays, dayStartIso, daysBetween,
 };

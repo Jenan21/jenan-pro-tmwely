@@ -91,6 +91,7 @@ export async function renderContacts(el, initialType) {
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <strong style="font-size:.96rem">${esc(displayTitle)}</strong>
             ${statusBadge(c.type, c.status)}
+            ${c.type === 'broker' && c.broker_eval ? `<span class="badge ${c.broker_eval.tone}">تقييم: ${c.broker_eval.score}/100 · ${esc(c.broker_eval.grade)}</span>` : ''}
             ${currentFilter === 'all' ? `<span class="badge">${TYPES[c.type] || ''}</span>` : ''}
           </div>
           <div class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
@@ -247,6 +248,27 @@ export async function renderContactPage(el, id) {
         ${c.next_followup ? `<span>موعد المتابعة القادم: <b style="color:var(--aqua-700)">${fmtDate(c.next_followup)}</b></span>` : ''}
       </div>
     </section>
+
+    ${c.type === 'broker' && d.broker_eval ? `<section class="card stack" style="gap:12px">
+      <div class="card-h">
+        <h3>${icon('star')} تقييم أداء الوسيط (التواصل · فاعلية الطلبات · الاستكمال)</h3>
+        <span class="badge ${d.broker_eval.tone}" style="font-size:.86rem">${esc(d.broker_eval.grade)} · ${d.broker_eval.score}/100</span>
+      </div>
+      <p class="small" style="color:var(--ink-2)">${esc(d.broker_eval.summary)}</p>
+      <div class="kpis">
+        <div class="kpi" style="background:var(--silver-50)"><div class="l">إجمالي طلباته</div><div class="v num">${d.broker_eval.referredTotal}</div></div>
+        <div class="kpi" style="background:var(--silver-50)"><div class="l">ناجحة / مكتملة</div><div class="v num" style="color:var(--ok)">${d.broker_eval.successful}</div></div>
+        <div class="kpi" style="background:var(--silver-50)"><div class="l">مرفوضة / ناقصة</div><div class="v num" style="color:var(--danger)">${d.broker_eval.rejected} / ${d.broker_eval.incomplete}</div></div>
+        <div class="kpi" style="background:var(--silver-50)"><div class="l">نسبة الاستكمال</div><div class="v num" style="color:var(--aqua-700)">${d.broker_eval.completionRate}%</div></div>
+      </div>
+      <div class="grid two" style="gap:10px">
+        ${(d.broker_eval.breakdown || []).map((b) => `
+          <div class="eval-row">
+            <div class="spread"><span>${esc(b.label)}</span><b class="num">${b.got}/${b.max} <small class="muted">(${esc(b.detail)})</small></b></div>
+            <div class="bar"><i style="width:${Math.min(100, Math.round((b.got / (b.max || 1)) * 100))}%"></i></div>
+          </div>`).join('')}
+      </div>
+    </section>` : ''}
 
     ${d.referred?.length ? `<section class="card">
       <div class="card-h"><h3>${icon('users')} عملاء أحالهم هذا الوسيط (${d.referred.length})</h3></div>

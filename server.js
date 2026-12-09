@@ -362,8 +362,12 @@ app.get('/api/contacts', auth, wrap((req, res) => {
   if (CONTACT_TYPES.includes(req.query.type)) { where.push('c.type = ?'); params.push(req.query.type); }
   if (req.query.q) { where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.company LIKE ?)'); const l = `%${req.query.q}%`; params.push(l, l, l); }
   const rows = q.all(`${CONTACT_SELECT} WHERE ${where.join(' AND ')} ORDER BY COALESCE(c.last_contact_at, c.created_at) ASC LIMIT 1000`, ...params);
-  const tz = getSettings().timezone;
-  for (const r of rows) r.days_since = A.daysBetween(r.last_contact_at || r.created_at, tz);
+  const s = getSettings();
+  const tz = s.timezone;
+  for (const r of rows) {
+    r.days_since = A.daysBetween(r.last_contact_at || r.created_at, tz);
+    if (r.type === 'broker') r.broker_eval = A.computeBrokerScore(r.id, s);
+  }
   res.json({ rows });
 }));
 function contactPayload(b) {
@@ -471,7 +475,8 @@ app.get('/api/contacts/:id', auth, wrap((req, res) => {
   const interactions = q.all('SELECT i.*, u.full_name AS user_name FROM interactions i JOIN users u ON u.id = i.user_id WHERE contact_id = ? ORDER BY created_at DESC LIMIT 200', c.id);
   const referred = q.all("SELECT id, name, status FROM contacts WHERE broker_id = ? AND archived = 0", c.id);
   const recs = q.all('SELECT id, summary, eligible_count, created_at FROM recommendations WHERE contact_id = ? ORDER BY created_at DESC LIMIT 20', c.id);
-  res.json({ contact: c, interactions, referred, recommendations: recs });
+  const broker_eval = c.type === 'broker' ? A.computeBrokerScore(c.id, getSettings()) : null;
+  res.json({ contact: c, interactions, referred, recommendations: recs, broker_eval });
 }));
 app.put('/api/contacts/:id', auth, wrap((req, res) => {
   const c = q.get('SELECT * FROM contacts WHERE id = ?', Number(req.params.id));
