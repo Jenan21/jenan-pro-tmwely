@@ -805,6 +805,212 @@ app.post('/api/contacts/import-smart', auth, express.json({ limit: '10mb' }), wr
   res.json({ ok: true, addedCount: added.length, skippedCount: skipped.length, added });
 }));
 
+// ---------- تزويد الموظفين بأرقام العملاء والوسطاء من الإدارة (صور / نصوص) ومتابعة التواصل ----------
+function normalizeLeadPhone(raw) {
+  const western = String(raw || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const digits = western.replace(/[^\d]/g, '');
+  if (!digits) return '';
+  if (/^9665\d{8}$/.test(digits)) return '0' + digits.slice(3);
+  if (/^009665\d{8}$/.test(digits)) return '0' + digits.slice(5);
+  if (/^5\d{8}$/.test(digits)) return '0' + digits;
+  return digits;
+}
+
+app.post('/api/admin/leads/extract', auth, requirePerm('manage_deals'), express.json({ limit: '12mb' }), wrap(async (req, res) => {
+  const b = req.body || {};
+  let items = [];
+  if (b.image_data) {
+    const apiKey = process.env.GEMINI_API_KEY || '';
+    if (!apiKey) {
+      return res.json({ ok: false, fallbackOcr: true, message: 'سيتم استخدام القارئ الضوئي المدمج في المتصفح…' });
+    }
+    try {
+      const m = /^data:([^;]+);base64,(.+)$/.exec(String(b.image_data));
+      const mimeType = m ? m[1] : 'image/jpeg';
+      const b64 = m ? m[2] : String(b.image_data);
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: 'استخرج جميع الأسماء وأرقام الجوال (السعودية أو الدولية) وأسماء المنشآت إن وجدت من هذه الصورة. أعد JSON Array فقط بدون أي شرح بهذا الشكل: [{"name":"الاسم","phone":"05xxxxxxxx","company":""}]' },
+              { inline_data: { mime_type: mimeType, data: b64 } },
+            ],
+          }],
+        }),
+      });
+      const data = await r.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const jsonMatch = rawText.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (Array.isArray(parsed)) {
+          items = parsed.map((it) => ({
+            name: String(it.name || it.company || '').trim(),
+            phone: normalizeLeadPhone(it.phone || ''),
+            company: String(it.company || '').trim(),
+          })).filter((it) => it.name || it.phone);
+        }
+      }
+      return res.json({ ok: true, engine: 'gemini', items });
+    } catch (err) {
+      console.error('Admin lead extract error:', err.message);
+      return res.json({ ok: false, fallbackOcr: true, message: 'سيتم استخدام القارئ الضوئي المدمج…' });
+    }
+  }
+  return res.json({ ok: false, fallbackOcr: true, items: [] });
+}));
+
+app.post('/api/admin/leads/send', auth, requirePerm('manage_deals'), express.json({ limit: '4mb' }), wrap((req, res) => {
+  const b = req.body || {};
+  const type = b.type === 'broker' ? 'broker' : 'client';
+  const targetMode = b.target_mode === 'fair' ? 'fair' : 'single';
+  const rawItems = Array.isArray(b.items) ? b.items : [];
+  const cleanItems = rawItems.map((it) => ({
+    name: String(it.name || '').trim(),
+    phone: normalizeLeadPhone(it.phone || ''),
+    company: String(it.company || '').trim() || null,
+    notes: String(it.notes || '').trim() || null,
+  })).filter((it) => it.phone || it.name);
+
+  if (!cleanItems.length) return bad(res, 'أضف اسماً أو رقم جوال واحداً على الأقل قبل الإرسال');
+
+  const activeEmps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND active = 1 AND COALESCE(approval_status, 'approved') = 'approved' ORDER BY id");
+  if (!activeEmps.length) return bad(res, 'لا يوجد موظفون نشطون حالياً لإرسال الأرقام إليهم');
+
+  let targets = [];
+  if (targetMode === 'single') {
+    const emp = activeEmps.find((u) => u.id === Number(b.target_user_id));
+    if (!emp) return bad(res, 'اختر الموظف المستلم أولاً');
+    targets = [emp];
+  } else {
+    targets = activeEmps;
+  }
+
+  const labelAr = type === 'broker' ? 'وسطاء' : 'عملاء';
+  const batchTitle = String(b.title || `تزويد ${labelAr} (${cleanItems.length})`).trim();
+  const batchRes = q.run(
+    'INSERT INTO lead_batches(type, title, created_by, target_mode, target_user_id, total_count) VALUES(?, ?, ?, ?, ?, ?)',
+    type, batchTitle, req.user.id, targetMode, targetMode === 'single' ? targets[0].id : null, cleanItems.length,
+  );
+  const batchId = Number(batchRes.lastInsertRowid);
+
+  const statusVal = type === 'broker' ? 'active' : 'new';
+  const perEmp = new Map();
+  let addedCount = 0;
+  let skippedCount = 0;
+
+  cleanItems.slice(0, 150).forEach((it, idx) => {
+    const emp = targets[idx % targets.length];
+    if (it.phone && q.get('SELECT id FROM contacts WHERE owner_id = ? AND phone = ? AND archived = 0', emp.id, it.phone)) {
+      skippedCount++;
+      return;
+    }
+    const name = it.name || it.phone || (type === 'broker' ? 'وسيط جديد' : 'عميل جديد');
+    const noteTxt = [it.notes, `تم التزويد من الإدارة (${batchTitle})`].filter(Boolean).join(' — ');
+    const r = q.run(
+      'INSERT INTO contacts(owner_id, type, name, phone, company, status, notes, supplied_by_admin, batch_id, created_by) VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+      emp.id, type, name, it.phone || null, it.company, statusVal, noteTxt, batchId, req.user.id,
+    );
+    if (type === 'client' && (it.company || it.phone)) {
+      recordEstablishment({ name: it.company || name, owner_name: it.company ? name : null, phone: it.phone || null, source: 'contact', contact_id: r.lastInsertRowid, registered_by: emp.id });
+    }
+    addedCount++;
+    const cur = perEmp.get(emp.id) || { id: emp.id, full_name: emp.full_name, count: 0, sample: [] };
+    cur.count++;
+    if (cur.sample.length < 3) cur.sample.push(`${name}${it.phone ? ` (${it.phone})` : ''}`);
+    perEmp.set(emp.id, cur);
+  });
+
+  q.run('UPDATE lead_batches SET total_count = ? WHERE id = ?', addedCount, batchId);
+
+  for (const [, info] of perEmp.entries()) {
+    const title = `تزويد فوري بـ ${info.count} ${labelAr} جدد من الإدارة`;
+    const body = `تمت إضافة ${info.count} ${labelAr} إلى قائمة «${type === 'broker' ? 'وسطائي' : 'عملائي'}» في حسابك فوراً:\n• ${info.sample.join('\n• ')}${info.count > info.sample.length ? `\n… وغيرهم (${info.count - info.sample.length} آخرين)` : ''}\n\nيرجى البدء بالتواصل معهم وتوثيق كل اتصال لتظهر حالتها للإدارة.`;
+    const ar = q.run('INSERT INTO announcements(title, body, priority, target_user_id, created_by) VALUES(?, ?, ?, ?, ?)', title, body, 'urgent', info.id, req.user.id);
+    const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', ar.lastInsertRowid);
+    if (ann) broadcastAnnouncement(ann);
+  }
+
+  if (addedCount) {
+    const empSummary = [...perEmp.values()].map((e) => `${e.full_name} (${e.count})`).join('، ');
+    logActivity(req.user.id, 'lead_supply', `تزويد ${labelAr} (${addedCount}): ${empSummary}`);
+  }
+  res.json({ ok: true, batchId, addedCount, skippedCount, perEmployee: [...perEmp.values()] });
+}));
+
+app.get('/api/admin/leads', auth, requirePerm('manage_deals'), (req, res) => {
+  const rows = q.all(`
+    SELECT c.id, c.owner_id, c.type, c.name, c.phone, c.company, c.status, c.notes, c.last_contact_at, c.created_at, c.batch_id,
+      u.full_name AS owner_name,
+      (SELECT COUNT(*) FROM interactions i WHERE i.contact_id = c.id) AS interaction_count,
+      (SELECT i.type FROM interactions i WHERE i.contact_id = c.id ORDER BY i.created_at DESC LIMIT 1) AS last_interaction_type,
+      (SELECT i.outcome FROM interactions i WHERE i.contact_id = c.id ORDER BY i.created_at DESC LIMIT 1) AS last_interaction_outcome,
+      (SELECT i.notes FROM interactions i WHERE i.contact_id = c.id ORDER BY i.created_at DESC LIMIT 1) AS last_interaction_notes,
+      (SELECT i.id FROM interactions i WHERE i.contact_id = c.id AND i.proof_file IS NOT NULL ORDER BY i.created_at DESC LIMIT 1) AS last_proof_id
+    FROM contacts c
+    LEFT JOIN users u ON u.id = c.owner_id
+    WHERE c.supplied_by_admin = 1 AND c.archived = 0
+    ORDER BY c.created_at DESC
+    LIMIT 400
+  `).map((r) => {
+    const contacted = !!(r.last_contact_at || Number(r.interaction_count) > 0);
+    const hoursWaiting = contacted ? 0 : Math.max(0, Math.round((Date.now() - new Date(r.created_at).getTime()) / 36e5));
+    return { ...r, contacted, hours_waiting: hoursWaiting };
+  });
+
+  const emps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND active = 1 AND COALESCE(approval_status, 'approved') = 'approved' ORDER BY full_name");
+  const empMap = new Map(emps.map((e) => [e.id, { id: e.id, full_name: e.full_name, total: 0, clients: 0, brokers: 0, contacted: 0, notContacted: 0 }]));
+  for (const r of rows) {
+    if (!empMap.has(r.owner_id)) empMap.set(r.owner_id, { id: r.owner_id, full_name: r.owner_name || 'موظف', total: 0, clients: 0, brokers: 0, contacted: 0, notContacted: 0 });
+    const e = empMap.get(r.owner_id);
+    e.total++;
+    if (r.type === 'broker') e.brokers++; else e.clients++;
+    if (r.contacted) e.contacted++; else e.notContacted++;
+  }
+  const byEmployee = [...empMap.values()].map((e) => ({ ...e, rate: e.total ? Math.round((e.contacted / e.total) * 100) : 0 }));
+  const total = rows.length;
+  const contacted = rows.filter((r) => r.contacted).length;
+  const summary = {
+    total,
+    clients: rows.filter((r) => r.type !== 'broker').length,
+    brokers: rows.filter((r) => r.type === 'broker').length,
+    contacted,
+    notContacted: total - contacted,
+    contactRate: total ? Math.round((contacted / total) * 100) : 0,
+  };
+  const batches = q.all(`
+    SELECT b.*, u.full_name AS target_name
+    FROM lead_batches b
+    LEFT JOIN users u ON u.id = b.target_user_id
+    ORDER BY b.created_at DESC LIMIT 20
+  `);
+  res.json({ summary, byEmployee, employees: emps, batches, rows });
+});
+
+app.post('/api/admin/leads/:id/reassign', auth, requirePerm('manage_deals'), wrap((req, res) => {
+  const id = Number(req.params.id);
+  const newOwnerId = Number(req.body?.owner_id);
+  const c = q.get('SELECT * FROM contacts WHERE id = ? AND supplied_by_admin = 1', id);
+  if (!c) return res.status(404).json({ error: 'السجل غير موجود' });
+  const emp = q.get("SELECT id, full_name FROM users WHERE id = ? AND role = 'employee' AND active = 1", newOwnerId);
+  if (!emp) return bad(res, 'اختر موظفاً نشطاً');
+  q.run("UPDATE contacts SET owner_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", emp.id, id);
+  const labelAr = c.type === 'broker' ? 'وسيط' : 'عميل';
+  const ar = q.run('INSERT INTO announcements(title, body, priority, target_user_id, created_by) VALUES(?, ?, ?, ?, ?)',
+    `تم تحويل ${labelAr} إليك: ${c.name}`,
+    `حولت الإدارة إليك ${labelAr}: ${c.name}${c.phone ? ` (${c.phone})` : ''}. يرجى التواصل معه وتوثيق الاتصال.`,
+    'urgent', emp.id, req.user.id,
+  );
+  const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', ar.lastInsertRowid);
+  if (ann) broadcastAnnouncement(ann);
+  logActivity(req.user.id, 'lead_reassign', `تحويل ${labelAr} (${c.name}) إلى ${emp.full_name}`);
+  res.json({ ok: true });
+}));
+
 // ---------- المهام اليومية ----------
 app.get('/api/tasks', auth, (req, res) => {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today();

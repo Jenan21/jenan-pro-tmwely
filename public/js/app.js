@@ -775,6 +775,8 @@ function showNextAnnouncement() {
   const ov = document.createElement('div');
   ov.id = 'ann-overlay';
   const isDealAlert = /معاملة|المعاملات/.test(`${a.title} ${a.body}`);
+  const isLeadAlert = /تزويد فوري|عملاء جدد|وسطاء جدد|تم تحويل (عميل|وسيط)/.test(`${a.title} ${a.body}`);
+  const hasJump = isDealAlert || isLeadAlert;
   ov.className = 'ann-overlay';
   ov.innerHTML = `
   <div class="ann-modal ${isUrgent ? 'urgent' : ''}" role="alertdialog" aria-modal="true">
@@ -791,22 +793,24 @@ function showNextAnnouncement() {
       <p style="white-space:pre-wrap;line-height:1.85;font-size:1rem">${esc(a.body)}</p>
       <div class="xs muted" style="margin-top:14px">${esc(a.author_name || 'المدير')} · ${fmtDT(a.created_at)}</div>
     </div>
-    <div class="ann-foot ${isDealAlert ? 'row' : ''}" style="${isDealAlert ? 'gap:8px' : ''}">
+    <div class="ann-foot ${hasJump ? 'row' : ''}" style="${hasJump ? 'gap:8px' : ''}">
       ${isDealAlert ? `<button class="btn lg grow" id="ann-open-deals">${icon('briefcase')} فتح المعاملات</button>` : ''}
-      <button class="btn ${isDealAlert ? 'outline' : isUrgent ? 'danger' : ''} lg ${isDealAlert ? '' : 'block'}" id="ann-ack">${icon('check')} تم الاطلاع</button>
+      ${isLeadAlert ? `<button class="btn lg grow" id="ann-open-leads">${icon('phone')} فتح عملائي / وسطائي</button>` : ''}
+      <button class="btn ${hasJump ? 'outline' : isUrgent ? 'danger' : ''} lg ${hasJump ? '' : 'block'}" id="ann-ack">${icon('check')} تم الاطلاع</button>
     </div>
   </div>`;
   document.body.appendChild(ov);
-  const ack = async (jumpDeals = false) => {
+  const ack = async (jumpHref = '') => {
     const btn = $('#ann-ack', ov); if (btn) btn.disabled = true;
     try { await api(`/announcements/${a.id}/read`, { method: 'POST' }); } catch { /* ignore */ }
     ov.remove();
     refreshNavBadges();
-    if (jumpDeals) { annQueue.length = 0; annShowing = false; go('#/deals'); return; }
+    if (jumpHref) { annQueue.length = 0; annShowing = false; go(jumpHref); return; }
     showNextAnnouncement();
   };
-  $('#ann-ack', ov).onclick = () => ack(false);
-  if ($('#ann-open-deals', ov)) $('#ann-open-deals', ov).onclick = () => ack(true);
+  $('#ann-ack', ov).onclick = () => ack('');
+  if ($('#ann-open-deals', ov)) $('#ann-open-deals', ov).onclick = () => ack('#/deals');
+  if ($('#ann-open-leads', ov)) $('#ann-open-leads', ov).onclick = () => ack(/وسيط|وسطاء/.test(`${a.title} ${a.body}`) ? '#/contacts/broker' : '#/contacts/client');
 }
 async function checkUnreadAnnouncements() {
   if (!state.me || state.me.role === 'admin') return;
@@ -851,6 +855,7 @@ const NAV_EMP = [
 const NAV_ADMIN = [
   ['#/admin', 'chart', 'المتابعة'],
   ['#/admin/deals', 'spark', 'توزيع المعاملات'],
+  ['#/admin/leads', 'phone', 'تزويد عملاء ووسطاء'],
   ['#/admin/establishments', 'briefcase', 'المنشآت المسجلة'],
   ['#/admin/users', 'users', 'الموظفون والتقارير'],
   ['#/guide', 'compass', 'جهات التمويل والشروط'],
@@ -1366,10 +1371,10 @@ async function route(silent = false) {
       case 'install': mod = 'more'; fn = 'renderInstall'; break;
       case 'admin': {
         const p = state.me.permissions || {};
-        const permMap = { deals: p.manage_deals, users: p.manage_users, establishments: p.manage_establishments, announcements: p.send_announcements, attendance: p.view_attendance, reports: p.view_attendance };
+        const permMap = { deals: p.manage_deals, leads: p.manage_deals, users: p.manage_users, establishments: p.manage_establishments, announcements: p.send_announcements, attendance: p.view_attendance, reports: p.view_attendance };
         if (!isAdmin && !permMap[parts[1]]) { go('#/home'); return; }
         if (parts[1] === 'deals') { mod = 'deals'; fn = 'renderAdminDeals'; break; }
-        mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
+        mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', leads: 'renderAdminLeads', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
         break;
       }
       default: go(isAdmin ? '#/admin' : '#/home'); return;

@@ -223,8 +223,20 @@ try { db.exec('ALTER TABLE contacts ADD COLUMN incomplete_reason TEXT'); } catch
 try { db.exec('ALTER TABLE contacts ADD COLUMN reengage_notified_at TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE establishments ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
 try { db.exec('ALTER TABLE interactions ADD COLUMN proof_file TEXT'); } catch { /* exists */ }
+try { db.exec('ALTER TABLE contacts ADD COLUMN supplied_by_admin INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
+try { db.exec('ALTER TABLE contacts ADD COLUMN batch_id INTEGER'); } catch { /* exists */ }
 
 db.exec(`
+CREATE TABLE IF NOT EXISTS lead_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL DEFAULT 'client',
+  title TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  target_mode TEXT NOT NULL DEFAULT 'single',
+  target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  total_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 CREATE TABLE IF NOT EXISTS letter_templates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,

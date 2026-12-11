@@ -1560,3 +1560,370 @@ export async function renderEstablishments(el) {
   };
   await load();
 }
+
+// ---------- تزويد الموظفين بأرقام العملاء والوسطاء (من صور / نصوص) ومتابعة التواصل ----------
+export async function renderAdminLeads(el) {
+  setTitle('تزويد عملاء ووسطاء', 'إرفاق صور أرقام العملاء أو الوسطاء وإرسالها فوراً للموظفين ومتابعة من تواصل ومن لم يتواصل');
+
+  let leadType = 'client'; // 'client' | 'broker'
+  let extracted = []; // [{ checked, name, phone, company, notes }]
+  let previews = []; // [dataUrl]
+  let filterType = 'all';
+  let filterStatus = 'all';
+  let filterEmp = '';
+  let searchQ = '';
+  let cached = null;
+
+  const toWestern = (s) => String(s || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  const normPhone = (raw) => {
+    const d = toWestern(raw).replace(/[^\d]/g, '');
+    if (!d) return '';
+    if (/^9665\d{8}$/.test(d)) return '0' + d.slice(3);
+    if (/^009665\d{8}$/.test(d)) return '0' + d.slice(5);
+    if (/^5\d{8}$/.test(d)) return '0' + d;
+    return d;
+  };
+  const parseLinesToLeads = (rawText) => {
+    const lines = toWestern(rawText).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const matches = line.match(/(?:\+?966|00966|0)?\s*5[\d\s\-]{7,10}\d/g) || [];
+      if (matches.length) {
+        for (const m of matches) {
+          const phone = normPhone(m);
+          if (!/^05\d{8}$/.test(phone) || seen.has(phone)) continue;
+          seen.add(phone);
+          let name = line.replace(m, '').replace(/[|\-:،,•●▪︎()\[\]]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+          if (!name && i > 0 && !/(?:\+?966|0)?5\d{8}/.test(lines[i - 1])) {
+            name = lines[i - 1].replace(/[|\-:،,•●▪︎]+/g, ' ').trim();
+          }
+          out.push({ checked: true, name: name || (leadType === 'broker' ? 'وسيط جديد' : 'عميل جديد'), phone, company: '', notes: '' });
+        }
+      }
+    }
+    return out;
+  };
+  const loadTesseract = () => new Promise((resolve, reject) => {
+    if (window.Tesseract) return resolve(window.Tesseract);
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('تعذر تحميل قارئ الصور')));
+    s.onerror = () => reject(new Error('تعذر تحميل قارئ الصور'));
+    document.head.appendChild(s);
+  });
+
+  const paintShell = async () => {
+    cached = await api('/admin/leads');
+    const { summary: s, byEmployee, employees, rows } = cached;
+
+    el.innerHTML = `<div class="stack" style="gap:14px">
+      <div class="grid three" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr))">
+        <div class="kpi"><span class="l">إجمالي المزوّد</span><b class="v num">${s.total}</b><span class="xs muted">${s.clients} عميل · ${s.brokers} وسيط</span></div>
+        <div class="kpi"><span class="l">تم التواصل معهم ✓</span><b class="v num" style="color:var(--ok)">${s.contacted}</b><span class="xs muted">نسبة الإنجاز: ${s.contactRate}%</span></div>
+        <div class="kpi"><span class="l">لم يُتواصل معهم بعد ⏳</span><b class="v num" style="color:${s.notContacted ? 'var(--danger)' : 'var(--ok)'}">${s.notContacted}</b><span class="xs muted">بانتظار اتصال الموظف</span></div>
+      </div>
+
+      <section class="card stack" style="gap:12px">
+        <div class="card-h">
+          <h2>${icon('phone')} 1. إرفاق صورة أرقام عملاء أو وسطاء وإرسالها للموظف فوراً</h2>
+          <span class="badge aqua">تحميل تلقائي للاسم والجوال</span>
+        </div>
+
+        <div class="seg" id="ld-kind-seg">
+          <button type="button" data-k="client" class="${leadType === 'client' ? 'on' : ''}">👤 خانة أرقام العملاء</button>
+          <button type="button" data-k="broker" class="${leadType === 'broker' ? 'on' : ''}">🤝 خانة أرقام الوسطاء</button>
+        </div>
+
+        <div class="form-grid two">
+          <div class="field">
+            <label>إرسال إلى الموظف</label>
+            <select class="input" id="ld-target">
+              <option value="fair">توزيع عادل تلقائي على جميع الموظفين النشطين (${employees.length})</option>
+              ${employees.map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>عنوان الدفعة (اختياري — للتتبع)</label>
+            <input class="input" id="ld-title" placeholder="مثلاً: دفعة عملاء الرياض اليوم / وسطاء جدد">
+          </div>
+        </div>
+
+        <div class="row wrap" style="gap:8px;align-items:center">
+          <label class="btn lg" style="cursor:pointer">
+            ${icon('spark', 'sm')} 📷 إرفاق صورة (أو عدة صور) تحتوي على الأسماء والأرقام
+            <input type="file" id="ld-img-in" class="hidden" accept="image/*" multiple>
+          </label>
+          <button type="button" class="btn outline" id="ld-toggle-txt">${icon('edit', 'sm')} أو لصق قائمة نصية</button>
+          <button type="button" class="btn ghost" id="ld-add-manual">${icon('plus', 'sm')} إضافة رقم يدوياً</button>
+        </div>
+
+        <div id="ld-ocr-status" class="small muted"></div>
+        <div id="ld-thumbs" class="row wrap" style="gap:8px"></div>
+
+        <div id="ld-txt-box" class="card flat stack hidden" style="gap:8px;background:var(--silver-50)">
+          <div class="field"><label>الصق الأسماء والأرقام (كل سطر: الاسم + رقم الجوال)</label>
+            <textarea class="input" id="ld-txt-in" style="min-height:100px" placeholder="خالد العتيبي 0551234567&#10;أبو فهد وسيط 0509876543"></textarea>
+          </div>
+          <button type="button" class="btn sm" id="ld-parse-txt" style="align-self:flex-start">${icon('check', 'sm')} استخراج الأرقام إلى الجدول</button>
+        </div>
+
+        <div id="ld-review-wrap" class="stack ${extracted.length ? '' : 'hidden'}" style="gap:10px">
+          <div class="spread wrap" style="gap:8px">
+            <strong id="ld-review-title">الأرقام الجاهزة للإرسال (${extracted.length})</strong>
+            <button type="button" class="btn ghost sm" id="ld-clear-all" style="color:var(--danger)">مسح القائمة</button>
+          </div>
+          <div class="table-wrap">
+            <table class="t">
+              <thead><tr><th style="width:36px">✓</th><th>الاسم</th><th>رقم الجوال</th><th>المنشأة / ملاحظة</th><th style="width:42px"></th></tr></thead>
+              <tbody id="ld-review-body"></tbody>
+            </table>
+          </div>
+          <button type="button" class="btn ok lg block" id="ld-send-btn">${icon('send', 'sm')} إرسال وحفظ فوري في حساب الموظف الآن</button>
+        </div>
+      </section>
+
+      <section class="card stack" style="gap:12px">
+        <div class="card-h">
+          <h2>${icon('chart')} 2. متابعة التواصل — من تواصل معهم الموظف ومن لم يتواصل بعد</h2>
+          <button type="button" class="btn ghost sm" id="ld-refresh">تحديث</button>
+        </div>
+
+        ${byEmployee.length ? `<div class="row wrap" style="gap:8px">
+          ${byEmployee.map((e) => `<button type="button" class="card flat" data-emp-pill="${e.id}" style="padding:8px 12px;cursor:pointer;text-align:right;border:1px solid ${String(filterEmp) === String(e.id) ? 'var(--navy-900)' : 'var(--border)'}">
+            <div style="font-weight:700;font-size:.86rem">${esc(e.full_name)}</div>
+            <div class="xs muted" style="margin-top:2px">المزوّد: <b>${e.total}</b> · <span style="color:var(--ok)">تواصل: <b>${e.contacted}</b></span> · <span style="color:${e.notContacted ? 'var(--danger)' : 'var(--muted)'}">لم يتواصل: <b>${e.notContacted}</b></span> (${e.rate}%)</div>
+          </button>`).join('')}
+        </div>` : ''}
+
+        <div class="row wrap" style="gap:8px">
+          <div class="seg" id="ld-flt-type">
+            <button type="button" data-ft="all" class="${filterType === 'all' ? 'on' : ''}">الكل (${s.total})</button>
+            <button type="button" data-ft="client" class="${filterType === 'client' ? 'on' : ''}">عملاء (${s.clients})</button>
+            <button type="button" data-ft="broker" class="${filterType === 'broker' ? 'on' : ''}">وسطاء (${s.brokers})</button>
+          </div>
+          <div class="seg" id="ld-flt-st">
+            <button type="button" data-fs="all" class="${filterStatus === 'all' ? 'on' : ''}">الكل</button>
+            <button type="button" data-fs="pending" class="${filterStatus === 'pending' ? 'on' : ''}">لم يُتواصل بعد (${s.notContacted})</button>
+            <button type="button" data-fs="contacted" class="${filterStatus === 'contacted' ? 'on' : ''}">تم التواصل ✓ (${s.contacted})</button>
+          </div>
+          <select class="input" id="ld-flt-emp" style="width:auto;min-width:155px">
+            <option value="">كل الموظفين</option>
+            ${employees.map((u) => `<option value="${u.id}" ${String(filterEmp) === String(u.id) ? 'selected' : ''}>${esc(u.full_name)}</option>`).join('')}
+          </select>
+          <input class="input grow" id="ld-flt-q" type="search" placeholder="بحث بالاسم أو الجوال…" value="${esc(searchQ)}">
+        </div>
+
+        <div id="ld-track-table"></div>
+      </section>
+    </div>`;
+
+    const paintReview = () => {
+      const wrap = $('#ld-review-wrap', el);
+      const body = $('#ld-review-body', el);
+      const thumbs = $('#ld-thumbs', el);
+      thumbs.innerHTML = previews.map((src, i) => `<a href="${src}" target="_blank" rel="noopener" style="display:inline-block;border:1px solid var(--border);border-radius:10px;overflow:hidden;width:82px;height:82px" title="صورة مرفقة #${i + 1}"><img src="${src}" style="width:100%;height:100%;object-fit:cover"></a>`).join('');
+      wrap.classList.toggle('hidden', !extracted.length);
+      const selectedCnt = extracted.filter((x) => x.checked && (x.name || x.phone)).length;
+      $('#ld-review-title', el).textContent = `الأرقام الجاهزة للإرسال (${selectedCnt} من ${extracted.length}) — ${leadType === 'broker' ? 'خانة الوسطاء' : 'خانة العملاء'}`;
+      $('#ld-send-btn', el).innerHTML = `${icon('send', 'sm')} إرسال وحفظ (${selectedCnt}) ${leadType === 'broker' ? 'وسيط' : 'عميل'} في حساب الموظف فوراً`;
+      body.innerHTML = extracted.map((row, idx) => `<tr>
+        <td><input type="checkbox" data-rx-ck="${idx}" ${row.checked ? 'checked' : ''}></td>
+        <td><input class="input sm" data-rx-name="${idx}" value="${esc(row.name)}" placeholder="الاسم"></td>
+        <td><input class="input sm ltr" data-rx-phone="${idx}" value="${esc(row.phone)}" placeholder="05xxxxxxxx"></td>
+        <td><input class="input sm" data-rx-note="${idx}" value="${esc(row.company || row.notes || '')}" placeholder="المنشأة / ملاحظة"></td>
+        <td><button type="button" class="iconbtn" data-rx-del="${idx}" style="color:var(--danger)">${icon('trash', 'sm')}</button></td>
+      </tr>`).join('');
+      $$('[data-rx-ck]', body).forEach((cb) => { cb.onchange = () => { extracted[Number(cb.dataset.rxCk)].checked = cb.checked; paintReview(); }; });
+      $$('[data-rx-name]', body).forEach((inp) => { inp.oninput = () => { extracted[Number(inp.dataset.rxName)].name = inp.value; }; });
+      $$('[data-rx-phone]', body).forEach((inp) => { inp.oninput = () => { extracted[Number(inp.dataset.rxPhone)].phone = inp.value; }; });
+      $$('[data-rx-note]', body).forEach((inp) => { inp.oninput = () => { extracted[Number(inp.dataset.rxNote)].company = inp.value; }; });
+      $$('[data-rx-del]', body).forEach((b) => { b.onclick = () => { extracted.splice(Number(b.dataset.rxDel), 1); paintReview(); }; });
+    };
+
+    const paintTracking = () => {
+      const q = searchQ.trim().toLowerCase();
+      const filtered = rows.filter((r) => {
+        if (filterType !== 'all' && r.type !== filterType) return false;
+        if (filterStatus === 'contacted' && !r.contacted) return false;
+        if (filterStatus === 'pending' && r.contacted) return false;
+        if (filterEmp && String(r.owner_id) !== String(filterEmp)) return false;
+        if (q && ![r.name, r.phone, r.company, r.owner_name].some((v) => String(v || '').toLowerCase().includes(q))) return false;
+        return true;
+      });
+      const box = $('#ld-track-table', el);
+      if (!filtered.length) {
+        box.innerHTML = empty('phone', 'لا توجد أرقام مزوّدة مطابقة للفلتر', 'ارفق صورة أرقام عملاء أو وسطاء بالأعلى لإرسالها للموظفين ومتابعة تواصلهم.');
+        return;
+      }
+      box.innerHTML = `<div class="table-wrap"><table class="t">
+        <thead><tr><th>الاسم والجوال</th><th>التصنيف</th><th>الموظف المسؤول</th><th>حالة التواصل</th><th>تفاصيل آخر تواصل / الإثبات</th><th>إجراء</th></tr></thead>
+        <tbody>${filtered.map((r) => `<tr>
+          <td>
+            <div style="font-weight:700">${esc(r.name)}</div>
+            <div class="xs ltr muted">${esc(r.phone || '—')}</div>
+            <div class="xs muted">أُرسل: ${fmtDT(r.created_at)}</div>
+          </td>
+          <td><span class="badge ${r.type === 'broker' ? 'navy' : 'aqua'}">${r.type === 'broker' ? 'وسيط' : 'عميل'}</span></td>
+          <td><b>${esc(r.owner_name || '—')}</b></td>
+          <td>${r.contacted
+            ? `<span class="badge ok">✓ تم التواصل (${r.interaction_count || 1})</span><div class="xs muted" style="margin-top:2px">${r.last_contact_at ? fmtDT(r.last_contact_at) : ''}</div>`
+            : `<span class="badge ${r.hours_waiting >= 24 ? 'danger' : 'warn'}">⏳ لم يُتواصل بعد</span><div class="xs muted" style="margin-top:2px">منذ ${r.hours_waiting < 1 ? 'أقل من ساعة' : r.hours_waiting < 24 ? `${r.hours_waiting} ساعة` : `${Math.floor(r.hours_waiting / 24)} يوم`}</div>`}
+          </td>
+          <td class="xs">
+            ${r.contacted ? `
+              <div><b>${esc(INTER[r.last_interaction_type] || r.last_interaction_type || 'تواصل')}</b>${r.last_interaction_outcome ? ` · ${esc(OUTCOMES[r.last_interaction_outcome] || r.last_interaction_outcome)}` : ''}</div>
+              ${r.last_interaction_notes ? `<div class="muted">${esc(r.last_interaction_notes).slice(0, 80)}</div>` : ''}
+              ${r.last_proof_id ? `<a class="badge ok" style="margin-top:4px;display:inline-flex" target="_blank" rel="noopener" href="/api/interactions/${r.last_proof_id}/proof">📷 عرض إثبات الاتصال</a>` : ''}
+            ` : '<span class="muted">بانتظار اتصال الموظف</span>'}
+          </td>
+          <td>
+            <div class="row" style="gap:4px">
+              ${r.phone ? `<a class="iconbtn wa" target="_blank" rel="noopener" href="${waLink(r.phone)}" title="واتساب">${icon('wa', 'sm')}</a>` : ''}
+              <button type="button" class="btn ghost sm" data-reassign="${r.id}" title="تحويل لموظف آخر">تحويل</button>
+            </div>
+          </td>
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+      $$('[data-reassign]', box).forEach((b) => {
+        b.onclick = () => {
+          const rec = rows.find((x) => x.id === Number(b.dataset.reassign));
+          if (!rec) return;
+          sheet({
+            title: `تحويل ${rec.type === 'broker' ? 'الوسيط' : 'العميل'}: ${esc(rec.name)}`,
+            body: `<form class="stack" id="ra-form">
+              <div class="field"><label>اختر الموظف الجديد</label>
+                <select class="input" id="ra-emp" required>
+                  ${employees.filter((u) => u.id !== rec.owner_id).map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
+                </select>
+              </div>
+              <button class="btn lg block" type="submit">${icon('check')} تحويل وإشعار الموظف فوراً</button>
+            </form>`,
+            onMount: (sEl, close) => {
+              $('#ra-form', sEl).onsubmit = async (e) => {
+                e.preventDefault();
+                try {
+                  await api(`/admin/leads/${rec.id}/reassign`, { method: 'POST', body: { owner_id: Number($('#ra-emp', sEl).value) } });
+                  toast('تم التحويل وإشعار الموظف الجديد بنجاح ✓');
+                  close();
+                  paintShell();
+                } catch (err) { fail(err); }
+              };
+            },
+          });
+        };
+      });
+    };
+
+    $$('#ld-kind-seg button', el).forEach((b) => {
+      b.onclick = () => {
+        leadType = b.dataset.k;
+        $$('#ld-kind-seg button', el).forEach((x) => x.classList.toggle('on', x === b));
+        paintReview();
+      };
+    });
+    $('#ld-toggle-txt', el).onclick = () => $('#ld-txt-box', el).classList.toggle('hidden');
+    $('#ld-add-manual', el).onclick = () => {
+      extracted.push({ checked: true, name: '', phone: '', company: '', notes: '' });
+      paintReview();
+    };
+    $('#ld-clear-all', el).onclick = () => { extracted = []; previews = []; $('#ld-ocr-status', el).textContent = ''; paintReview(); };
+    $('#ld-parse-txt', el).onclick = () => {
+      const txt = $('#ld-txt-in', el).value.trim();
+      if (!txt) return toast('الصق الأسماء والأرقام أولاً', 'err');
+      const parsed = parseLinesToLeads(txt);
+      if (!parsed.length) return toast('لم يتم العثور على أرقام جوال سعودية واضحة (05xxxxxxxx)', 'err');
+      extracted.push(...parsed);
+      $('#ld-txt-in', el).value = '';
+      paintReview();
+      toast(`تم استخراج ${parsed.length} رقم إلى الجدول ✓`);
+    };
+
+    $('#ld-img-in', el).onchange = async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (!files.length) return;
+      const st = $('#ld-ocr-status', el);
+      let totalFound = 0;
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        st.textContent = `جارٍ قراءة الصورة ${i + 1} من ${files.length} واستخراج الأسماء والأرقام…`;
+        const dataUrl = await new Promise((resolve) => { const rd = new FileReader(); rd.onload = () => resolve(rd.result); rd.readAsDataURL(f); });
+        previews.push(dataUrl);
+        paintReview();
+        try {
+          const r = await api('/admin/leads/extract', { method: 'POST', body: { image_data: dataUrl } });
+          if (r.ok && Array.isArray(r.items) && r.items.length) {
+            r.items.forEach((it) => extracted.push({ checked: true, name: it.name || '', phone: it.phone || '', company: it.company || '', notes: '' }));
+            totalFound += r.items.length;
+          } else {
+            st.textContent = `جارٍ تشغيل القارئ الضوئي المدمج للصورة ${i + 1} من ${files.length} (عربي + إنجليزي)…`;
+            const Tess = await loadTesseract();
+            const res = await Tess.recognize(dataUrl, 'ara+eng');
+            const parsed = parseLinesToLeads(res?.data?.text || '');
+            extracted.push(...parsed);
+            totalFound += parsed.length;
+          }
+        } catch (err) {
+          console.error(err);
+        }
+        paintReview();
+      }
+      if (totalFound > 0) {
+        st.textContent = `✓ تم استخراج ${totalFound} رقم تلقائياً من الصور — راجعها ثم اضغط «إرسال وحفظ فوري».`;
+        st.style.color = 'var(--ok)';
+      } else {
+        st.textContent = 'لم تُستخرج أرقام تلقائياً من الصورة (قد يكون الخط غير واضح) — يمكنك إضافتها يدوياً أو لصقها نصياً بالأسفل مع بقاء الصورة أمامك للمراجعة.';
+        st.style.color = 'var(--warn)';
+        if (!extracted.length) { extracted.push({ checked: true, name: '', phone: '', company: '', notes: '' }); paintReview(); }
+      }
+    };
+
+    $('#ld-send-btn', el).onclick = async (e) => {
+      const btn = e.currentTarget;
+      const chosen = extracted.filter((x) => x.checked && (x.name.trim() || x.phone.trim()));
+      if (!chosen.length) return toast('حدد اسماً أو رقماً واحداً على الأقل للإرسال', 'err');
+      const targetVal = $('#ld-target', el).value;
+      btn.disabled = true;
+      try {
+        const res = await api('/admin/leads/send', {
+          method: 'POST',
+          body: {
+            type: leadType,
+            target_mode: targetVal === 'fair' ? 'fair' : 'single',
+            target_user_id: targetVal === 'fair' ? null : Number(targetVal),
+            title: $('#ld-title', el).value.trim(),
+            items: chosen,
+          },
+        });
+        toast(`تم إرسال وحفظ ${res.addedCount} ${leadType === 'broker' ? 'وسيط' : 'عميل'} وإشعار الموظف فوراً ✓${res.skippedCount ? ` (تخطي ${res.skippedCount} مكرر)` : ''}`);
+        extracted = [];
+        previews = [];
+        await paintShell();
+      } catch (err) { fail(err); btn.disabled = false; }
+    };
+
+    $('#ld-refresh', el).onclick = paintShell;
+    $$('#ld-flt-type button', el).forEach((b) => {
+      b.onclick = () => { filterType = b.dataset.ft; $$('#ld-flt-type button', el).forEach((x) => x.classList.toggle('on', x === b)); paintTracking(); };
+    });
+    $$('#ld-flt-st button', el).forEach((b) => {
+      b.onclick = () => { filterStatus = b.dataset.fs; $$('#ld-flt-st button', el).forEach((x) => x.classList.toggle('on', x === b)); paintTracking(); };
+    });
+    $('#ld-flt-emp', el).onchange = (e) => { filterEmp = e.target.value; paintTracking(); };
+    $('#ld-flt-q', el).oninput = (e) => { searchQ = e.target.value; paintTracking(); };
+    $$('[data-emp-pill]', el).forEach((b) => {
+      b.onclick = () => {
+        filterEmp = String(filterEmp) === String(b.dataset.empPill) ? '' : b.dataset.empPill;
+        $('#ld-flt-emp', el).value = filterEmp;
+        paintTracking();
+      };
+    });
+
+    paintReview();
+    paintTracking();
+  };
+
+  await paintShell();
+}

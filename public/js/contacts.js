@@ -91,6 +91,7 @@ export async function renderContacts(el, initialType) {
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <strong style="font-size:.96rem">${esc(displayTitle)}</strong>
             ${statusBadge(c.type, c.status)}
+            ${c.supplied_by_admin ? '<span class="badge aqua">مزوّد من الإدارة</span>' : ''}
             ${c.type === 'broker' && c.broker_eval ? `<span class="badge ${c.broker_eval.tone}">تقييم: ${c.broker_eval.score}/100 · ${esc(c.broker_eval.grade)}</span>` : ''}
             ${currentFilter === 'all' ? `<span class="badge">${TYPES[c.type] || ''}</span>` : ''}
           </div>
