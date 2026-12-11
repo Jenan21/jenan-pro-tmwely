@@ -517,29 +517,102 @@ export async function renderTips(el) {
       </details>` : ''}
     </section>
 
-    <section class="card stack" style="gap:12px">
+    <section class="card stack" style="gap:12px;border:1.5px solid var(--aqua-300)">
       <div class="card-h">
-        <h2>🎨 مصمّم بوستر الإعلان الجاهز (صورة PNG عالية الدقة 1080×1080)</h2>
-        <button type="button" class="btn ok sm" id="ps-download">${icon('download', 'sm')} تحميل صورة الإعلان (PNG)</button>
+        <h2>🎨 استوديو التصميم الاحترافي (بوسترات إعلانية + ورق جنان برو الرسمي)</h2>
+        <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn ok sm" id="ps-download">${icon('download', 'sm')} تحميل صورة PNG</button>
+          <button type="button" class="btn outline sm" id="ps-print">${icon('file', 'sm')} طباعة / PDF</button>
+        </div>
       </div>
-      <div class="grid two" style="gap:14px;align-items:start">
-        <div class="stack" style="gap:8px">
-          <div class="field"><label>نمط وألوان التصميم</label>
-            <select class="input" id="ps-theme">
-              <option value="navy">أزرق ملكي — جنان برو</option>
-              <option value="emerald">أخضر تمويلي فاخر</option>
-              <option value="gold">ذهبي تنفيذي فخم</option>
-            </select>
+
+      <div class="row wrap" style="gap:6px">
+        <button type="button" class="btn outline sm" id="ps-preset-docs">📄 نموذج المستندات المطلوبة (الورقة الرسمية 16 بند)</button>
+        <button type="button" class="btn outline sm" id="ps-preset-ad">📢 نموذج بوستر إعلاني فاخر</button>
+        <button type="button" class="btn outline sm" id="ps-preset-story">📱 نموذج ستوري سناب / إنستغرام</button>
+      </div>
+
+      <div class="grid two" style="gap:16px;align-items:start">
+        <div class="stack" style="gap:9px">
+          <div class="form-grid two">
+            <div class="field"><label>قالب التصميم (Layout)</label>
+              <select class="input" id="ps-layout">
+                <option value="official_docs">ورق جنان برو الرسمي (موجة زرقاء وفضية + عمودين)</option>
+                <option value="luxury_wave">بوستر إعلاني فاخر (موجات + بطاقة زجاجية)</option>
+                <option value="diagonal_split">تصميم قطري عصري (Diagonal Split)</option>
+                <option value="grid_cards">بطاقات مزايا شبكية (Grid Cards)</option>
+                <option value="minimal_exec">تصميم تنفيذي فاتح وأنيق</option>
+              </select>
+            </div>
+            <div class="field"><label>مقاس التصميم</label>
+              <select class="input" id="ps-size">
+                <option value="1240x1754">ورقة رسمية A4 (1240×1754)</option>
+                <option value="1080x1080">مربع سوشيال ميديا (1080×1080)</option>
+                <option value="1080x1920">ستوري / ريلز / سناب (1080×1920)</option>
+              </select>
+            </div>
           </div>
-          <div class="field"><label>العنوان الرئيسي على البوستر</label><input class="input" id="ps-head" value="حلول تمويلية متكاملة تدعم نمو منشأتك بثقة"></div>
-          <div class="field"><label>الشارة البارزة</label><input class="input" id="ps-badge" value="جنان برو للاستشارات التمويلية · دراسة أهلية مجانية"></div>
-          <div class="field"><label>المزايا (كل ميزة في سطر)</label><textarea class="input small" id="ps-bullets" rows="3">تمويل نقاط البيع والإقرارات الضريبية والمؤسسات
-نرشّح لك الخيار الأنسب بأقل تكلفة وأطول مدة سداد
-فريق متخصص يجهّز ملفك ويتابعه خطوة بخطوة</textarea></div>
-          <div class="field"><label>سطر التواصل أسفل البوستر</label><input class="input" id="ps-cta" value="${esc(state.me?.phone ? `اتصال / واتساب: ${state.me.phone} · ${state.me.full_name}` : `تواصل معنا الآن · ${state.me?.full_name || 'جنان برو'}`)}"></div>
+
+          <div class="form-grid two">
+            <div class="field"><label>الأشكال والزخارف الخلفية</label>
+              <select class="input" id="ps-shape">
+                <option value="wave">موجة جنان برو الرسمية</option>
+                <option value="glow">دوائر وإضاءة متوهجة</option>
+                <option value="geo">خطوط وأشكال هندسية</option>
+                <option value="grid">شبكة تقنية عصرية</option>
+                <option value="clean">خلفية نظيفة بدون زخارف</option>
+              </select>
+            </div>
+            <div class="field"><label>دمج الألوان (اختر ألوانك بحرية)</label>
+              <div class="row" style="gap:8px;align-items:center">
+                <input type="color" id="ps-c1" value="#0d478a" title="اللون الأساسي" style="width:42px;height:36px;border:1px solid var(--silver-300);border-radius:8px;cursor:pointer">
+                <input type="color" id="ps-c2" value="#8c96a0" title="اللون الثانوي" style="width:42px;height:36px;border:1px solid var(--silver-300);border-radius:8px;cursor:pointer">
+                <input type="color" id="ps-c3" value="#0ea5e9" title="لون التمييز" style="width:42px;height:36px;border:1px solid var(--silver-300);border-radius:8px;cursor:pointer">
+                <select class="input grow" id="ps-pal" style="font-size:.8rem">
+                  <option value="">لوحات ألوان جاهزة…</option>
+                  <option value="#0d478a,#8c96a0,#0ea5e9">أزرق جنان الرسمي</option>
+                  <option value="#071a28,#0f344d,#2fd6ec">كحلي ملكي وأكوا</option>
+                  <option value="#052e2b,#0f5132,#34d399">أخضر تمويلي فاخر</option>
+                  <option value="#1c1917,#44403c,#fbbf24">أسود وذهبي تنفيذي</option>
+                  <option value="#1e1b4b,#312e81,#38bdf8">نيلي وبنفسجي عصري</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="row wrap" style="gap:10px;align-items:center;background:var(--aqua-50);padding:8px 12px;border-radius:10px">
+            <label class="row small" style="cursor:pointer;gap:6px;font-weight:700">
+              <input type="checkbox" id="ps-wm" checked>
+              <span>إضافة شعار جنان برو كعلامة مائية في المنتصف</span>
+            </label>
+            <label class="row xs muted" style="gap:6px;align-items:center">
+              <span>الشفافية:</span>
+              <input type="range" id="ps-wm-op" min="5" max="30" value="11" style="width:90px">
+            </label>
+          </div>
+
+          <div class="field"><label>العنوان الرئيسي</label><input class="input" id="ps-head" value="المستندات المطلوبة للتقديم على التمويل"></div>
+          <div class="field"><label>العنوان الفرعي / الشارة (أو الملاحظة الختامية)</label><input class="input" id="ps-badge" value="يرجى تجهيز كافة المستندات لضمان سرعة معالجة الطلب"></div>
+          <div class="field"><label>البنود / المزايا (كل بند في سطر — تُرتّب تلقائياً)</label><textarea class="input small" id="ps-bullets" rows="7" style="line-height:1.65">السجل التجاري للمنشأة
+الهوية الوطنية (مع تاريخ الانتهاء للمستثمر)
+عقد التأسيس للشركات
+الترخيص الاستثماري للمستثمر
+عقد التأسيس والسجل التجاري للشركة الأجنبية
+شهادة البلدية
+شهادة التأمينات الاجتماعية
+شهادة التوطين
+شهادة ضريبة القيمة المضافة (VAT)
+العنوان الوطني للمنشأة
+العنوان الوطني الشخصي للمالك
+عقد الإيجار للمنشأة
+آخر 7 إقرارات ضريبية
+شهادة الآيبان البنكي (IBAN)
+القوائم المالية لآخر سنتين المعتمدة (إن وجدت)
+كشف حساب بنكي لآخر 12 شهر (صيغة Excel و PDF)</textarea></div>
+          <div class="field"><label>سطر التذييل / التواصل الرسمي</label><input class="input" id="ps-cta" value="${esc(state.me?.phone ? `جنان برو | الرقم الوطني الموحد: 7055290048 | العنوان: الرياض، طريق عمر بن الخطاب | الجوال: ${state.me.phone}` : 'جنان برو | الرقم الوطني الموحد: 7055290048 | العنوان: الرياض، طريق عمر بن الخطاب | الجوال: 0569202920')}"></div>
         </div>
         <div style="text-align:center">
-          <canvas id="ps-canvas" width="1080" height="1080" style="width:100%;max-width:380px;border-radius:16px;box-shadow:var(--shadow-2);border:1px solid var(--silver-200)"></canvas>
+          <canvas id="ps-canvas" width="1240" height="1754" style="width:100%;max-width:440px;border-radius:14px;box-shadow:var(--shadow-2);border:1px solid var(--silver-200);background:#fff"></canvas>
         </div>
       </div>
     </section>
@@ -595,7 +668,7 @@ export async function renderTips(el) {
   };
   $('#tp-pub-copy', el).onclick = () => copyText($('#tp-pub-text', el).value);
 
-  // محرك رسم بوستر الإعلان (1080x1080 PNG) بشعار جنان برو بدون ذكر أي جهة تمويلية
+  // محرك استوديو التصميم الاحترافي (5 قوالب + دمج ألوان + أشكال + علامة مائية + ورق جنان الرسمي)
   const psCanvas = $('#ps-canvas', el);
   const logoImg = new Image();
   logoImg.crossOrigin = 'anonymous';
@@ -612,97 +685,330 @@ export async function renderTips(el) {
     if (cur) lines.push(cur);
     return lines;
   };
+  const drawWatermark = (ctx, W, H) => {
+    if (!$('#ps-wm', el)?.checked || !logoImg.complete || !logoImg.naturalWidth) return;
+    const op = Math.max(0.04, Math.min(0.35, Number($('#ps-wm-op', el).value || 11) / 100));
+    ctx.save();
+    ctx.globalAlpha = op;
+    const wmW = Math.min(W, H) * 0.56;
+    const wmH = (logoImg.naturalHeight / logoImg.naturalWidth) * wmW;
+    ctx.drawImage(logoImg, (W - wmW) / 2, (H - wmH) / 2, wmW, wmH);
+    ctx.restore();
+  };
+  const drawDecorShapes = (ctx, W, H, shape, c1, c2, c3, isLight) => {
+    ctx.save();
+    if (shape === 'wave') {
+      // موجة جنان برو الرسمية العلوية (زرقاء وفضية)
+      ctx.fillStyle = c2;
+      ctx.beginPath();
+      ctx.moveTo(0, H * 0.145);
+      ctx.bezierCurveTo(W * 0.30, H * 0.21, W * 0.62, H * 0.01, W, H * 0.04);
+      ctx.lineTo(W, H * 0.065);
+      ctx.bezierCurveTo(W * 0.62, H * 0.035, W * 0.30, H * 0.225, 0, H * 0.155);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = c1;
+      ctx.beginPath();
+      ctx.moveTo(0, H * 0.155);
+      ctx.bezierCurveTo(W * 0.32, H * 0.22, W * 0.64, H * 0.04, W, H * 0.065);
+      ctx.lineTo(W, H * 0.095);
+      ctx.bezierCurveTo(W * 0.64, H * 0.068, W * 0.32, H * 0.23, 0, H * 0.16);
+      ctx.closePath();
+      ctx.fill();
+    } else if (shape === 'glow') {
+      const g1 = ctx.createRadialGradient(W * 0.15, H * 0.15, 20, W * 0.15, H * 0.15, W * 0.45);
+      g1.addColorStop(0, isLight ? 'rgba(14,165,233,0.16)' : 'rgba(255,255,255,0.14)');
+      g1.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g1; ctx.fillRect(0, 0, W, H);
+      const g2 = ctx.createRadialGradient(W * 0.88, H * 0.85, 20, W * 0.88, H * 0.85, W * 0.5);
+      g2.addColorStop(0, isLight ? 'rgba(13,71,138,0.14)' : 'rgba(47,214,236,0.22)');
+      g2.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g2; ctx.fillRect(0, 0, W, H);
+    } else if (shape === 'geo') {
+      ctx.strokeStyle = isLight ? 'rgba(13,71,138,0.12)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath(); ctx.arc(W - 60, 80, 140 + i * 70, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(60, H - 80, 120 + i * 65, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = c3; ctx.globalAlpha = 0.12;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W * 0.35, 0); ctx.lineTo(0, H * 0.22); ctx.closePath(); ctx.fill();
+    } else if (shape === 'grid') {
+      ctx.strokeStyle = isLight ? 'rgba(13,71,138,0.06)' : 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1.5;
+      for (let x = 0; x < W; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = 0; y < H; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    }
+    ctx.restore();
+  };
+
   const drawPoster = () => {
     if (!psCanvas) return;
+    const [W, H] = ($('#ps-size', el).value || '1240x1754').split('x').map(Number);
+    if (psCanvas.width !== W || psCanvas.height !== H) { psCanvas.width = W; psCanvas.height = H; }
     const ctx = psCanvas.getContext('2d');
-    const W = 1080, H = 1080;
-    const theme = $('#ps-theme', el).value || 'navy';
-    const palettes = {
-      navy: { bg1: '#071a28', bg2: '#0f344d', accent: '#2fd6ec', pillBg: 'rgba(47,214,236,0.18)', ctaBg: '#0ea5e9' },
-      emerald: { bg1: '#052e2b', bg2: '#0f5132', accent: '#34d399', pillBg: 'rgba(52,211,153,0.18)', ctaBg: '#10b981' },
-      gold: { bg1: '#1c1917', bg2: '#3f2e18', accent: '#fbbf24', pillBg: 'rgba(251,191,36,0.2)', ctaBg: '#d97706' },
-    };
-    const pal = palettes[theme] || palettes.navy;
-
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, pal.bg1);
-    grad.addColorStop(1, pal.bg2);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // زخارف هندسية ناعمة
-    ctx.fillStyle = 'rgba(255,255,255,0.04)';
-    ctx.beginPath(); ctx.arc(140, 140, 260, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(960, 960, 300, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = pal.accent;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(36, 36, W - 72, H - 72);
+    const layout = $('#ps-layout', el).value || 'official_docs';
+    const shape = $('#ps-shape', el).value || 'wave';
+    const c1 = $('#ps-c1', el).value || '#0d478a';
+    const c2 = $('#ps-c2', el).value || '#8c96a0';
+    const c3 = $('#ps-c3', el).value || '#0ea5e9';
+    const headTxt = $('#ps-head', el).value.trim();
+    const badgeTxt = $('#ps-badge', el).value.trim();
+    const bullets = $('#ps-bullets', el).value.split('\n').map((x) => x.trim()).filter(Boolean);
+    const ctaTxt = $('#ps-cta', el).value.trim() || 'جنان برو للاستشارات التمويلية';
 
     ctx.direction = 'rtl';
-    ctx.textAlign = 'center';
 
+    if (layout === 'official_docs') {
+      // ===== القالب 1: ورق جنان برو الرسمي (مطابق للتصميم المرفق) =====
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#f8fafc');
+      bg.addColorStop(0.25, '#ffffff');
+      bg.addColorStop(1, '#f8fafc');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      drawDecorShapes(ctx, W, H, shape === 'clean' ? 'wave' : shape, c1, c2, c3, true);
+      drawWatermark(ctx, W, H);
+
+      // شعار جنان برو أعلى اليسار
+      if (logoImg.complete && logoImg.naturalWidth) {
+        const lh = Math.round(H * 0.11);
+        const lw = (logoImg.naturalWidth / logoImg.naturalHeight) * lh;
+        ctx.drawImage(logoImg, W * 0.04, H * 0.025, lw, lh);
+      }
+
+      // العنوان الرئيسي
+      ctx.textAlign = 'center';
+      ctx.fillStyle = c1;
+      ctx.font = `800 ${Math.round(W * 0.048)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+      const hLines = wrapLines(ctx, headTxt, W - 120).slice(0, 2);
+      let curY = H * 0.235;
+      for (const ln of hLines) { ctx.fillText(ln, W / 2, curY); curY += Math.round(W * 0.062); }
+
+      // شبكة البنود المرقمة بعمودين (أو عمود واحد إذا كانت أقل من 6)
+      const list = bullets.slice(0, 20);
+      const twoCols = list.length >= 6;
+      const topY = curY + 14;
+      const footReserve = H * 0.14;
+      const availH = H - topY - footReserve;
+      const perCol = twoCols ? Math.ceil(list.length / 2) : list.length;
+      const gapY = Math.max(10, Math.min(20, Math.floor(availH * 0.02)));
+      const pillH = Math.max(54, Math.min(106, Math.floor((availH - gapY * (perCol - 1)) / Math.max(1, perCol))));
+      const padX = Math.round(W * 0.045);
+      const colGap = Math.round(W * 0.03);
+      const colW = twoCols ? (W - padX * 2 - colGap) / 2 : (W - padX * 2);
+
+      list.forEach((item, idx) => {
+        const isRightCol = !twoCols || idx < perCol;
+        const rowIdx = twoCols ? (isRightCol ? idx : idx - perCol) : idx;
+        const x = isRightCol ? (twoCols ? padX + colW + colGap : padX) : padX;
+        const y = topY + rowIdx * (pillH + gapY);
+
+        ctx.fillStyle = '#dde5ee';
+        ctx.strokeStyle = '#b6c5d6';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, colW, pillH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        // دائرة الرقم يمين البطاقة
+        const r = Math.min(28, Math.round(pillH * 0.34));
+        const cx = x + colW - r - 16;
+        const cy = y + pillH / 2;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = c1;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = c1;
+        ctx.font = `800 ${Math.round(r * 1.15)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+        ctx.fillText(String(idx + 1), cx, cy + Math.round(r * 0.4));
+
+        // نص البند
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#0f172a';
+        const fz = Math.max(22, Math.min(31, Math.round(pillH * 0.34)));
+        ctx.font = `700 ${fz}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+        const maxTxtW = colW - (r * 2 + 44);
+        const lines = wrapLines(ctx, item, maxTxtW).slice(0, 2);
+        if (lines.length === 1) {
+          ctx.fillText(lines[0], cx - r - 14, cy + Math.round(fz * 0.34));
+        } else {
+          ctx.fillText(lines[0], cx - r - 14, cy - Math.round(fz * 0.16));
+          ctx.fillText(lines[1], cx - r - 14, cy + Math.round(fz * 0.92));
+        }
+      });
+
+      // ملاحظة ختامية فوق التذييل
+      if (badgeTxt) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = c1;
+        ctx.font = `700 ${Math.round(W * 0.03)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+        ctx.fillText(badgeTxt, W / 2, H - H * 0.085);
+      }
+
+      // خط التذييل الرسمي + بيانات جنان برو
+      ctx.strokeStyle = c1;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(padX, H - H * 0.058); ctx.lineTo(W - padX, H - H * 0.058); ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = c1;
+      ctx.font = `700 ${Math.round(W * 0.022)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+      ctx.fillText(ctaTxt, W / 2, H - H * 0.028);
+      return;
+    }
+
+    // ===== القوالب الإعلانية الاحترافية الأخرى (4 قوالب) =====
+    const isLight = layout === 'minimal_exec';
+    if (isLight) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, W, H);
+    } else if (layout === 'diagonal_split') {
+      ctx.fillStyle = c1;
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = c2;
+      ctx.beginPath(); ctx.moveTo(0, H * 0.62); ctx.lineTo(W, H * 0.38); ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = c3; ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.moveTo(0, H * 0.62); ctx.lineTo(W, H * 0.38); ctx.stroke();
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, c1);
+      grad.addColorStop(1, c2);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    drawDecorShapes(ctx, W, H, shape, c1, c2, c3, isLight);
+    drawWatermark(ctx, W, H);
+
+    // إطار أنيق
+    ctx.strokeStyle = isLight ? c1 : c3;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(32, 32, W - 64, H - 64);
+
+    ctx.textAlign = 'center';
     // الشعار
     if (logoImg.complete && logoImg.naturalWidth) {
-      const lh = 110;
+      const lh = Math.round(H * 0.105);
       const lw = (logoImg.naturalWidth / logoImg.naturalHeight) * lh;
-      ctx.drawImage(logoImg, (W - lw) / 2, 74, lw, lh);
+      ctx.drawImage(logoImg, (W - lw) / 2, H * 0.065, lw, lh);
     }
 
     // الشارة البارزة
-    const badgeTxt = $('#ps-badge', el).value.trim();
     if (badgeTxt) {
-      ctx.font = '700 30px "IBM Plex Sans Arabic", Tahoma, sans-serif';
-      const bw = Math.min(W - 140, ctx.measureText(badgeTxt).width + 70);
-      ctx.fillStyle = pal.pillBg;
-      ctx.beginPath();
-      ctx.roundRect((W - bw) / 2, 220, bw, 62, 31);
-      ctx.fill();
-      ctx.fillStyle = pal.accent;
-      ctx.fillText(badgeTxt, W / 2, 262);
+      ctx.font = `700 ${Math.round(W * 0.027)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+      const bw = Math.min(W - 120, ctx.measureText(badgeTxt).width + 64);
+      ctx.fillStyle = isLight ? `${c1}18` : 'rgba(255,255,255,0.14)';
+      ctx.beginPath(); ctx.roundRect((W - bw) / 2, H * 0.195, bw, 58, 29); ctx.fill();
+      ctx.fillStyle = isLight ? c1 : c3;
+      ctx.fillText(badgeTxt, W / 2, H * 0.195 + 40);
     }
 
     // العنوان الرئيسي
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 54px "IBM Plex Sans Arabic", Tahoma, sans-serif';
-    const headLines = wrapLines(ctx, $('#ps-head', el).value.trim(), W - 160).slice(0, 3);
-    let y = 360;
-    for (const ln of headLines) {
-      ctx.fillText(ln, W / 2, y);
-      y += 74;
-    }
+    ctx.fillStyle = isLight ? '#0f172a' : '#ffffff';
+    ctx.font = `800 ${Math.round(W * 0.05)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+    const headLines = wrapLines(ctx, headTxt, W - 140).slice(0, 3);
+    let y = H * 0.31;
+    for (const ln of headLines) { ctx.fillText(ln, W / 2, y); y += Math.round(W * 0.068); }
 
-    // بطاقة المزايا
-    const bullets = $('#ps-bullets', el).value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 4);
-    const boxY = Math.max(540, y + 18);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath();
-    ctx.roundRect(86, boxY, W - 172, Math.max(180, bullets.length * 68 + 44), 26);
-    ctx.fill();
-
-    ctx.textAlign = 'right';
-    ctx.font = '600 32px "IBM Plex Sans Arabic", Tahoma, sans-serif';
-    let by = boxY + 64;
-    for (const bl of bullets) {
-      ctx.fillStyle = pal.accent;
-      ctx.fillText('✓', W - 122, by);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(bl.slice(0, 56), W - 160, by);
-      by += 68;
+    // بطاقات المزايا
+    const items = bullets.slice(0, layout === 'grid_cards' ? 4 : 6);
+    const boxTop = Math.max(H * 0.48, y + 20);
+    if (layout === 'grid_cards') {
+      const pad = 74, gap = 24;
+      const cw = (W - pad * 2 - gap) / 2;
+      const ch = Math.min(180, Math.floor((H - boxTop - 210) / 2));
+      items.forEach((it, i) => {
+        const col = i % 2, row = Math.floor(i / 2);
+        const x = col === 0 ? pad + cw + gap : pad;
+        const cy = boxTop + row * (ch + gap);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.strokeStyle = c3; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(x, cy, cw, ch, 22); ctx.fill(); ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = c3;
+        ctx.font = '800 34px "IBM Plex Sans Arabic", Tahoma, sans-serif';
+        ctx.fillText(`0${i + 1}`, x + cw / 2, cy + 48);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 28px "IBM Plex Sans Arabic", Tahoma, sans-serif';
+        const ls = wrapLines(ctx, it, cw - 36).slice(0, 2);
+        ls.forEach((l, li) => ctx.fillText(l, x + cw / 2, cy + 96 + li * 38));
+      });
+    } else {
+      const bh = Math.min(H - boxTop - 200, items.length * 70 + 48);
+      ctx.fillStyle = isLight ? '#ffffff' : 'rgba(255,255,255,0.10)';
+      ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(80, boxTop, W - 160, Math.max(180, bh), 26); ctx.fill(); ctx.stroke();
+      ctx.textAlign = 'right';
+      ctx.font = `600 ${Math.round(W * 0.029)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+      let by = boxTop + 62;
+      for (const bl of items) {
+        ctx.fillStyle = isLight ? c1 : c3;
+        ctx.fillText('✓', W - 116, by);
+        ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+        ctx.fillText(bl.slice(0, 56), W - 154, by);
+        by += 66;
+      }
     }
 
     // شريط التواصل السفلي
     ctx.textAlign = 'center';
-    const ctaTxt = $('#ps-cta', el).value.trim() || 'جنان برو للاستشارات التمويلية';
-    ctx.fillStyle = pal.ctaBg;
-    ctx.beginPath();
-    ctx.roundRect(110, H - 170, W - 220, 86, 43);
-    ctx.fill();
+    ctx.fillStyle = c3;
+    ctx.beginPath(); ctx.roundRect(96, H - 154, W - 192, 84, 42); ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 34px "IBM Plex Sans Arabic", Tahoma, sans-serif';
-    ctx.fillText(ctaTxt, W / 2, H - 116);
+    ctx.font = `800 ${Math.round(W * 0.028)}px "IBM Plex Sans Arabic", Tahoma, sans-serif`;
+    ctx.fillText(ctaTxt, W / 2, H - 102);
   };
+
   logoImg.onload = drawPoster;
-  ['#ps-theme', '#ps-head', '#ps-badge', '#ps-bullets', '#ps-cta'].forEach((id) => {
+  $('#ps-pal', el).onchange = (e) => {
+    if (!e.target.value) return;
+    const [a, b, c] = e.target.value.split(',');
+    $('#ps-c1', el).value = a; $('#ps-c2', el).value = b; $('#ps-c3', el).value = c;
+    drawPoster();
+  };
+  $('#ps-preset-docs', el).onclick = () => {
+    $('#ps-layout', el).value = 'official_docs';
+    $('#ps-size', el).value = '1240x1754';
+    $('#ps-shape', el).value = 'wave';
+    $('#ps-c1', el).value = '#0d478a'; $('#ps-c2', el).value = '#8c96a0'; $('#ps-c3', el).value = '#0ea5e9';
+    $('#ps-head', el).value = 'المستندات المطلوبة للتقديم على التمويل';
+    $('#ps-badge', el).value = 'يرجى تجهيز كافة المستندات لضمان سرعة معالجة الطلب';
+    $('#ps-bullets', el).value = [
+      'السجل التجاري للمنشأة', 'الهوية الوطنية (مع تاريخ الانتهاء للمستثمر)', 'عقد التأسيس للشركات', 'الترخيص الاستثماري للمستثمر',
+      'عقد التأسيس والسجل التجاري للشركة الأجنبية', 'شهادة البلدية', 'شهادة التأمينات الاجتماعية', 'شهادة التوطين',
+      'شهادة ضريبة القيمة المضافة (VAT)', 'العنوان الوطني للمنشأة', 'العنوان الوطني الشخصي للمالك', 'عقد الإيجار للمنشأة',
+      'آخر 7 إقرارات ضريبية', 'شهادة الآيبان البنكي (IBAN)', 'القوائم المالية لآخر سنتين المعتمدة (إن وجدت)', 'كشف حساب بنكي لآخر 12 شهر (صيغة Excel و PDF)',
+    ].join('\n');
+    drawPoster();
+    toast('تم تحميل نموذج ورقة المستندات الرسمية ✓');
+  };
+  $('#ps-preset-ad', el).onclick = () => {
+    $('#ps-layout', el).value = 'luxury_wave';
+    $('#ps-size', el).value = '1080x1080';
+    $('#ps-shape', el).value = 'glow';
+    $('#ps-c1', el).value = '#071a28'; $('#ps-c2', el).value = '#0f344d'; $('#ps-c3', el).value = '#2fd6ec';
+    $('#ps-head', el).value = 'حلول تمويلية متكاملة تدعم نمو منشأتك بثقة';
+    $('#ps-badge', el).value = 'جنان برو للاستشارات التمويلية · دراسة أهلية مجانية';
+    $('#ps-bullets', el).value = 'تمويل نقاط البيع والإقرارات الضريبية والمؤسسات\nنرشّح لك الخيار الأنسب بأقل تكلفة وأطول مدة سداد\nفريق متخصص يجهّز ملفك ويتابعه خطوة بخطوة';
+    drawPoster();
+  };
+  $('#ps-preset-story', el).onclick = () => {
+    $('#ps-layout', el).value = 'diagonal_split';
+    $('#ps-size', el).value = '1080x1920';
+    $('#ps-shape', el).value = 'geo';
+    $('#ps-c1', el).value = '#071a28'; $('#ps-c2', el).value = '#0d478a'; $('#ps-c3', el).value = '#38bdf8';
+    $('#ps-head', el).value = 'وسّع منشأتك الآن بسيولة تمويلية مرنة';
+    $('#ps-badge', el).value = 'دراسة أهلية مجانية خلال دقائق';
+    $('#ps-bullets', el).value = 'نقاط بيع وإقرارات ضريبية وتمويل مؤسسات\nإجراءات سريعة وسرية تامة لبياناتك\nمتابعة كاملة حتى إيداع التمويل';
+    drawPoster();
+  };
+  ['#ps-layout', '#ps-size', '#ps-shape', '#ps-c1', '#ps-c2', '#ps-c3', '#ps-wm', '#ps-wm-op', '#ps-head', '#ps-badge', '#ps-bullets', '#ps-cta'].forEach((id) => {
     $(id, el).oninput = drawPoster;
     $(id, el).onchange = drawPoster;
   });
@@ -711,10 +1017,20 @@ export async function renderTips(el) {
   $('#ps-download', el).onclick = () => {
     drawPoster();
     const a = document.createElement('a');
-    a.download = `اعلان-جنان-برو-${Date.now()}.png`;
+    a.download = `تصميم-جنان-برو-${Date.now()}.png`;
     a.href = psCanvas.toDataURL('image/png');
     a.click();
-    toast('تم تحميل صورة الإعلان (PNG) بجودة عالية ✓');
+    toast('تم تحميل التصميم بجودة عالية (PNG) ✓');
+  };
+  $('#ps-print', el).onclick = () => {
+    drawPoster();
+    const imgUrl = psCanvas.toDataURL('image/png');
+    const w = window.open('', '_blank', 'width=900,height=1000');
+    if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
+    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تصميم — جنان برو</title>
+      <style>body{margin:0;text-align:center;background:#fff}img{max-width:100%;height:auto}@media print{@page{margin:0}}</style></head>
+      <body><img src="${imgUrl}"><script>window.onload=()=>setTimeout(()=>window.print(),250);</script></body></html>`);
+    w.document.close();
   };
 
   $('#ad-gen-btn', el).onclick = async (e) => {
@@ -1173,12 +1489,23 @@ export async function renderLetters(el) {
     const htmlBody = txt.includes(purposeText)
       ? txt.split(purposeText).map((part) => `<div style="white-space:pre-wrap">${esc(part)}</div>`).join(buildPurposeHtmlTable())
       : `<div style="white-space:pre-wrap">${esc(txt)}</div>`;
-    return `<div dir="rtl" style="font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;padding:28px 34px;color:#0f172a;line-height:2;font-size:14.5px;background:#fff">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #071a28;padding-bottom:12px;margin-bottom:24px">
-        <img src="${LOGO_SRC}" alt="جنان برو" style="height:46px">
-        <div style="text-align:left"><b>جنان برو للاستشارات التمويلية</b><div style="font-size:12px;color:#64748b">${esc(todayStr)}</div></div>
+    return `<div dir="rtl" style="position:relative;font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#0f172a;line-height:2;font-size:14.5px;background:#fff;min-height:1020px;display:flex;flex-direction:column;overflow:hidden">
+      <div style="position:relative;height:132px">
+        <svg viewBox="0 0 800 132" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%">
+          <path d="M0,115 C240,155 500,8 800,32 L800,52 C500,28 240,168 0,122 Z" fill="#8c96a0"/>
+          <path d="M0,122 C255,168 515,32 800,52 L800,76 C515,54 255,176 0,126 Z" fill="#0d478a"/>
+        </svg>
+        <img src="${LOGO_SRC}" alt="جنان برو" style="position:absolute;left:28px;top:14px;height:76px">
+        <div style="position:absolute;right:32px;top:16px;text-align:right;font-size:12px;color:#475569">
+          <b style="color:#0d478a;font-size:14px">جنان برو للاستشارات التمويلية</b>
+          <div>التاريخ: ${esc(todayStr)}</div>
+        </div>
       </div>
-      ${htmlBody}
+      <img src="${LOGO_SRC}" alt="" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:360px;opacity:0.07;pointer-events:none">
+      <div style="position:relative;z-index:1;padding:12px 38px 28px;flex:1">${htmlBody}</div>
+      <div style="position:relative;z-index:1;margin:0 34px 18px;padding-top:10px;border-top:2px solid #0d478a;text-align:center;font-size:12px;font-weight:700;color:#0d478a">
+        جنان برو &nbsp;|&nbsp; الرقم الوطني الموحد: 7055290048 &nbsp;|&nbsp; العنوان: الرياض، طريق عمر بن الخطاب &nbsp;|&nbsp; الجوال: 0569202920
+      </div>
     </div>`;
   };
   const openPrintWindow = () => {
