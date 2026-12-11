@@ -273,12 +273,6 @@ function renderResults(box, res, contactId, contactPhone) {
   if ($('#ro-compare-pdf', box)) {
     $('#ro-compare-pdf', box).onclick = () => {
       const top = eligible.slice(0, 3);
-      const waveSvg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 148" width="800" height="148" preserveAspectRatio="none">' +
-        '<path d="M0,126 C245,172 495,12 800,32 L800,52 C495,30 245,180 0,132 Z" fill="#8c96a0"/>' +
-        '<path d="M0,132 C260,180 510,34 800,52 L800,78 C510,56 260,188 0,136 Z" fill="#0d478a"/>' +
-        '</svg>',
-      );
       const w = window.open('', '_blank', 'width=880,height=980');
       if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
       w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>مقارنة عروض التمويل — جنان برو</title>
@@ -293,12 +287,8 @@ function renderResults(box, res, contactId, contactPhone) {
         </style></head>
         <body>
           <div style="position:relative;width:794px;min-height:1122px;display:flex;flex-direction:column;overflow:hidden;background:#fff">
-            <div style="position:relative;height:148px;width:100%;flex-shrink:0">
-              <img src="${waveSvg}" alt="" style="position:absolute;inset:0;width:100%;height:148px;display:block">
-              <img src="/logo.png" alt="جنان برو" style="position:absolute;left:28px;top:12px;height:82px;object-fit:contain">
-            </div>
-            <img src="/logo.png" alt="" style="position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:380px;opacity:0.075;pointer-events:none">
-            <div style="position:relative;z-index:1;padding:10px 42px 24px;flex:1">
+            <img src="${location.origin}/letterhead.png" alt="ورق جنان برو الرسمي" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:0;pointer-events:none">
+            <div style="position:relative;z-index:1;padding:215px 46px 108px;flex:1">
               <h2 style="margin:0 0 6px;color:#0d478a;text-align:center">مقارنة أفضل العروض التمويلية المرشحة</h2>
               <div style="color:#475569;font-size:13.5px;text-align:center;margin-bottom:16px">للمنشأة: <b>${esc(res.input.name || 'منشأتكم الكريمة')}</b></div>
               <table>
@@ -315,11 +305,8 @@ function renderResults(box, res, contactId, contactPhone) {
               </table>
               <p style="font-size:13px;color:#475569">* الأرقام والأقساط تقريبية وتخضع للتقييم النهائي من الجهة التمويلية بعد استكمال المستندات.</p>
             </div>
-            <div style="position:relative;z-index:1;margin:0 34px 22px;padding-top:10px;border-top:2px solid #0d478a;text-align:center;font-size:12px;font-weight:700;color:#0d478a">
-              جنان برو &nbsp;|&nbsp; الرقم الوطني الموحد: 7055290048 &nbsp;|&nbsp; العنوان: الرياض، طريق عمر بن الخطاب &nbsp;|&nbsp; الجوال: 0569202920
-            </div>
           </div>
-          <script>window.onload=()=>{const imgs=Array.from(document.images);Promise.all(imgs.map(im=>im.complete?Promise.resolve():new Promise(r=>{im.onload=r;im.onerror=r;}))).then(()=>setTimeout(()=>window.print(),300));};</script>
+          <script>window.onload=()=>{const imgs=Array.from(document.images);Promise.all(imgs.map(im=>im.complete?Promise.resolve():new Promise(r=>{im.onload=r;im.onerror=r;}))).then(()=>setTimeout(()=>window.print(),350));};</script>
         </body></html>`);
       w.document.close();
     };

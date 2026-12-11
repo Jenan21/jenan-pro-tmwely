@@ -1256,7 +1256,11 @@ export async function renderLetters(el) {
   el.innerHTML = `<div class="stack">
     <div class="spread wrap" style="gap:8px">
       <button class="btn ghost sm" id="lt-back">${icon('right', 'sm')} رجوع</button>
-      <button class="btn sm" id="lt-new-tpl">${icon('plus', 'sm')} حفظ قالب خطاب جديد</button>
+      <div class="row wrap" style="gap:6px">
+        <button type="button" class="btn ok sm" id="lt-official-docs">${icon('file', 'sm')} المستندات المطلوبة (الورق الرسمي)</button>
+        <a class="btn outline sm" href="/letterhead.png" download="ورق-جنان-برو-الرسمي.png">${icon('download', 'sm')} تحميل الورق الرسمي الفارغ</a>
+        <button class="btn sm" id="lt-new-tpl">${icon('plus', 'sm')} حفظ قالب خطاب جديد</button>
+      </div>
     </div>
 
     <section class="card stack" style="gap:12px">
@@ -1492,31 +1496,42 @@ export async function renderLetters(el) {
     $(id, el).onchange = renderPreview;
   });
   $('#lt-copy', el).onclick = () => copyText($('#lt-preview', el).value);
-  const OFFICIAL_WAVE_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 148" width="800" height="148" preserveAspectRatio="none">' +
-    '<path d="M0,126 C245,172 495,12 800,32 L800,52 C495,30 245,180 0,132 Z" fill="#8c96a0"/>' +
-    '<path d="M0,132 C260,180 510,34 800,52 L800,78 C510,56 260,188 0,136 Z" fill="#0d478a"/>' +
-    '</svg>',
-  );
+  $('#lt-official-docs', el).onclick = () => {
+    sheet({
+      title: 'المستندات المطلوبة للتقديم على التمويل — ورق جنان برو الرسمي',
+      wide: true,
+      body: `<div class="stack" style="gap:12px">
+        <div class="row wrap" style="gap:8px">
+          <a class="btn ok sm" href="/docs-official.jpg" download="المستندات-المطلوبة-جنان-برو.jpg">${icon('download', 'sm')} تحميل الصورة للعميل</a>
+          <button type="button" class="btn sm" id="od-print">${icon('file', 'sm')} طباعة / حفظ PDF</button>
+          <a class="btn outline sm" href="/letterhead.png" download="ورق-جنان-برو-الرسمي.png">${icon('download', 'sm')} تحميل الورق الرسمي الفارغ</a>
+        </div>
+        <div style="background:#e2e8f0;padding:12px;border-radius:12px;text-align:center">
+          <img src="/docs-official.jpg" alt="المستندات المطلوبة للتمويل" style="max-width:100%;max-height:70vh;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.18)">
+        </div>
+      </div>`,
+      onMount: (sEl) => {
+        $('#od-print', sEl).onclick = () => {
+          const w = window.open('', '_blank', 'width=850,height=980');
+          if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
+          w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>المستندات المطلوبة للتمويل — جنان برو</title>
+            <style>*{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}@page{size:A4 portrait;margin:0}body{background:#fff;display:flex;justify-content:center;align-items:center}img{width:210mm;height:297mm;object-fit:contain;display:block}</style></head>
+            <body><img src="${location.origin}/docs-official.jpg" alt="المستندات المطلوبة للتمويل"><script>window.onload=()=>setTimeout(()=>window.print(),300);</script></body></html>`);
+          w.document.close();
+        };
+      },
+    });
+  };
+  const OFFICIAL_LH_SRC = `${location.origin}/letterhead.png`;
   const buildLetterHtmlFragment = (compactPreview = false) => {
     const txt = $('#lt-preview', el).value;
     const purposeText = buildPurposeTextTable();
     const htmlBody = txt.includes(purposeText)
       ? txt.split(purposeText).map((part) => `<div style="white-space:pre-wrap">${esc(part)}</div>`).join(buildPurposeHtmlTable())
       : `<div style="white-space:pre-wrap">${esc(txt)}</div>`;
-    return `<div dir="rtl" style="position:relative;font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#0f172a;line-height:1.95;font-size:14.5px;background:#fff;width:${compactPreview ? '100%' : '794px'};min-height:${compactPreview ? '920px' : '1122px'};display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box">
-      <div style="position:relative;height:148px;width:100%;flex-shrink:0">
-        <img src="${OFFICIAL_WAVE_SVG}" alt="" style="position:absolute;inset:0;width:100%;height:148px;display:block">
-        <img src="${LOGO_SRC}" alt="جنان برو" style="position:absolute;left:28px;top:12px;height:82px;object-fit:contain">
-        <div style="position:absolute;right:34px;top:86px;text-align:right;font-size:12px;color:#475569">
-          <div>التاريخ: ${esc(todayStr)}</div>
-        </div>
-      </div>
-      <img src="${LOGO_SRC}" alt="" style="position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:380px;opacity:0.075;pointer-events:none">
-      <div style="position:relative;z-index:1;padding:10px 42px 24px;flex:1">${htmlBody}</div>
-      <div style="position:relative;z-index:1;margin:0 34px 22px;padding-top:10px;border-top:2px solid #0d478a;text-align:center;font-size:12px;font-weight:700;color:#0d478a">
-        جنان برو &nbsp;|&nbsp; الرقم الوطني الموحد: 7055290048 &nbsp;|&nbsp; العنوان: الرياض، طريق عمر بن الخطاب &nbsp;|&nbsp; الجوال: 0569202920
-      </div>
+    return `<div dir="rtl" style="position:relative;font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#0f172a;line-height:1.95;font-size:14.5px;background:#fff;width:${compactPreview ? '100%' : '794px'};min-height:${compactPreview ? '1060px' : '1122px'};display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box">
+      <img src="${OFFICIAL_LH_SRC}" alt="ورق جنان برو الرسمي" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:0;pointer-events:none">
+      <div style="position:relative;z-index:1;padding:215px 46px 108px;flex:1">${htmlBody}</div>
     </div>`;
   };
   const syncPaperPreview = () => {
@@ -1540,19 +1555,19 @@ export async function renderLetters(el) {
   const openPrintWindow = () => {
     const w = window.open('', '_blank', 'width=850,height=980');
     if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
-    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب طلب تمويل — جنان برو</title>
+    w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب رسمي — جنان برو</title>
       <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
       <style>
         *{box-sizing:border-box;-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
         html,body{margin:0;padding:0;background:#fff}
         @page{size:A4 portrait;margin:0}
-        @media print{html,body{width:210mm;margin:0;padding:0}}
+        @media print{html,body{width:210mm;height:297mm;margin:0;padding:0}}
       </style></head>
       <body>${buildLetterHtmlFragment(false)}<script>
         window.onload=()=>{
           const imgs=Array.from(document.images);
           Promise.all(imgs.map(im=>im.complete?Promise.resolve():new Promise(r=>{im.onload=r;im.onerror=r;})))
-            .then(()=>setTimeout(()=>window.print(),300));
+            .then(()=>setTimeout(()=>window.print(),350));
         };
       </script></body></html>`);
     w.document.close();
@@ -1571,28 +1586,30 @@ export async function renderLetters(el) {
     const orig = btn.innerHTML;
     btn.textContent = 'جارٍ تجهيز ملف PDF على الورق الرسمي…';
     const estName = ($('#lt-est', el).value.trim() || 'منشأة').replace(/[\\/:*?"<>|]+/g, '-');
-    const filename = `خطاب-طلب-تمويل-${estName}.pdf`;
-    let host = null;
+    const filename = `خطاب-جنان-برو-${estName}.pdf`;
+    let overlay = null;
     try {
       const h2p = await loadHtml2Pdf();
-      host = document.createElement('div');
-      host.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;z-index:-1';
-      host.innerHTML = buildLetterHtmlFragment(false);
-      document.body.appendChild(host);
-      await Promise.all(Array.from(host.querySelectorAll('img')).map((im) => (im.complete ? Promise.resolve() : new Promise((r) => { im.onload = r; im.onerror = r; }))));
+      overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:99999;display:flex;justify-content:center;align-items:flex-start;overflow:auto;padding:0';
+      overlay.innerHTML = buildLetterHtmlFragment(false);
+      document.body.appendChild(overlay);
+      const target = overlay.firstElementChild;
+      await Promise.all(Array.from(target.querySelectorAll('img')).map((im) => (im.complete ? Promise.resolve() : new Promise((r) => { im.onload = r; im.onerror = r; }))));
+      await new Promise((r) => setTimeout(r, 120));
       await h2p().set({
         margin: [0, 0, 0, 0],
         filename,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, letterRendering: false, backgroundColor: '#ffffff' },
+        html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0, windowWidth: 794, windowHeight: 1122, backgroundColor: '#ffffff' },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      }).from(host.firstElementChild).save();
+      }).from(target).save();
       toast('تم حفظ ملف PDF على ورق جنان برو الرسمي بنجاح ✓');
     } catch {
       toast('تعذر التحميل المباشر — سيتم فتح نافذة الطباعة لحفظ PDF', 'info');
       openPrintWindow();
     } finally {
-      if (host) host.remove();
+      if (overlay) overlay.remove();
       btn.disabled = false;
       btn.innerHTML = orig;
     }
