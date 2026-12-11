@@ -1336,16 +1336,23 @@ export async function renderLetters(el) {
       </div>
     </section>
 
-    <section class="card stack" style="gap:10px">
+    <section class="card stack" style="gap:12px">
       <div class="card-h">
-        <h2>${icon('spark')} 2. معاينة الخطاب الجاهز</h2>
+        <h2>${icon('spark')} 2. معاينة الخطاب على الورق الرسمي</h2>
         <div class="row wrap" style="gap:6px">
           <button type="button" class="btn sm" id="lt-copy">${icon('copy', 'sm')} نسخ النص</button>
           <button type="button" class="btn ok sm" id="lt-save-pdf">${icon('download', 'sm')} حفظ ملف PDF</button>
           <button type="button" class="btn outline sm" id="lt-print">${icon('file', 'sm')} طباعة</button>
         </div>
       </div>
-      <textarea class="input" id="lt-preview" style="min-height:320px;line-height:1.95;font-size:.94rem;background:var(--silver-50)"></textarea>
+      <div class="seg" style="align-self:flex-start">
+        <button type="button" class="active" id="lt-tab-paper">معاينة الورق الرسمي (PDF / طباعة)</button>
+        <button type="button" id="lt-tab-text">تعديل نص الخطاب</button>
+      </div>
+      <div id="lt-paper-wrap" style="background:#e2e8f0;padding:14px;border-radius:14px;overflow:auto;max-height:760px">
+        <div id="lt-paper-preview" style="max-width:794px;margin:0 auto;box-shadow:0 10px 30px rgba(15,23,42,.18);border-radius:6px;overflow:hidden;background:#fff"></div>
+      </div>
+      <textarea class="input" id="lt-preview" style="display:none;min-height:320px;line-height:1.95;font-size:.94rem;background:var(--silver-50)"></textarea>
     </section>
   </div>`;
 
@@ -1382,9 +1389,9 @@ export async function renderLetters(el) {
   const buildPurposeHtmlTable = () => {
     const { sum } = computePurposeStats();
     const totalNum = sum || parseMoney($('#lt-amt', el).value);
-    return `<table style="width:100%;border-collapse:collapse;margin:18px 0;font-size:14px">
+    return `<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px">
       <thead>
-        <tr style="background:#071a28;color:#fff">
+        <tr style="background:#0d478a;color:#fff">
           <th style="border:1px solid #cbd5e1;padding:9px 10px;width:46px;text-align:center">#</th>
           <th style="border:1px solid #cbd5e1;padding:9px 12px;text-align:right">الغرض / سبب التمويل</th>
           <th style="border:1px solid #cbd5e1;padding:9px 12px;width:190px;text-align:center">المبلغ (ريال سعودي)</th>
@@ -1393,17 +1400,17 @@ export async function renderLetters(el) {
       <tbody>
         ${purposeRows.map((r, i) => {
           const amtNum = parseMoney(r.amount);
-          return `<tr>
-            <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:center;font-weight:700">${i + 1}</td>
+          return `<tr style="background:${i % 2 === 1 ? '#f8fafc' : '#ffffff'}">
+            <td style="border:1px solid #cbd5e1;padding:8px 10px;text-align:center;font-weight:700;color:#0d478a">${i + 1}</td>
             <td style="border:1px solid #cbd5e1;padding:8px 12px">${esc(r.reason.trim() || '..............................')}</td>
             <td style="border:1px solid #cbd5e1;padding:8px 12px;text-align:center;font-weight:600">${esc(amtNum > 0 ? fmtMoney(amtNum) + ' ريال' : (r.amount.trim() || '................'))}</td>
           </tr>`;
         }).join('')}
       </tbody>
       <tfoot>
-        <tr style="background:#f1f5f9;font-weight:800">
-          <td colspan="2" style="border:1px solid #cbd5e1;padding:9px 12px;text-align:right">الإجمالي الكلي</td>
-          <td style="border:1px solid #cbd5e1;padding:9px 12px;text-align:center;color:#0284c7">${esc(totalNum > 0 ? fmtMoney(totalNum) + ' ريال' : '................')}</td>
+        <tr style="background:#eff6ff;font-weight:800">
+          <td colspan="2" style="border:1px solid #cbd5e1;padding:9px 12px;text-align:right;color:#0d478a">الإجمالي الكلي</td>
+          <td style="border:1px solid #cbd5e1;padding:9px 12px;text-align:center;color:#0d478a">${esc(totalNum > 0 ? fmtMoney(totalNum) + ' ريال' : '................')}</td>
         </tr>
       </tfoot>
     </table>`;
@@ -1441,6 +1448,8 @@ export async function renderLetters(el) {
     let out = tpl.body;
     for (const [k, v] of Object.entries(map)) out = out.split(k).join(v);
     $('#lt-preview', el).value = out.replace(/\n{3,}/g, '\n\n').trim();
+    const paper = $('#lt-paper-preview', el);
+    if (paper) paper.innerHTML = buildLetterHtmlFragment(true);
   };
 
   const paintPurposeRows = () => {
@@ -1483,38 +1492,69 @@ export async function renderLetters(el) {
     $(id, el).onchange = renderPreview;
   });
   $('#lt-copy', el).onclick = () => copyText($('#lt-preview', el).value);
-  const buildLetterHtmlFragment = () => {
+  const OFFICIAL_WAVE_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 148" width="800" height="148" preserveAspectRatio="none">' +
+    '<path d="M0,126 C245,172 495,12 800,32 L800,52 C495,30 245,180 0,132 Z" fill="#8c96a0"/>' +
+    '<path d="M0,132 C260,180 510,34 800,52 L800,78 C510,56 260,188 0,136 Z" fill="#0d478a"/>' +
+    '</svg>',
+  );
+  const buildLetterHtmlFragment = (compactPreview = false) => {
     const txt = $('#lt-preview', el).value;
     const purposeText = buildPurposeTextTable();
     const htmlBody = txt.includes(purposeText)
       ? txt.split(purposeText).map((part) => `<div style="white-space:pre-wrap">${esc(part)}</div>`).join(buildPurposeHtmlTable())
       : `<div style="white-space:pre-wrap">${esc(txt)}</div>`;
-    return `<div dir="rtl" style="position:relative;font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#0f172a;line-height:2;font-size:14.5px;background:#fff;min-height:1020px;display:flex;flex-direction:column;overflow:hidden">
-      <div style="position:relative;height:132px">
-        <svg viewBox="0 0 800 132" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%">
-          <path d="M0,115 C240,155 500,8 800,32 L800,52 C500,28 240,168 0,122 Z" fill="#8c96a0"/>
-          <path d="M0,122 C255,168 515,32 800,52 L800,76 C515,54 255,176 0,126 Z" fill="#0d478a"/>
-        </svg>
-        <img src="${LOGO_SRC}" alt="جنان برو" style="position:absolute;left:28px;top:14px;height:76px">
-        <div style="position:absolute;right:32px;top:16px;text-align:right;font-size:12px;color:#475569">
-          <b style="color:#0d478a;font-size:14px">جنان برو للاستشارات التمويلية</b>
+    return `<div dir="rtl" style="position:relative;font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#0f172a;line-height:1.95;font-size:14.5px;background:#fff;width:${compactPreview ? '100%' : '794px'};min-height:${compactPreview ? '920px' : '1122px'};display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box">
+      <div style="position:relative;height:148px;width:100%;flex-shrink:0">
+        <img src="${OFFICIAL_WAVE_SVG}" alt="" style="position:absolute;inset:0;width:100%;height:148px;display:block">
+        <img src="${LOGO_SRC}" alt="جنان برو" style="position:absolute;left:28px;top:12px;height:82px;object-fit:contain">
+        <div style="position:absolute;right:34px;top:86px;text-align:right;font-size:12px;color:#475569">
           <div>التاريخ: ${esc(todayStr)}</div>
         </div>
       </div>
-      <img src="${LOGO_SRC}" alt="" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:360px;opacity:0.07;pointer-events:none">
-      <div style="position:relative;z-index:1;padding:12px 38px 28px;flex:1">${htmlBody}</div>
-      <div style="position:relative;z-index:1;margin:0 34px 18px;padding-top:10px;border-top:2px solid #0d478a;text-align:center;font-size:12px;font-weight:700;color:#0d478a">
+      <img src="${LOGO_SRC}" alt="" style="position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:380px;opacity:0.075;pointer-events:none">
+      <div style="position:relative;z-index:1;padding:10px 42px 24px;flex:1">${htmlBody}</div>
+      <div style="position:relative;z-index:1;margin:0 34px 22px;padding-top:10px;border-top:2px solid #0d478a;text-align:center;font-size:12px;font-weight:700;color:#0d478a">
         جنان برو &nbsp;|&nbsp; الرقم الوطني الموحد: 7055290048 &nbsp;|&nbsp; العنوان: الرياض، طريق عمر بن الخطاب &nbsp;|&nbsp; الجوال: 0569202920
       </div>
     </div>`;
   };
+  const syncPaperPreview = () => {
+    const paper = $('#lt-paper-preview', el);
+    if (paper) paper.innerHTML = buildLetterHtmlFragment(true);
+  };
+  $('#lt-preview', el).oninput = syncPaperPreview;
+  $('#lt-tab-paper', el).onclick = () => {
+    $('#lt-tab-paper', el).classList.add('active');
+    $('#lt-tab-text', el).classList.remove('active');
+    $('#lt-paper-wrap', el).style.display = 'block';
+    $('#lt-preview', el).style.display = 'none';
+    syncPaperPreview();
+  };
+  $('#lt-tab-text', el).onclick = () => {
+    $('#lt-tab-text', el).classList.add('active');
+    $('#lt-tab-paper', el).classList.remove('active');
+    $('#lt-paper-wrap', el).style.display = 'none';
+    $('#lt-preview', el).style.display = 'block';
+  };
   const openPrintWindow = () => {
-    const w = window.open('', '_blank', 'width=850,height=950');
+    const w = window.open('', '_blank', 'width=850,height=980');
     if (!w) return toast('اسمح بالنوافذ المنبثقة للطباعة', 'err');
     w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>خطاب طلب تمويل — جنان برو</title>
       <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
-      <style>body{margin:0;background:#fff}@media print{@page{margin:12mm}}</style></head>
-      <body>${buildLetterHtmlFragment()}<script>window.onload=()=>setTimeout(()=>window.print(),250);</script></body></html>`);
+      <style>
+        *{box-sizing:border-box;-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+        html,body{margin:0;padding:0;background:#fff}
+        @page{size:A4 portrait;margin:0}
+        @media print{html,body{width:210mm;margin:0;padding:0}}
+      </style></head>
+      <body>${buildLetterHtmlFragment(false)}<script>
+        window.onload=()=>{
+          const imgs=Array.from(document.images);
+          Promise.all(imgs.map(im=>im.complete?Promise.resolve():new Promise(r=>{im.onload=r;im.onerror=r;})))
+            .then(()=>setTimeout(()=>window.print(),300));
+        };
+      </script></body></html>`);
     w.document.close();
   };
   const loadHtml2Pdf = () => new Promise((resolve, reject) => {
@@ -1529,7 +1569,7 @@ export async function renderLetters(el) {
     const btn = e.currentTarget;
     btn.disabled = true;
     const orig = btn.innerHTML;
-    btn.textContent = 'جارٍ تجهيز ملف PDF…';
+    btn.textContent = 'جارٍ تجهيز ملف PDF على الورق الرسمي…';
     const estName = ($('#lt-est', el).value.trim() || 'منشأة').replace(/[\\/:*?"<>|]+/g, '-');
     const filename = `خطاب-طلب-تمويل-${estName}.pdf`;
     let host = null;
@@ -1537,16 +1577,17 @@ export async function renderLetters(el) {
       const h2p = await loadHtml2Pdf();
       host = document.createElement('div');
       host.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;background:#fff;z-index:-1';
-      host.innerHTML = buildLetterHtmlFragment();
+      host.innerHTML = buildLetterHtmlFragment(false);
       document.body.appendChild(host);
+      await Promise.all(Array.from(host.querySelectorAll('img')).map((im) => (im.complete ? Promise.resolve() : new Promise((r) => { im.onload = r; im.onerror = r; }))));
       await h2p().set({
-        margin: [8, 8, 8, 8],
+        margin: [0, 0, 0, 0],
         filename,
         image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, letterRendering: false },
+        html2canvas: { scale: 2, useCORS: true, letterRendering: false, backgroundColor: '#ffffff' },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
       }).from(host.firstElementChild).save();
-      toast('تم حفظ ملف PDF على جهازك بنجاح ✓');
+      toast('تم حفظ ملف PDF على ورق جنان برو الرسمي بنجاح ✓');
     } catch {
       toast('تعذر التحميل المباشر — سيتم فتح نافذة الطباعة لحفظ PDF', 'info');
       openPrintWindow();
