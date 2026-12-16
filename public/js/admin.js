@@ -70,6 +70,26 @@ export async function renderOverview(el) {
         </div>
       </section>
 
+      ${(() => {
+        const lr = d.loginRadar || { onlineCount: 0, enteredTodayCount: 0, absentTodayCount: 0, inactive3dCount: 0, neverLoggedInCount: 0, list: [] };
+        return `<section class="card stack" id="ad-login-radar" style="gap:10px">
+          <div class="spread wrap" style="gap:8px">
+            <div>
+              <h3 style="margin:0;color:var(--navy-900)">👁️ رادار دخول ونشاط الموظفين في البرنامج</h3>
+              <div class="xs muted" style="margin-top:2px">متابعة فورية لمن دخل البرنامج اليوم ومن لم يدخل منذ أيام</div>
+            </div>
+            <div class="row wrap" style="gap:6px" id="ad-lr-filters">
+              <button type="button" class="btn sm" data-lr-f="all">الكل (${lr.list.length})</button>
+              <button type="button" class="btn outline sm" data-lr-f="online" style="border-color:#22c55e;color:#15803d">🟢 متصل الآن (${lr.onlineCount})</button>
+              <button type="button" class="btn outline sm" data-lr-f="today" style="border-color:#3b82f6;color:#1d4ed8">🔵 دخل اليوم (${lr.enteredTodayCount})</button>
+              <button type="button" class="btn outline sm" data-lr-f="absent_today" style="border-color:#f59e0b;color:#b45309">🟡 لم يدخل اليوم (${lr.absentTodayCount})</button>
+              <button type="button" class="btn outline sm" data-lr-f="inactive" style="border-color:#ef4444;color:#b91c1c">🔴 غائب +3 أيام / لم يدخل (${lr.inactive3dCount + lr.neverLoggedInCount})</button>
+            </div>
+          </div>
+          <div id="ad-lr-body"></div>
+        </section>`;
+      })()}
+
       <div class="adm-sec-h">أدوات إدارة العمليات والتوزيع</div>
       <section class="adm-ops-grid">
         <article class="adm-op-card">
@@ -259,6 +279,76 @@ export async function renderOverview(el) {
         </table></div>` : `<p class="small muted">ستُضاف هنا تلقائياً كل منشأة جديدة يسجلها أي موظف (الاسم ورقم الجوال وسبب عدم الإكمال).</p>`}
       </section>
     </div>`;
+
+    // رادار دخول ونشاط الموظفين (تصفية فورية + تنبيه بضغطة زر)
+    const lrList = d.loginRadar?.list || [];
+    let lrFilter = 'all';
+    const fmtAgo = (item) => {
+      if (item.status === 'never' || !item.last_active_at) return 'لم يدخل البرنامج أبداً';
+      if (item.minutes_since_active <= 2) return 'الآن';
+      if (item.minutes_since_active < 60) return `منذ ${item.minutes_since_active} دقيقة`;
+      if (item.minutes_since_active < 24 * 60) return `منذ ${Math.floor(item.minutes_since_active / 60)} ساعة`;
+      return `منذ ${item.days_since_active} يوم`;
+    };
+    const lrBadge = (item) => {
+      if (!item.active) return '<span class="badge danger">حساب موقوف</span>';
+      if (item.status === 'online') return '<span class="badge ok" style="background:#dcfce7;color:#15803d;border:1px solid #86efac">🟢 متصل الآن</span>';
+      if (item.status === 'today') return '<span class="badge aqua" style="background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd">🔵 دخل اليوم</span>';
+      if (item.status === 'recent') return `<span class="badge warn">🟡 غائب (${fmtAgo(item)})</span>`;
+      if (item.status === 'inactive') return `<span class="badge danger">🔴 لم يدخل ${fmtAgo(item)}</span>`;
+      return '<span class="badge danger" style="background:#1e293b;color:#fff">⚫ لم يدخل أبداً</span>';
+    };
+    const paintLoginRadar = () => {
+      const box = $('#ad-lr-body', el);
+      if (!box) return;
+      const filtered = lrList.filter((x) => {
+        if (lrFilter === 'online') return x.status === 'online';
+        if (lrFilter === 'today') return x.entered_today;
+        if (lrFilter === 'absent_today') return !x.entered_today;
+        if (lrFilter === 'inactive') return x.status === 'inactive' || x.status === 'never';
+        return true;
+      });
+      box.innerHTML = filtered.length ? `<div class="table-wrap"><table class="t">
+        <thead><tr><th>الموظف</th><th>حالة الدخول</th><th>آخر دخول / نشاط</th><th>حركات اليوم</th><th>إجراء سريع</th></tr></thead>
+        <tbody>${filtered.map((u) => `<tr>
+          <td><b style="cursor:pointer;color:var(--navy-900)" data-lr-emp="${u.id}">${esc(u.full_name)}</b><div class="xs muted">@${esc(u.username)}</div></td>
+          <td>${lrBadge(u)}</td>
+          <td class="xs">${u.last_active_at ? `<b>${fmtAgo(u)}</b><div class="muted">${fmtDT(u.last_active_at)}</div>` : '<span class="muted">لم يسجل دخولاً بعد</span>'}</td>
+          <td class="num">${u.today_actions || 0}</td>
+          <td><div class="row" style="gap:6px">
+            <button type="button" class="btn outline sm" data-lr-nudge="${u.id}" data-lr-name="${esc(u.full_name)}" title="إرسال تنبيه فوري داخل البرنامج">📣 تنبيه</button>
+            ${u.phone ? `<a class="iconbtn wa" target="_blank" rel="noopener" href="${waLink(u.phone, `السلام عليكم ${u.full_name}، نرجو الدخول لبرنامج تمويلي وتحديث معاملاتك اليوم.`)}" title="تذكير واتساب">${icon('wa', 'sm')}</a>` : ''}
+          </div></td>
+        </tr>`).join('')}</tbody>
+      </table></div>` : `<div class="xs muted" style="padding:8px">لا يوجد موظفون مطابقون لهذه التصفية حالياً ✓</div>`;
+
+      $$('[data-lr-emp]', box).forEach((b) => { b.onclick = () => go(`#/admin/emp/${b.dataset.lrEmp}`); });
+      $$('[data-lr-nudge]', box).forEach((b) => {
+        b.onclick = async () => {
+          b.disabled = true;
+          try {
+            await api('/admin/announcements', {
+              method: 'POST',
+              body: {
+                title: 'تنبيه متابعة من مدير النظام',
+                body: `مرحباً ${b.dataset.lrName}، يرجى الدخول لبرنامج تمويلي والاطلاع على معاملاتك ومهامك اليوم وتحديثها.`,
+                priority: 'urgent',
+                target_user_id: Number(b.dataset.lrNudge),
+              },
+            });
+            toast(`تم إرسال تنبيه فوري إلى ${b.dataset.lrName} ✓`);
+          } catch (err) { fail(err); } finally { b.disabled = false; }
+        };
+      });
+    };
+    $$('[data-lr-f]', el).forEach((b) => {
+      b.onclick = () => {
+        lrFilter = b.dataset.lrF;
+        $$('[data-lr-f]', el).forEach((x) => { x.classList.toggle('outline', x !== b); });
+        paintLoginRadar();
+      };
+    });
+    paintLoginRadar();
 
     const openAdminPopup = async (kind) => {
       document.getElementById('adm-pop-ov')?.remove();

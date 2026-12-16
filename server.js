@@ -115,6 +115,7 @@ function verifySignedSession(val) {
 }
 
 // ---------- المصادقة ----------
+const lastPresenceTouch = new Map();
 app.use((req, res, next) => {
   const cookies = parseCookies(req);
   const token = cookies[COOKIE];
@@ -127,6 +128,16 @@ app.use((req, res, next) => {
     if (uid) {
       const row = q.get('SELECT * FROM users WHERE id = ? AND active = 1', uid);
       if (row) req.user = row;
+    }
+  }
+  if (req.user && req.path.startsWith('/api/')) {
+    const nowMs = Date.now();
+    const prevTouch = lastPresenceTouch.get(req.user.id) || (req.user.last_login_at ? new Date(req.user.last_login_at).getTime() : 0);
+    if (nowMs - prevTouch > 10 * 60 * 1000) {
+      lastPresenceTouch.set(req.user.id, nowMs);
+      const iso = nowIso();
+      try { q.run('UPDATE users SET last_login_at = ? WHERE id = ?', iso, req.user.id); } catch { /* ignore */ }
+      req.user.last_login_at = iso;
     }
   }
   next();
@@ -1593,6 +1604,8 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const s = getSettings();
   const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today();
   const emps = q.all("SELECT * FROM users WHERE role = 'employee' AND approval_status = 'approved' ORDER BY active DESC, full_name");
+  const nowMs = Date.now();
+  const todayStartIso = `${d}T00:00:00.000Z`;
   const rows = emps.map((u) => {
     const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', u.id, d);
     const stats = A.dayStats(u.id, d, s);
@@ -1605,8 +1618,59 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
       completed: dCounts.completed || 0,
       total: (dCounts.pending_accept || 0) + (dCounts.in_progress || 0) + (dCounts.completed || 0),
     };
-    return { user: publicUser(u), attendance: att || null, stats, overdue: alerts.filter((a) => a.level === 'danger').length, warnings: alerts.filter((a) => a.level === 'warn').length, counts, dealStats };
+    const lastAct = q.get('SELECT MAX(created_at) AS last_at, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today_n FROM activity WHERE user_id = ?', todayStartIso, u.id);
+    const candidates = [u.last_login_at, lastAct?.last_at, att?.check_in_at].filter(Boolean).sort();
+    const lastActiveAt = candidates.length ? candidates[candidates.length - 1] : null;
+    const diffMs = lastActiveAt ? Math.max(0, nowMs - new Date(lastActiveAt).getTime()) : null;
+    const minutesSince = diffMs !== null ? Math.floor(diffMs / 60000) : null;
+    const daysSince = diffMs !== null ? Math.floor(diffMs / 86400000) : null;
+    const enteredToday = Boolean(lastActiveAt && lastActiveAt.slice(0, 10) === today());
+    const activityStatus = !lastActiveAt
+      ? 'never'
+      : minutesSince <= 15
+        ? 'online'
+        : enteredToday
+          ? 'today'
+          : daysSince >= 3
+            ? 'inactive'
+            : 'recent';
+    return {
+      user: publicUser(u),
+      attendance: att || null,
+      stats,
+      overdue: alerts.filter((a) => a.level === 'danger').length,
+      warnings: alerts.filter((a) => a.level === 'warn').length,
+      counts,
+      dealStats,
+      presence: {
+        last_active_at: lastActiveAt,
+        minutes_since_active: minutesSince,
+        days_since_active: daysSince,
+        entered_today: enteredToday,
+        today_actions: Number(lastAct?.today_n || 0),
+        status: activityStatus,
+      },
+    };
   });
+  const activeRows = rows.filter((r) => r.user.active);
+  const loginRadar = {
+    onlineCount: activeRows.filter((r) => r.presence.status === 'online').length,
+    enteredTodayCount: activeRows.filter((r) => r.presence.entered_today).length,
+    absentTodayCount: activeRows.filter((r) => !r.presence.entered_today).length,
+    inactive3dCount: activeRows.filter((r) => r.presence.status === 'inactive').length,
+    neverLoggedInCount: activeRows.filter((r) => r.presence.status === 'never').length,
+    list: rows.map((r) => ({
+      id: r.user.id,
+      full_name: r.user.full_name,
+      username: r.user.username,
+      phone: r.user.phone,
+      active: r.user.active,
+      ...r.presence,
+    })).sort((a, b) => {
+      const rank = { never: 0, inactive: 1, recent: 2, today: 3, online: 4 };
+      return (rank[a.status] ?? 5) - (rank[b.status] ?? 5);
+    }),
+  };
   const totals = rows.reduce((t, r) => ({
     present: t.present + (r.attendance?.check_in_at ? 1 : 0), touches: t.touches + r.stats.touches, offers: t.offers + r.stats.offers,
     newContacts: t.newContacts + r.stats.newContacts, deals: t.deals + r.stats.deals, overdue: t.overdue + r.overdue,
@@ -1618,7 +1682,7 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const establishmentsCount = q.get('SELECT COUNT(*) n FROM establishments').n;
   const recentEstablishments = q.all(`SELECT e.*, u.full_name AS registered_by_name FROM establishments e LEFT JOIN users u ON u.id = e.registered_by ORDER BY e.created_at DESC LIMIT 8`);
   const adminBriefing = A.computeAdminBriefing(s);
-  res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
+  res.json({ date: d, employees: rows, loginRadar, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
 }));
 app.get('/api/admin/requests', requirePerm('manage_users'), (req, res) => {
   const registrations = q.all("SELECT * FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC").map(publicUser);
