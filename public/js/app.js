@@ -626,57 +626,267 @@ function typeText(el, text, speed = 28) {
     const t = setInterval(() => { el.textContent = text.slice(0, ++i); if (i >= text.length) { clearInterval(t); el.classList.remove('typing'); res(); } }, speed);
   });
 }
-const ONBOARDING_SCENES = [
+const EMPLOYEE_VIDEO_SCENES = [
   {
-    badge: 'المشهد 1 من 6 · المقدمة',
+    badge: 'المشهد 1 من 8 · المقدمة والخدمات',
     icon: '🚀',
     accent: '#0ea5e9',
     title: 'أهلاً بك في منصة «تمويلي — جنان برو»',
-    body: 'منصتك الذكية المتكاملة لترشيح الجهات التمويلية، متابعة العملاء والوسطاء، إدارة معاملات التمويل، ومضاعفة إنتاجيتك اليومية بأعلى معايير الاحترافية.',
-    highlights: ['ترشيح ذكي لأفضل جهة تمويلية', 'حاسبة تمويل وخطابات رسمية فورية', 'مرشد آلي يتابع معك خطوة بخطوة'],
+    body: 'منصتك الذكية المتكاملة لترشيح الجهات التمويلية، متابعة العملاء والوسطاء، إدارة معاملات التمويل، ومضاعفة إنتاجيتك وعمولاتك اليومية بأعلى معايير الاحترافية.',
+    highlights: ['ترشيح ذكي لأفضل جهة تمويلية', 'حاسبة تمويل وخطابات رسمية بالهوية', 'مرشد آلي يتابع معك خطوة بخطوة'],
   },
   {
-    badge: 'المشهد 2 من 6 · الانضباط والأهداف',
+    badge: 'المشهد 2 من 8 · الانضباط والتارجت',
     icon: '🎯',
     accent: '#8b5cf6',
     title: 'مهلة الـ 10 أيام والتارجت الشهري (3 طلبات)',
     body: 'عند استلام أي معاملة يبدأ العد التنازلي (10 أيام) مع تنبيه عند بقاء 5 أيام — وعند انتهاء المهلة دون إنجاز تُسحب تلقائياً لموظف آخر. والهدف الشهري لكل موظف هو تقديم 3 طلبات على الأقل شهرياً.',
-    highlights: ['مهلة 10 أيام + سحب وتحويل تلقائي', 'الهدف الشهري: 3 طلبات مقدّمة شهرياً', 'تقييم 15 يوم يحدد أولوية توزيع المعاملات'],
+    highlights: ['مهلة 10 أيام + سحب وتحويل تلقائي', 'الهدف الشهري: 3 طلبات شهرياً', 'تقييم 15 يوم يحدد أولوية التوزيع'],
   },
   {
-    badge: 'المشهد 3 من 6 · تجهيز الملفات',
+    badge: 'المشهد 3 من 8 · الفحص الذكي والإقرارات',
     icon: '📂',
     accent: '#10b981',
-    title: 'أيقونات المستندات وقاعدة الجاهزية (70%–75%)',
-    body: 'بمجرد إدخال اسم المنشأة واسم المالك ورقم الجوال، تفتح لك أيقونات جميع المستندات المطلوبة للجهة المختارة. وعند استيفاء المستندات الأساسية ينبّهك النظام بإمكانية الرفع فوراً واستكمال النواقص الثانوية لاحقاً.',
-    highlights: ['رفع كل مستند داخل أيقونته الصحيحة', 'تنبيه فوري عند بقاء مستند أساسي ناقص', 'نسخ النواقص للعميل بضغطة زر'],
+    title: 'أيقونات المستندات، الإقرارات الربعية، وقاعدة 70%–75%',
+    body: 'تفتح لك أيقونات المستندات حسب نوع التمويل (بما فيها 16 أيقونة ربع سنوية للإقرارات الضريبية وإشعارات السداد لعامين). ويفحص النظام كل ملف فور رفعه ليكشف الانتهاء وتعارض الأسماء والتكرار.',
+    highlights: ['16 أيقونة ربع سنوية للقيمة المضافة', 'كشف تلقائي للانتهاء والملفات المكررة', 'جاهزية 70%–75% للرفع الفوري'],
   },
   {
-    badge: 'المشهد 4 من 6 · الفحص الذكي والضغط ZIP',
-    icon: '🛡️',
+    badge: 'المشهد 4 من 8 · بوابة الوسيط والعميل',
+    icon: '🔐',
+    accent: '#0284c7',
+    title: 'بوابة رفع الوسيط / العميل الآمنة (كود 6 أرقام)',
+    body: 'من الرئيسية أو من داخل أي معاملة، اضغط «🔐 فتح جلسة رفع لوسيط / عميل» لتوليد رابط معزول وكود 6 أرقام. يرفع الوسيط المستندات فقط دون رؤية النظام، وفور مراجعتك وضغطها ZIP وإرسالها للإدارة تُحرق الجلسة وتختفي نهائياً.',
+    highlights: ['كود 6 أرقام + رابط معزول Zero-Trust', 'منع تثبيت التطبيق ومسح آثار الجلسة', 'تنتهي وتُحرق تلقائياً بعد ضغط ZIP'],
+  },
+  {
+    badge: 'المشهد 5 من 8 · أدوات PDF و ZIP',
+    icon: '🧰',
     accent: '#f59e0b',
-    title: 'فحص تلقائي للأخطاء وضغط ZIP بضغطة زر',
-    body: 'يفحص النظام كل ملف فور رفعه ليكشف تواريخ الانتهاء (هجري وميلادي)، تعارض اسم المنشأة أو المالك، وضع مستند في خانة خاطئة، أو تكرار نفس الملف — ثم يضغط كل الملفات في حزمة ZIP منظمة ويرسلها للإدارة.',
-    highlights: ['كشف انتهاء السجل والهوية والزكاة تلقائياً', 'كشف تعارض الأسماء والملفات المكررة', 'حزمة ZIP جاهزة ومرتّبة للإدارة بضغطة زر'],
+    title: 'استوديو أدوات الملفات الذكية (PDF & ZIP)',
+    body: 'من «المزيد» أو من داخل المعاملة، حوّل صور الهوية والسجل إلى PDF واحد، ادمج عدة ملفات PDF في ملف مرتب، اضغط الملفات الثقيلة لتقبلها بوابات البنوك، أو اجمع مستندات العميل في ملف ZIP واحد بأسماء عربية.',
+    highlights: ['تحويل الصور إلى PDF خفيف (A4)', 'دمج عدة ملفات PDF بالترتيب', 'ضغط الملفات وتجميع حزمة ZIP'],
   },
   {
-    badge: 'المشهد 5 من 6 · التحديثات الفورية',
+    badge: 'المشهد 6 من 8 · الحالات الـ 9 والعمولات',
+    icon: '💰',
+    accent: '#059669',
+    title: 'ملخص طلباتي وحالاتها الـ 9 وعمولاتي',
+    body: 'في صفحتك الرئيسية تتابع لحظياً عدادات جميع طلباتك بأيقونات ملونة: 🔵 تقديم · 🟣 استلام · 🟡 نواقص · 🟢 موافقة · 🏦 تم التمويل · 💵 استلم التمويل · 💸 تم التحويل · 🔴 مرفوض · ⚫ كنسل — مع إجمالي التمويل وعمولاتك بالريال.',
+    highlights: ['9 حالات ملونة لحظية لكل طلب', 'حساب تلقائي لإجمالي التمويل', 'متابعة شفافة ومباشرة لعمولاتك'],
+  },
+  {
+    badge: 'المشهد 7 من 8 · التنبيهات باسم الطلب',
     icon: '🔔',
     accent: '#06b6d4',
-    title: 'متابعة لحظية بأيقونات الألوان والإشعارات',
-    body: 'بمجرد رفع الطلب، يصلك كل تحديث من الإدارة فوراً مع صوت تنبيه وشارة ملوّنة بجوار معاملتك: 🔵 تم التقديم · 🟣 تم الاستلام · 🟡 نواقص · 🟢 موافقة ومبلغ التمويل · 💵 استلم التمويل.',
-    highlights: ['تختفي «نواقص» تلقائياً فور اكتمال الملف', 'إشعار فوري وجرس لكل رسالة أو تعميم', 'متابعة دقيقة لمبلغ التمويل وتاريخ الصرف'],
+    title: 'إشعارات وتعليمات فورية باسم الطلب ورقمه',
+    body: 'كل تعليمات أو نواقص أو موافقة من الإدارة تصلك فوراً مع صوت جرس ورسالة واضحة تحمل اسم الطلب ورقمه (#TRX) — وبمجرد استكمال المستند الناقص تختفي حالة «نواقص» وتستكمل المعاملة مسارها.',
+    highlights: ['اسم الطلب ورقمه في كل تعليمة وإشعار', 'صوت تنبيه وجرس فوري للمستجدات', 'توثيق كامل لتاريخ كل إجراء'],
   },
   {
-    badge: 'المشهد 6 من 6 · الخاتمة المهنية الهامة',
+    badge: 'المشهد 8 من 8 · الخاتمة المهنية الهامة',
     icon: '🏛️',
     accent: '#ef4444',
     title: 'آلية العمل الرسمية المعتمدة — هنا وليس عبر واتساب',
-    body: 'تنبيه مهني هام: جميع المعاملات، رفع المستندات، استكمال النواقص، والتعليمات الإدارية تتم حصراً عبر منصة «تمويلي — جنان برو»، ولا يُعتمد إرسال الملفات أو النواقص عبر تطبيق واتساب؛ وذلك لضمان سرية بيانات العملاء، توثيق كل خطوة، وحفظ حقوق الموظف والشركة.\n\nنتمنى لك مسيرة موفّقة وإنجازات متميزة!',
-    highlights: ['رفع جميع الملفات والنواقص حصراً داخل المنصة', 'لا يُعتمد إرسال المستندات عبر واتساب', 'حفظ كامل لسرية العملاء وحقوق الموظف'],
+    body: 'تنبيه مهني هام: جميع المعاملات، رفع المستندات، استكمال النواقص، والتعليمات الإدارية تتم حصراً عبر منصة «تمويلي — جنان برو»، ولا يُعتمد إرسال الملفات أو النواقص عبر واتساب؛ ضماناً لسرية بيانات العملاء وتوثيق كل خطوة وحفظ حقوق الموظف والشركة.\n\nنتمنى لك مسيرة موفّقة وإنجازات متميزة!',
+    highlights: ['رفع جميع الملفات والنواقص حصراً بالمنصة', 'لا يُعتمد إرسال المستندات عبر واتساب', 'حفظ كامل لسرية العملاء وحقوق الموظف'],
     isClosing: true,
   },
 ];
+
+const ADMIN_VIDEO_SCENES = [
+  {
+    badge: 'نسخة الأدمن · 1 من 8 · لوحة القيادة',
+    icon: '👑',
+    accent: '#0ea5e9',
+    title: 'لوحة قيادة مدير النظام — «تمويلي — جنان برو»',
+    body: 'مركز تحكم شامل لإدارة فريق التمويل، توزيع المعاملات بعدالة أو حسب الكفاءة، متابعة الأداء والحضور والتقارير اليومية، ومراقبة كل طلب من لحظة تسجيله حتى تحويل التمويل وصرف العمولات.',
+    highlights: ['رؤية لحظية شاملة للفريق والمعاملات', 'قاعدة بيانات سحابية دائمة ومؤمّنة', 'وصول سريع بالبحث الفوري واختصار Ctrl+K'],
+  },
+  {
+    badge: 'نسخة الأدمن · 2 من 8 · التوزيع والحالات الـ 9',
+    icon: '⚡',
+    accent: '#8b5cf6',
+    title: 'توزيع المعاملات، الحالات الـ 9، والعمولات',
+    body: 'وزّع المعاملات عشوائياً بعدالة أو للأعلى تقييماً. ومن شريط الحالة الملوّن سجّل أي مرحلة من الـ 9 (تقديم، استلام، نواقص، موافقة، تم التمويل، استلم التمويل، تم التحويل، مرفوض، كنسل) مع مبلغ التمويل وعمولة الموظف — أو أرسل ملاحظة فقط دون تغيير الحالة.',
+    highlights: ['9 حالات ملونة + تأكيد باسم الطلب', 'تسجيل مبلغ التمويل وعمولة الموظف', 'زر إرسال ملاحظة فقط + زر إرجاع لقيد التجهيز'],
+  },
+  {
+    badge: 'نسخة الأدمن · 3 من 8 · دليل المنشآت الموحّد',
+    icon: '🏢',
+    accent: '#10b981',
+    title: 'دليل المنشآت المسجلة — التحكم من صفحة واحدة',
+    body: 'اضغط على أي منشأة فتفتح صفحتها بطلباتها واسم الموظف المسؤول ومستنداتها المرفوعة. سجّل من نفس الصفحة الموافقة أو الرفض أو النواقص باختيار المستند المطلوب بضغطة زر، وحمّل ZIP أو ارفع مستنداً مباشرة.',
+    highlights: ['أيقونات الحالة الـ 9 داخل صفحة المنشأة', 'اختيار المستند الناقص بضغطة زر', 'عرض وتحميل ZIP ورفع المستندات من نفس الصفحة'],
+  },
+  {
+    badge: 'نسخة الأدمن · 4 من 8 · رادار جلسات الوسطاء',
+    icon: '🔐',
+    accent: '#0284c7',
+    title: 'رادار جلسات الوسطاء والعملاء — عِلم فوري 100%',
+    body: 'يصلك إشعار فوري لحظة فتح أي موظف لجلسة رفع لوسيط أو عميل. وفي «رادار الجلسات» ترى كل جلسة مفتوحة أو منتهية، ومَن فتحها، وعدد ملفاتها — ويمكنك فتح جلسة مباشرة من الأدمن أو حرق أي جلسة بضغطة زر.',
+    highlights: ['إشعار فوري للأدمن بكل جلسة ومَن فتحها', 'فتح جلسة بكود 6 أرقام من الأدمن مباشرة', 'حرق تلقائي بعد ZIP أو حرق يدوي فوري'],
+  },
+  {
+    badge: 'نسخة الأدمن · 5 من 8 · رادار وصفحة كل موظف',
+    icon: '👥',
+    accent: '#f59e0b',
+    title: 'رادار نشاط الموظفين + صفحة كل موظف الكاملة',
+    body: 'يكشف رادار الدخول المتصلين الآن والغائبين أكثر من 3 أيام مع زر تنبيه فوري وتنبيه خطر التقصير 3 أشهر. وبالضغط على أي موظف تفتح صفحته الكاملة: تقييمه، أيقونات طلباته، عمولاته، حضوره، وتقاريره.',
+    highlights: ['رادار الخمول والتارجت + تنبيه بضغطة زر', 'صفحة كاملة لكل موظف عند الضغط عليه', 'متابعة عمولات وإنجازات كل موظف بدقة'],
+  },
+  {
+    badge: 'نسخة الأدمن · 6 من 8 · تزويد العملاء والتدريب',
+    icon: '🧠',
+    accent: '#06b6d4',
+    title: 'تزويد العملاء والوسطاء (OCR) + تدريب الفاحص الذكي',
+    body: 'ارفع صور أرقام العملاء أو الوسطاء ليستخرجها النظام تلقائياً ويوزعها على الموظفين مع متابعة مَن تواصل ومَن لم يتواصل. ودرّب الفاحص الذكي عبر «مكتبة تعريف المستندات» ليميز النماذج الرسمية تلقائياً.',
+    highlights: ['استخراج الأرقام من الصور وتوزيعها فوراً', 'قياس نسبة تواصل كل موظف لحظياً', 'مكتبة تدريب الفاحص الذكي للوثائق'],
+  },
+  {
+    badge: 'نسخة الأدمن · 7 من 8 · أدوات PDF و ZIP والخطابات',
+    icon: '🧰',
+    accent: '#059669',
+    title: 'استوديو PDF & ZIP + مولّد الخطابات والحاسبة',
+    body: 'حوّل الصور إلى PDF، ادمج عدة ملفات PDF، اضغط الملفات الثقيلة، وجمّع حزم ZIP محلياً بأمان تام — بالإضافة لمولّد الخطابات وعروض التمويل بالهوية الرسمية وحاسبة التمويل الاحترافية.',
+    highlights: ['تحويل صور PDF + دمج + ضغط + ZIP', 'خطابات وعروض رسمية بالهوية والطباعة PDF', 'حاسبة التمويل العادية والعكسية'],
+  },
+  {
+    badge: 'نسخة الأدمن · 8 من 8 · الحوكمة والتوثيق الرسمي',
+    icon: '🏛️',
+    accent: '#ef4444',
+    title: 'حوكمة كاملة — كل تعليمة ومستند موثّق باسم الطلب',
+    body: 'كل تعليمة أو حالة ترسلها تصل للموظف المختص فوراً باسم الطلب ورقمه (#TRX) وتُحفظ في سجل المعاملة وسجل النشاط السحابي. يمكنك إعادة تشغيل هذا الفيديو (بنسخة الأدمن أو نسخة الموظفين) في أي وقت من أيقونة 🎬 بالأعلى.',
+    highlights: ['تعليمات رسمية باسم الطلب ورقمه دائماً', 'سجل نشاط وتوثيق كامل لكل خطوة', 'إعادة تشغيل الفيديو في أي وقت من أيقونة 🎬'],
+    isClosing: true,
+  },
+];
+
+function mountVideoPlayer(container, { initialMode = 'employee', isModal = false, onFinish = null } = {}) {
+  const isAdminUser = state.me?.role === 'admin';
+  const name = firstName(state.me?.full_name || 'بك');
+  let mode = initialMode === 'admin' ? 'admin' : 'employee';
+  let idx = 0;
+  let playing = true;
+  let voiceOn = false;
+  let timer = null;
+  const SCENE_MS = 7000;
+
+  const getScenes = () => (mode === 'admin' ? ADMIN_VIDEO_SCENES : EMPLOYEE_VIDEO_SCENES);
+  const stopVoice = () => { try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } };
+  const cleanup = () => { clearTimeout(timer); stopVoice(); };
+  const speakScene = (sc) => {
+    if (!voiceOn || !('speechSynthesis' in window)) return;
+    stopVoice();
+    try {
+      const utt = new SpeechSynthesisUtterance(`${sc.title}. ${sc.body}`);
+      utt.lang = 'ar-SA';
+      utt.rate = 0.96;
+      window.speechSynthesis.speak(utt);
+    } catch { /* ignore */ }
+  };
+
+  const renderScene = () => {
+    clearTimeout(timer);
+    const scenes = getScenes();
+    if (idx >= scenes.length) idx = scenes.length - 1;
+    const sc = scenes[idx];
+    const isLast = idx === scenes.length - 1;
+    const progressPct = Math.round(((idx + 1) / scenes.length) * 100);
+    const darkBtnStyle = 'background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)';
+    const disabledPrevStyle = idx === 0
+      ? 'background:rgba(255,255,255,.06);color:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1px rgba(255,255,255,.15);opacity:1'
+      : darkBtnStyle;
+
+    container.innerHTML = `
+      <div class="card stack" style="gap:14px;background:linear-gradient(155deg,#0b2538,#071826);color:#fff;border:1.5px solid rgba(47,214,236,.4);border-radius:22px;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.55);width:100%;max-width:720px;margin:0 auto">
+        <div class="spread wrap" style="gap:8px">
+          <div class="row wrap" style="gap:8px;align-items:center">
+            <img src="${LOGO_SRC}" alt="جنان برو" style="height:30px;width:auto">
+            <span class="badge" style="background:rgba(47,214,236,.16);color:#67e8f9;border:1px solid rgba(47,214,236,.4)">🎬 الفيديو التعريفي · أهلاً يا ${esc(name)}</span>
+          </div>
+          <div class="row wrap" style="gap:6px">
+            <button type="button" class="btn sm outline" id="ov-voice" style="${darkBtnStyle}">${voiceOn ? '🔊 الصوت مفعّل' : '🔇 تشغيل الصوت'}</button>
+            <button type="button" class="btn sm outline" id="ov-play" style="${darkBtnStyle}">${playing ? '⏸ إيقاف مؤقت' : '▶ تشغيل'}</button>
+            ${isModal ? `<button type="button" class="btn sm outline" id="ov-close" style="${darkBtnStyle}">✕ إغلاق</button>` : ''}
+          </div>
+        </div>
+
+        ${isAdminUser ? `<div class="row wrap" style="gap:6px;background:rgba(255,255,255,.06);padding:6px;border-radius:12px">
+          <button type="button" class="btn sm grow" id="ov-mode-admin" style="${mode === 'admin' ? 'background:#0ea5e9;color:#fff' : 'background:transparent;color:#cbd5e1;box-shadow:none'}">👑 نسخة الأدمن (8 مشاهد)</button>
+          <button type="button" class="btn sm grow" id="ov-mode-emp" style="${mode === 'employee' ? 'background:#10b981;color:#fff' : 'background:transparent;color:#cbd5e1;box-shadow:none'}">👤 نسخة الموظفين (8 مشاهد)</button>
+        </div>` : ''}
+
+        <div style="display:grid;grid-template-columns:repeat(${scenes.length},1fr);gap:6px">
+          ${scenes.map((_, i) => `<button type="button" data-ov-jump="${i}" title="المشهد ${i + 1}" style="height:7px;border:0;padding:0;cursor:pointer;border-radius:99px;background:${i <= idx ? sc.accent : 'rgba(255,255,255,.18)'};transition:background .3s"></button>`).join('')}
+        </div>
+
+        <div class="stack" style="gap:12px;padding:18px;border-radius:16px;background:${sc.isClosing ? 'linear-gradient(135deg,rgba(239,68,68,.18),rgba(15,23,42,.85))' : 'rgba(255,255,255,.06)'};border:1.5px solid ${sc.isClosing ? '#ef4444' : 'rgba(255,255,255,.12)'};text-align:right">
+          <div class="spread wrap" style="gap:8px">
+            <span class="badge" style="background:${sc.accent};color:#fff;font-weight:800">${esc(sc.badge)}</span>
+            <span style="font-size:2.2rem;line-height:1">${sc.icon}</span>
+          </div>
+          <h2 style="margin:0;color:#fff;font-size:1.28rem;line-height:1.45">${esc(sc.title)}</h2>
+          <p style="margin:0;color:#e2e8f0;font-size:.97rem;line-height:1.85;white-space:pre-line">${esc(sc.body)}</p>
+          <div class="row wrap" style="gap:6px;margin-top:4px">
+            ${sc.highlights.map((h) => `<span class="badge" style="background:rgba(255,255,255,.1);color:#f8fafc;border:1px solid rgba(255,255,255,.18);padding:5px 10px">✓ ${esc(h)}</span>`).join('')}
+          </div>
+        </div>
+
+        <div class="spread wrap" style="gap:8px;align-items:center">
+          <div class="row" style="gap:6px">
+            <button type="button" class="btn outline sm" id="ov-prev" style="${disabledPrevStyle}" ${idx === 0 ? 'disabled' : ''}>السابق</button>
+            ${!isLast ? `<button type="button" class="btn sm" id="ov-next" style="background:${sc.accent};color:#fff">المشهد التالي ◀</button>` : ''}
+          </div>
+          <div class="xs" style="color:#94a3b8">${progressPct}% (${idx + 1}/${scenes.length})</div>
+          ${isLast
+            ? `<button type="button" class="btn ok lg" id="wl-go" style="font-weight:800">${isModal ? '✓ فهمت — إغلاق الفيديو' : '✓ فهمت وألتزم بآلية العمل — دخول للبرنامج'}</button>`
+            : `<button type="button" class="btn outline sm" id="ov-skip" style="${darkBtnStyle}">الانتقال للخاتمة ⏭</button>`}
+        </div>
+      </div>`;
+
+    speakScene(sc);
+
+    $('#ov-voice', container).onclick = () => { voiceOn = !voiceOn; if (!voiceOn) stopVoice(); renderScene(); };
+    $('#ov-play', container).onclick = () => { playing = !playing; renderScene(); };
+    $('#ov-prev', container).onclick = () => { if (idx > 0) { idx--; renderScene(); } };
+    if ($('#ov-next', container)) $('#ov-next', container).onclick = () => { if (idx < scenes.length - 1) { idx++; renderScene(); } };
+    if ($('#ov-skip', container)) $('#ov-skip', container).onclick = () => { idx = scenes.length - 1; playing = false; renderScene(); };
+    if ($('#ov-close', container)) $('#ov-close', container).onclick = () => { cleanup(); if (onFinish) onFinish(); };
+    if ($('#ov-mode-admin', container)) $('#ov-mode-admin', container).onclick = () => { mode = 'admin'; idx = 0; playing = true; renderScene(); };
+    if ($('#ov-mode-emp', container)) $('#ov-mode-emp', container).onclick = () => { mode = 'employee'; idx = 0; playing = true; renderScene(); };
+    $$('[data-ov-jump]', container).forEach((b) => { b.onclick = () => { idx = Number(b.dataset.ovJump); renderScene(); }; });
+    if ($('#wl-go', container)) {
+      $('#wl-go', container).onclick = async () => {
+        cleanup();
+        if (onFinish) await onFinish();
+      };
+    }
+
+    if (playing && !isLast) {
+      timer = setTimeout(() => { idx++; renderScene(); }, SCENE_MS);
+    }
+  };
+
+  renderScene();
+  return cleanup;
+}
+
+export function openInteractiveVideoTour(initialMode = null) {
+  document.getElementById('jenan-video-ov')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'jenan-video-ov';
+  ov.className = 'ann-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(4,15,24,.82);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto';
+  document.body.appendChild(ov);
+  const mode = initialMode || (state.me?.role === 'admin' ? 'admin' : 'employee');
+  const stop = mountVideoPlayer(ov, {
+    initialMode: mode,
+    isModal: true,
+    onFinish: () => ov.remove(),
+  });
+  ov.onclick = (e) => { if (e.target === ov) { stop(); ov.remove(); } };
+}
 
 async function renderWelcome(first) {
   const name = firstName(state.me.full_name);
@@ -703,96 +913,17 @@ async function renderWelcome(first) {
     return;
   }
 
-  let idx = 0;
-  let playing = true;
-  let voiceOn = false;
-  let timer = null;
-  const SCENE_MS = 6500;
-
-  const stopVoice = () => { try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } };
-  const speakScene = (sc) => {
-    if (!voiceOn || !('speechSynthesis' in window)) return;
-    stopVoice();
-    try {
-      const utt = new SpeechSynthesisUtterance(`${sc.title}. ${sc.body}`);
-      utt.lang = 'ar-SA';
-      utt.rate = 0.96;
-      window.speechSynthesis.speak(utt);
-    } catch { /* ignore */ }
-  };
-
-  const renderScene = () => {
-    clearTimeout(timer);
-    const sc = ONBOARDING_SCENES[idx];
-    const isLast = idx === ONBOARDING_SCENES.length - 1;
-    const progressPct = Math.round(((idx + 1) / ONBOARDING_SCENES.length) * 100);
-    root.innerHTML = `
-    <main class="auth" style="padding:18px;max-width:680px;margin:0 auto;width:100%">
-      <div class="card stack" style="gap:14px;background:linear-gradient(155deg,#0b2538,#071826);color:#fff;border:1.5px solid rgba(47,214,236,.35);border-radius:22px;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.45)">
-        <div class="spread wrap" style="gap:8px">
-          <div class="row" style="gap:8px;align-items:center">
-            <img src="${LOGO_SRC}" alt="جنان برو" style="height:30px;width:auto">
-            <span class="badge" style="background:rgba(47,214,236,.16);color:#67e8f9;border:1px solid rgba(47,214,236,.4)">🎬 جولة مرئية · أهلاً يا ${esc(name)}</span>
-          </div>
-          <div class="row" style="gap:6px">
-            <button type="button" class="btn sm outline" id="ov-voice" style="background:rgba(255,255,255,.12);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)">${voiceOn ? '🔊 الصوت مفعّل' : '🔇 تشغيل الصوت'}</button>
-            <button type="button" class="btn sm outline" id="ov-play" style="background:rgba(255,255,255,.12);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)">${playing ? '⏸ إيقاف مؤقت' : '▶ تشغيل'}</button>
-          </div>
-        </div>
-
-        <div style="display:grid;grid-template-columns:repeat(${ONBOARDING_SCENES.length},1fr);gap:6px">
-          ${ONBOARDING_SCENES.map((_, i) => `<div style="height:5px;border-radius:99px;background:${i <= idx ? sc.accent : 'rgba(255,255,255,.15)'};transition:background .3s"></div>`).join('')}
-        </div>
-
-        <div class="stack" style="gap:12px;padding:18px;border-radius:16px;background:${sc.isClosing ? 'linear-gradient(135deg,rgba(239,68,68,.18),rgba(15,23,42,.85))' : 'rgba(255,255,255,.06)'};border:1.5px solid ${sc.isClosing ? '#ef4444' : 'rgba(255,255,255,.12)'};text-align:right">
-          <div class="spread wrap" style="gap:8px">
-            <span class="badge" style="background:${sc.accent};color:#fff;font-weight:800">${esc(sc.badge)}</span>
-            <span style="font-size:2.2rem;line-height:1">${sc.icon}</span>
-          </div>
-          <h2 style="margin:0;color:#fff;font-size:1.3rem;line-height:1.45">${esc(sc.title)}</h2>
-          <p style="margin:0;color:#e2e8f0;font-size:.98rem;line-height:1.85;white-space:pre-line">${esc(sc.body)}</p>
-          <div class="row wrap" style="gap:6px;margin-top:4px">
-            ${sc.highlights.map((h) => `<span class="badge" style="background:rgba(255,255,255,.1);color:#f8fafc;border:1px solid rgba(255,255,255,.18);padding:5px 10px">✓ ${esc(h)}</span>`).join('')}
-          </div>
-        </div>
-
-        <div class="spread wrap" style="gap:8px;align-items:center">
-          <div class="row" style="gap:6px">
-            <button type="button" class="btn outline sm" id="ov-prev" style="color:#fff;border-color:rgba(255,255,255,.25)" ${idx === 0 ? 'disabled' : ''}>السابق</button>
-            ${!isLast ? `<button type="button" class="btn sm" id="ov-next" style="background:${sc.accent};color:#fff">المشهد التالي ◀</button>` : ''}
-          </div>
-          <div class="xs" style="color:#94a3b8">${progressPct}%</div>
-          ${isLast
-            ? `<button type="button" class="btn ok lg" id="wl-go" style="font-weight:800">✓ فهمت وألتزم بآلية العمل — دخول للبرنامج</button>`
-            : `<button type="button" class="btn outline sm" id="ov-skip" style="color:#cbd5e1;border-color:rgba(255,255,255,.2)">الانتقال للخاتمة ⏭</button>`}
-        </div>
-      </div>
-    </main>`;
-
-    speakScene(sc);
-
-    $('#ov-voice').onclick = () => { voiceOn = !voiceOn; if (!voiceOn) stopVoice(); renderScene(); };
-    $('#ov-play').onclick = () => { playing = !playing; renderScene(); };
-    $('#ov-prev').onclick = () => { if (idx > 0) { idx--; renderScene(); } };
-    if ($('#ov-next')) $('#ov-next').onclick = () => { if (idx < ONBOARDING_SCENES.length - 1) { idx++; renderScene(); } };
-    if ($('#ov-skip')) $('#ov-skip').onclick = () => { idx = ONBOARDING_SCENES.length - 1; playing = false; renderScene(); };
-    if ($('#wl-go')) {
-      $('#wl-go').onclick = async () => {
-        clearTimeout(timer);
-        stopVoice();
-        if (!state.me.onboarded) {
-          try { await api('/me/onboarded', { method: 'POST' }); state.me.onboarded = true; } catch { /* ignore */ }
-        }
-        continueFlow();
-      };
-    }
-
-    if (playing && !isLast) {
-      timer = setTimeout(() => { idx++; renderScene(); }, SCENE_MS);
-    }
-  };
-
-  renderScene();
+  root.innerHTML = `<main class="auth" id="wl-video-host" style="padding:18px;width:100%"></main>`;
+  mountVideoPlayer($('#wl-video-host'), {
+    initialMode: state.me?.role === 'admin' ? 'admin' : 'employee',
+    isModal: false,
+    onFinish: async () => {
+      if (!state.me.onboarded) {
+        try { await api('/me/onboarded', { method: 'POST' }); state.me.onboarded = true; } catch { /* ignore */ }
+      }
+      continueFlow();
+    },
+  });
 }
 
 // ---------- بوابة الحضور ----------
@@ -1091,6 +1222,7 @@ function renderShell() {
         </form>
         <button type="button" class="top-secure" id="top-live-sync" title="تحديث تلقائي دوري كل 30 ثانية — اضغط للتحديث الفوري الآن" style="cursor:pointer;border:0">🔄 <span id="top-sync-txt">محدّث الآن</span></button>
         <button class="theme-btn" id="theme-toggle" title="تبديل الوضع الفاتح / الداكن">${curTheme === 'dark' ? '☀️' : '🌙'}</button>
+        <button type="button" class="theme-btn" id="top-video" title="🎬 الفيديو التعريفي الشامل لمزايا التطبيق (نسخة الأدمن + الموظفين)">🎬</button>
         <button type="button" class="theme-btn" id="top-cmd" title="محرك الأوامر والوصول السريع (Ctrl+K)">⚡</button>
         <button type="button" class="theme-btn" id="top-bell" title="مركز الإشعارات والتعاميم" style="position:relative">
           ${icon('bell', 'sm')}
@@ -1109,6 +1241,7 @@ function renderShell() {
     </button>
   </div>`;
   $('#theme-toggle').onclick = () => applyTheme((document.documentElement.getAttribute('data-theme') || 'light') === 'dark' ? 'light' : 'dark');
+  if ($('#top-video')) $('#top-video').onclick = () => openInteractiveVideoTour();
   $('#avatar-btn').onclick = () => go('#/more');
   if ($('#side-user-btn')) $('#side-user-btn').onclick = () => go('#/more');
   if ($('#top-add-deal')) $('#top-add-deal').onclick = () => go('#/admin/deals');
