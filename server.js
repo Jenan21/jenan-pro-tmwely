@@ -1845,8 +1845,18 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const pendingResets = q.get("SELECT COUNT(*) n FROM password_reset_requests WHERE status = 'pending'").n;
   const establishmentsCount = q.get('SELECT COUNT(*) n FROM establishments').n;
   const recentEstablishments = q.all(`SELECT e.*, u.full_name AS registered_by_name FROM establishments e LEFT JOIN users u ON u.id = e.registered_by ORDER BY e.created_at DESC LIMIT 8`);
+  const curMonth = d.slice(0, 7);
+  const dedByEmp = new Map();
+  for (const dr of q.all("SELECT user_id, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM deductions WHERE month_key = ? AND status = 'pending' GROUP BY user_id", curMonth)) {
+    dedByEmp.set(dr.user_id, { count: dr.cnt, total: dr.total });
+  }
+  for (const r of rows) {
+    const info = dedByEmp.get(r.id) || { count: 0, total: 0 };
+    r.deductionsMonth = info;
+  }
+  const dedSum = q.get("SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total FROM deductions WHERE month_key = ? AND status = 'pending'", curMonth) || { cnt: 0, total: 0 };
   const adminBriefing = A.computeAdminBriefing(s);
-  res.json({ date: d, employees: rows, loginRadar, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
+  res.json({ date: d, monthKey: curMonth, employees: rows, loginRadar, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, deductionsSummary: { monthKey: curMonth, pendingCount: dedSum.cnt, pendingTotal: dedSum.total }, adminBriefing });
 }));
 app.get('/api/admin/requests', requirePerm('manage_users'), (req, res) => {
   const registrations = q.all("SELECT * FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC").map(publicUser);
@@ -1896,8 +1906,12 @@ app.get('/api/admin/employee/:id', admin, wrap((req, res) => {
   for (let i = 6; i >= 0; i--) { const day = A.addDays(d, -i); week.push({ date: day, ...A.dayStats(u.id, day, s) }); }
   const empDeals = q.all(`${DEAL_SELECT} WHERE d.assigned_to = ? ORDER BY CASE d.status WHEN 'pending_accept' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, d.created_at DESC LIMIT 200`, u.id).map(Deals.enrichDeal);
   const dealStats = computeEmployeeDealBreakdown(u.id);
+  const curMonth = d.slice(0, 7);
+  const empDeductions = q.all(`SELECT dd.*, cu.full_name AS author_name FROM deductions dd LEFT JOIN users cu ON cu.id = dd.created_by WHERE dd.user_id = ? ORDER BY dd.created_at DESC LIMIT 100`, u.id);
+  const deductionsMonthTotal = empDeductions.filter((x) => x.month_key === curMonth && x.status === 'pending').reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
   res.json({
     user: publicUser(u), alerts, stats, week, deals: empDeals, dealStats,
+    deductions: empDeductions, deductionsMonthTotal, monthKey: curMonth,
     attendance: q.all('SELECT * FROM attendance WHERE user_id = ? ORDER BY date DESC LIMIT 31', u.id),
     interactions: q.all(`SELECT i.*, c.name AS contact_name, c.type AS contact_type FROM interactions i JOIN contacts c ON c.id = i.contact_id WHERE i.user_id = ? ORDER BY i.created_at DESC LIMIT 100`, u.id),
     reports: q.all('SELECT * FROM reports WHERE user_id = ? ORDER BY date DESC LIMIT 30', u.id),
@@ -2134,6 +2148,37 @@ app.get('/api/admin/announcements', requirePerm('send_announcements'), (req, res
   }
   res.json({ rows });
 });
+function normalizeArDigits(str) {
+  return String(str || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+}
+function normalizeArMatch(str) {
+  return String(str || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function extractDeductionFromCircular(text, activeEmps, explicitTargetId) {
+  const norm = normalizeArDigits(text);
+  const amtMatch = /(?:خصم|بخصم|حسم|بحسم|غرامة|غرامه)\s*(?:مبلغ\s*)?(\d+(?:\.\d{1,2})?)\s*(?:ريال|ر\.?\s*س)?/i.exec(norm);
+  if (!amtMatch) return null;
+  const amount = Number(amtMatch[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  let matchedUserId = explicitTargetId || null;
+  if (!matchedUserId && Array.isArray(activeEmps) && activeEmps.length) {
+    const afterMatch = /(?:من|على)\s+([\u0600-\u06FFa-zA-Z]{2,24}(?:\s+[\u0600-\u06FFa-zA-Z]{2,24})?)/.exec(norm);
+    const haystack = normalizeArMatch(afterMatch ? afterMatch[1] : norm);
+    let best = null;
+    for (const emp of activeEmps) {
+      const fullNorm = normalizeArMatch(emp.full_name);
+      const firstToken = fullNorm.split(' ')[0];
+      if (fullNorm && haystack.includes(fullNorm)) { best = emp; break; }
+      if (firstToken && firstToken.length >= 2 && (haystack.startsWith(firstToken) || haystack.includes(` ${firstToken}`) || (afterMatch && haystack.includes(firstToken)))) {
+        best = emp;
+      }
+    }
+    if (best) matchedUserId = best.id;
+  }
+  return { amount, userId: matchedUserId };
+}
+
 app.post('/api/admin/announcements', requirePerm('send_announcements'), wrap((req, res) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
@@ -2150,13 +2195,182 @@ app.post('/api/admin/announcements', requirePerm('send_announcements'), wrap((re
     title, body, priority, targetId, req.user.id);
   const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', r.lastInsertRowid);
   logActivity(req.user.id, 'announcement', `تعميم (${targetUser ? targetUser.full_name : 'الجميع'}): ${title}`);
+
+  // Auto-record financial deduction when attached explicitly OR detected in circular text
+  let deduction = null;
+  const activeEmps = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND active = 1 AND approval_status = 'approved'");
+  let dedAmount = Number(b.deduction_amount) || 0;
+  let dedUserId = b.deduction_user_id ? Number(b.deduction_user_id) : targetId;
+  let dedReason = String(b.deduction_reason || '').trim();
+  if (b.deduction_enabled !== false && (!dedAmount || !dedUserId)) {
+    const parsed = extractDeductionFromCircular(`${title} ${body}`, activeEmps, dedUserId);
+    if (parsed) {
+      if (!dedAmount) dedAmount = parsed.amount;
+      if (!dedUserId) dedUserId = parsed.userId;
+    }
+  }
+  if (b.deduction_enabled !== false && dedAmount > 0 && dedUserId) {
+    const dedUser = q.get('SELECT id, full_name FROM users WHERE id = ?', dedUserId);
+    if (dedUser) {
+      const monthKey = /^\d{4}-\d{2}$/.test(String(b.deduction_month || '')) ? String(b.deduction_month) : today().slice(0, 7);
+      const finalReason = dedReason || body;
+      const dr = q.run(
+        "INSERT INTO deductions(user_id, amount, reason, month_key, status, announcement_id, created_by) VALUES(?, ?, ?, ?, 'pending', ?, ?)",
+        dedUser.id, dedAmount, finalReason, monthKey, ann.id, req.user.id,
+      );
+      deduction = q.get(`SELECT d.*, u.full_name AS employee_name, cu.full_name AS author_name FROM deductions d JOIN users u ON u.id = d.user_id LEFT JOIN users cu ON cu.id = d.created_by WHERE d.id = ?`, dr.lastInsertRowid);
+      logActivity(req.user.id, 'deduction', `خصم تلقائي من تعميم: ${dedAmount} ر.س على ${dedUser.full_name}`);
+    }
+  }
+
   pushAnnouncement(ann);
-  res.json({ announcement: ann });
+  res.json({ announcement: ann, deduction });
 }));
 app.delete('/api/admin/announcements/:id', requirePerm('send_announcements'), (req, res) => {
   q.run('DELETE FROM announcements WHERE id = ?', Number(req.params.id));
   res.json({ ok: true });
 });
+
+// ---------- نظام الخصميات والرواتب (للموظف وللأدمن) ----------
+app.get('/api/me/deductions', auth, wrap((req, res) => {
+  const monthKey = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : today().slice(0, 7);
+  const rows = q.all(`
+    SELECT d.*, cu.full_name AS author_name, a.title AS announcement_title
+    FROM deductions d
+    LEFT JOIN users cu ON cu.id = d.created_by
+    LEFT JOIN announcements a ON a.id = d.announcement_id
+    WHERE d.user_id = ?
+    ORDER BY d.created_at DESC LIMIT 120`, req.user.id);
+  const currentMonthRows = rows.filter((r) => r.month_key === monthKey);
+  const currentMonthPending = currentMonthRows.filter((r) => r.status === 'pending').reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const currentMonthSettled = currentMonthRows.filter((r) => r.status === 'settled').reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const pendingCount = rows.filter((r) => r.status === 'pending').length;
+  res.json({
+    monthKey,
+    rows,
+    currentMonthPending,
+    currentMonthSettled,
+    pendingCount,
+    latest: rows[0] || null,
+  });
+}));
+
+app.get('/api/admin/deductions', admin, wrap((req, res) => {
+  const monthKey = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : today().slice(0, 7);
+  const showAll = req.query.all === '1';
+  const rows = showAll
+    ? q.all(`
+      SELECT d.*, u.full_name AS employee_name, cu.full_name AS author_name, a.title AS announcement_title
+      FROM deductions d
+      JOIN users u ON u.id = d.user_id
+      LEFT JOIN users cu ON cu.id = d.created_by
+      LEFT JOIN announcements a ON a.id = d.announcement_id
+      ORDER BY d.created_at DESC LIMIT 300`)
+    : q.all(`
+      SELECT d.*, u.full_name AS employee_name, cu.full_name AS author_name, a.title AS announcement_title
+      FROM deductions d
+      JOIN users u ON u.id = d.user_id
+      LEFT JOIN users cu ON cu.id = d.created_by
+      LEFT JOIN announcements a ON a.id = d.announcement_id
+      WHERE d.month_key = ?
+      ORDER BY d.created_at DESC`, monthKey);
+
+  const byMap = new Map();
+  for (const r of rows) {
+    if (!byMap.has(r.user_id)) {
+      byMap.set(r.user_id, {
+        user_id: r.user_id,
+        employee_name: r.employee_name,
+        count: 0,
+        pending_count: 0,
+        pending_total: 0,
+        settled_total: 0,
+        waived_total: 0,
+      });
+    }
+    const g = byMap.get(r.user_id);
+    g.count += 1;
+    const amt = Number(r.amount) || 0;
+    if (r.status === 'pending') { g.pending_count += 1; g.pending_total += amt; }
+    else if (r.status === 'settled') g.settled_total += amt;
+    else if (r.status === 'waived') g.waived_total += amt;
+  }
+  const byEmployee = Array.from(byMap.values()).sort((a, b) => b.pending_total - a.pending_total || b.count - a.count);
+  const totals = {
+    pendingTotal: rows.filter((r) => r.status === 'pending').reduce((s, r) => s + (Number(r.amount) || 0), 0),
+    settledTotal: rows.filter((r) => r.status === 'settled').reduce((s, r) => s + (Number(r.amount) || 0), 0),
+    waivedTotal: rows.filter((r) => r.status === 'waived').reduce((s, r) => s + (Number(r.amount) || 0), 0),
+    count: rows.length,
+    pendingCount: rows.filter((r) => r.status === 'pending').length,
+  };
+  res.json({ monthKey, rows, byEmployee, totals });
+}));
+
+app.post('/api/admin/deductions', admin, wrap((req, res) => {
+  const b = req.body || {};
+  const userId = Number(b.user_id);
+  const amount = Number(b.amount);
+  const reason = String(b.reason || '').trim();
+  if (!userId) return bad(res, 'اختر الموظف');
+  if (!Number.isFinite(amount) || amount <= 0) return bad(res, 'أدخل مبلغ خصم صحيح أكبر من صفر');
+  if (!reason) return bad(res, 'سبب الخصم مطلوب');
+  const emp = q.get('SELECT id, full_name FROM users WHERE id = ?', userId);
+  if (!emp) return bad(res, 'الموظف غير موجود', 404);
+  const monthKey = /^\d{4}-\d{2}$/.test(String(b.month_key || '')) ? String(b.month_key) : today().slice(0, 7);
+
+  let annId = null;
+  if (b.notify !== false) {
+    const ar = q.run(
+      "INSERT INTO announcements(title, body, priority, target_user_id, created_by) VALUES(?, ?, 'urgent', ?, ?)",
+      `إشعار خصم مالي (${amount} ريال)`,
+      `تم تسجيل خصم مالي بمبلغ ${amount} ريال سعودي على حسابك لشهر ${monthKey}.\nالسبب: ${reason}`,
+      emp.id,
+      req.user.id,
+    );
+    annId = ar.lastInsertRowid;
+    const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', annId);
+    if (ann) pushAnnouncement(ann);
+  }
+
+  const r = q.run(
+    "INSERT INTO deductions(user_id, amount, reason, month_key, status, announcement_id, created_by, notes) VALUES(?, ?, ?, ?, 'pending', ?, ?, ?)",
+    emp.id, amount, reason, monthKey, annId, req.user.id, String(b.notes || '').trim() || null,
+  );
+  logActivity(req.user.id, 'deduction', `تسجيل خصم ${amount} ر.س على ${emp.full_name}: ${reason}`);
+  const row = q.get(`SELECT d.*, u.full_name AS employee_name, cu.full_name AS author_name FROM deductions d JOIN users u ON u.id = d.user_id LEFT JOIN users cu ON cu.id = d.created_by WHERE d.id = ?`, r.lastInsertRowid);
+  res.json({ deduction: row });
+}));
+
+app.patch('/api/admin/deductions/:id', admin, wrap((req, res) => {
+  const id = Number(req.params.id);
+  const existing = q.get('SELECT * FROM deductions WHERE id = ?', id);
+  if (!existing) return bad(res, 'السجل غير موجود', 404);
+  const b = req.body || {};
+  const nextStatus = ['pending', 'settled', 'waived'].includes(b.status) ? b.status : existing.status;
+  const nextAmount = b.amount !== undefined && Number(b.amount) > 0 ? Number(b.amount) : existing.amount;
+  const nextReason = b.reason !== undefined && String(b.reason).trim() ? String(b.reason).trim() : existing.reason;
+  const nextNotes = b.notes !== undefined ? String(b.notes).trim() : existing.notes;
+  const settledAt = nextStatus === 'settled' ? (existing.settled_at || nowIso()) : null;
+  q.run('UPDATE deductions SET status = ?, amount = ?, reason = ?, notes = ?, settled_at = ? WHERE id = ?',
+    nextStatus, nextAmount, nextReason, nextNotes, settledAt, id);
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/deductions/settle-month', admin, wrap((req, res) => {
+  const b = req.body || {};
+  const userId = Number(b.user_id);
+  const monthKey = /^\d{4}-\d{2}$/.test(String(b.month_key || '')) ? String(b.month_key) : today().slice(0, 7);
+  if (!userId) return bad(res, 'الموظف مطلوب');
+  const r = q.run("UPDATE deductions SET status = 'settled', settled_at = ? WHERE user_id = ? AND month_key = ? AND status = 'pending'",
+    nowIso(), userId, monthKey);
+  logActivity(req.user.id, 'deduction_settle', `تسوية خصميات شهر ${monthKey} للموظف #${userId} (${r.changes} بند)`);
+  res.json({ ok: true, settledCount: r.changes });
+}));
+
+app.delete('/api/admin/deductions/:id', admin, wrap((req, res) => {
+  q.run('DELETE FROM deductions WHERE id = ?', Number(req.params.id));
+  res.json({ ok: true });
+}));
 
 // ---------- توزيع المعاملات العشوائي العادل + المهلة والملفات ----------
 const DEAL_SELECT = `

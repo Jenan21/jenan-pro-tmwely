@@ -1653,3 +1653,49 @@ export async function renderLetters(el) {
   paintPurposeRows();
   renderPreview();
 }
+
+export async function renderMyDeductions(el) {
+  setTitle('الخصميات والمستحقات', 'عرض جميع الخصميات المسجلة والمبلغ والسبب لشهر الراتب');
+  const d = await api('/me/deductions');
+  const rows = d.rows || [];
+  const statusBadge = (st) => {
+    if (st === 'settled') return '<span class="badge ok">✓ تم الخصم مع الراتب</span>';
+    if (st === 'waived') return '<span class="badge">مُعفى / ملغي</span>';
+    return '<span class="badge danger">⏳ سيُخصم من راتب الشهر</span>';
+  };
+  el.innerHTML = `<div class="stack">
+    <section class="card" style="background:linear-gradient(135deg,#fff5f5,#ffffff);border:1.5px solid #fecaca">
+      <div class="spread wrap" style="gap:12px;align-items:center">
+        <div>
+          <div class="xs" style="color:#991b1b;font-weight:800">💸 خصميات شهر ${esc(d.monthKey)} (قيد الخصم عند الراتب)</div>
+          <div style="font-size:1.75rem;font-weight:900;color:#b91c1c;margin-top:4px" class="num">${Number(d.currentMonthPending || 0).toLocaleString('en-US')} <span style="font-size:1rem">ريال</span></div>
+        </div>
+        <div class="row wrap" style="gap:10px">
+          <div class="badge danger" style="padding:8px 12px">قيد الخصم: ${d.pendingCount || 0} بند</div>
+          <div class="badge ok" style="padding:8px 12px">تم خصمه هذا الشهر: ${Number(d.currentMonthSettled || 0).toLocaleString('en-US')} ريال</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card stack" style="gap:12px">
+      <div class="card-h"><h2>📋 سجل الخصميات (${rows.length})</h2></div>
+      ${rows.length ? rows.map((r) => `
+        <div class="item" style="align-items:flex-start;border-right:4px solid ${r.status === 'pending' ? '#ef4444' : r.status === 'settled' ? '#10b981' : '#94a3b8'};padding-right:12px">
+          <div class="grow">
+            <div class="spread wrap" style="gap:8px;margin-bottom:6px">
+              <div style="font-weight:900;font-size:1.05rem;color:${r.status === 'pending' ? '#b91c1c' : 'var(--navy-900)'}">
+                💸 خصم <span class="num">${Number(r.amount).toLocaleString('en-US')}</span> ريال سعودي
+              </div>
+              <div class="row wrap" style="gap:6px">
+                <span class="badge aqua">شهر ${esc(r.month_key)}</span>
+                ${statusBadge(r.status)}
+              </div>
+            </div>
+            <div style="font-weight:600;color:var(--ink-1);line-height:1.7;margin-bottom:6px"><b>السبب:</b> ${esc(r.reason)}</div>
+            <div class="xs muted">تاريخ التسجيل: ${fmtDT(r.created_at)}${r.author_name ? ` · بواسطة: ${esc(r.author_name)}` : ''}${r.settled_at ? ` · تمت التسوية: ${fmtDT(r.settled_at)}` : ''}</div>
+          </div>
+        </div>`).join('') : empty('check', 'لا توجد أي خصميات مسجلة عليك', 'سجلّك نظيف بالكامل — استمر في التميز!')}
+    </section>
+  </div>`;
+}
+

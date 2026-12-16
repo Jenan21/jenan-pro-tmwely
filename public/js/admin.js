@@ -61,72 +61,83 @@ export async function renderOverview(el) {
               <div class="adm-kpi-s">الدوام 8:30 · متابعة لحظية</div>
             </div>
           </a>
-          <a href="#/guide" class="adm-kpi">
-            <div class="adm-kpi-ic kpi-banks" aria-hidden="true">
-              <svg viewBox="0 0 44 44" fill="none"><circle cx="22" cy="22" r="15" fill="#e0f2fe" stroke="#0284c7" stroke-width="2.2"/><polygon points="22,12 25.5,22 22,32 18.5,22" fill="#ef4444"/><polygon points="22,22 25.5,22 22,32 18.5,22" fill="#0284c7"/><circle cx="22" cy="22" r="2.2" fill="#fff"/></svg>
-            </div>
+          <a href="#/admin/deductions" class="adm-kpi" style="${(d.deductionsSummary?.pendingTotal || 0) > 0 ? 'border-color:#fca5a5;background:#fff5f5' : ''}">
+            <div class="adm-kpi-ic" style="background:${(d.deductionsSummary?.pendingTotal || 0) > 0 ? '#fee2e2' : '#ecfdf5'};color:${(d.deductionsSummary?.pendingTotal || 0) > 0 ? '#dc2626' : '#059669'};font-size:1.35rem;display:grid;place-items:center" aria-hidden="true">💸</div>
             <div class="adm-kpi-body">
-              <div class="adm-kpi-l">جهات التمويل النشطة</div>
-              <div class="adm-kpi-v"><b>18</b> جهة مفعلة</div>
-              <div class="adm-kpi-s">تحديث الشروط فوري</div>
+              <div class="adm-kpi-l">الخصميات (${esc(d.monthKey || 'الشهر')})</div>
+              <div class="adm-kpi-v"><b class="num" style="color:${(d.deductionsSummary?.pendingTotal || 0) > 0 ? '#dc2626' : '#059669'}">${Number(d.deductionsSummary?.pendingTotal || 0).toLocaleString('en-US')}</b> ريال</div>
+              <div class="adm-kpi-s">${d.deductionsSummary?.pendingCount || 0} بند قيد الخصم عند الراتب</div>
             </div>
           </a>
         </div>
       </section>
 
-      ${(() => {
-        const lr = d.loginRadar || { onlineCount: 0, enteredTodayCount: 0, absentTodayCount: 0, inactive3dCount: 0, neverLoggedInCount: 0, list: [] };
-        return `<section class="card stack" id="ad-login-radar" style="gap:10px">
-          <div class="spread wrap" style="gap:8px">
-            <div>
-              <h3 style="margin:0;color:var(--navy-900)">👁️ رادار دخول ونشاط الموظفين في البرنامج</h3>
-              <div class="xs muted" style="margin-top:2px">متابعة فورية لمن دخل البرنامج اليوم ومن لم يدخل منذ أيام</div>
+      <!-- 1. قسم الموظفين — الاسم وكم طلب، ضغطة واحدة للدخول لصفحته الكاملة -->
+      <div class="spread wrap" style="gap:8px;align-items:center">
+        <div class="adm-sec-h" style="margin:0">👥 قسم الموظفين (${d.employees.length}) — اضغط على أي موظف لفتح صفحته الكاملة</div>
+        <a href="#/admin/users" class="btn outline sm">إدارة الحسابات والصلاحيات</a>
+      </div>
+      ${d.employees.length ? `<div class="grid two" style="gap:12px">
+        ${d.employees.map((r) => {
+          const ds = r.dealStats || { pending: 0, in_progress: 0, completed: 0, total: 0 };
+          const ded = r.deductionsMonth || { count: 0, total: 0 };
+          return `
+          <div class="emp" data-emp="${r.user.id}" style="cursor:pointer">
+            <div class="row" style="align-items:center;gap:12px">
+              <div class="mini-score" style="--p:${r.stats.score}"><span>${r.stats.score}</span></div>
+              <div class="grow" style="min-width:0">
+                <div class="row wrap" style="gap:6px;align-items:center">
+                  <strong style="font-size:1rem">${esc(r.user.full_name)}</strong>
+                  ${!r.user.active ? '<span class="badge danger">موقوف</span>' : r.attendance?.check_in_at ? (r.attendance.check_out_at ? '<span class="badge">انصرف</span>' : '<span class="badge ok">حاضر</span>') : '<span class="badge warn">لم يحضر</span>'}
+                  ${ded.total > 0 ? `<span class="badge danger">💸 خصم ${Number(ded.total).toLocaleString('en-US')} ر.س</span>` : ''}
+                </div>
+                <div class="row wrap xs" style="gap:8px;margin-top:6px">
+                  <span class="badge aqua">📋 الطلبات: <b>${ds.total}</b></span>
+                  <span class="badge">جارية: <b>${ds.in_progress + ds.pending}</b></span>
+                  <span class="badge ok">مكتملة: <b>${ds.completed}</b></span>
+                  ${r.overdue ? `<span class="badge danger">متأخرة: ${r.overdue}</span>` : ''}
+                </div>
+              </div>
+              <span class="xs muted" style="font-weight:800">صفحة الموظف ←</span>
             </div>
-            <div class="row wrap" style="gap:6px" id="ad-lr-filters">
-              <button type="button" class="btn sm" data-lr-f="all">الكل (${lr.list.length})</button>
-              <button type="button" class="btn outline sm" data-lr-f="online" style="border-color:#22c55e;color:#15803d">🟢 متصل الآن (${lr.onlineCount})</button>
-              <button type="button" class="btn outline sm" data-lr-f="today" style="border-color:#3b82f6;color:#1d4ed8">🔵 دخل اليوم (${lr.enteredTodayCount})</button>
-              <button type="button" class="btn outline sm" data-lr-f="absent_today" style="border-color:#f59e0b;color:#b45309">🟡 لم يدخل اليوم (${lr.absentTodayCount})</button>
-              <button type="button" class="btn outline sm" data-lr-f="inactive" style="border-color:#ef4444;color:#b91c1c">🔴 غائب +3 أيام / لم يدخل (${lr.inactive3dCount + lr.neverLoggedInCount})</button>
-            </div>
-          </div>
-          <div id="ad-lr-body"></div>
-        </section>`;
-      })()}
+          </div>`;
+        }).join('')}
+      </div>` : `<div class="card">${empty('users', 'لا يوجد موظفون بعد', 'أضف أول موظف من إدارة الفريق')}</div>`}
 
-      <div class="adm-sec-h">أدوات إدارة العمليات والتوزيع</div>
+      <!-- 2. الأقسام الرئيسية المنظمة -->
+      <div class="adm-sec-h">🗂️ الأقسام الرئيسية</div>
       <section class="adm-ops-grid">
         <article class="adm-op-card">
           <div class="adm-op-top">
-            <div class="adm-op-ic op-spark">${icon('spark')}</div>
+            <div class="adm-op-ic op-spark">${icon('briefcase')}</div>
             <div class="adm-op-txt">
-              <h3>توزيع المعاملات العشوائي العادل</h3>
-              <p>إسناد تلقائي ومتابعة مهل 10 و7 أيام</p>
+              <h3>طلبات الجهات التمويلية</h3>
+              <p>توزيع المعاملات، متابعة الحالات والمهل</p>
             </div>
           </div>
-          <button type="button" class="adm-op-btn" data-pop="deals">⚡ بدء التوزيع / متابعة</button>
+          <button type="button" class="adm-op-btn" data-pop="deals">🏦 فتح قسم الطلبات</button>
         </article>
 
         <article class="adm-op-card">
           <div class="adm-op-top">
-            <div class="adm-op-ic op-est">${icon('briefcase')}</div>
+            <div class="adm-op-ic op-est">${icon('compass')}</div>
             <div class="adm-op-txt">
-              <h3>المنشآت المسجلة (الاسم والجوال)</h3>
-              <p>تسجيل تلقائي، بحث، وتصدير Excel</p>
+              <h3>المنشآت المسجلة</h3>
+              <p>سجل المنشآت والشركات والبحث وتصدير Excel</p>
             </div>
           </div>
-          <button type="button" class="adm-op-btn" data-pop="est">📊 عرض المنشآت</button>
+          <button type="button" class="adm-op-btn" data-pop="est">🏢 فتح قسم المنشآت</button>
         </article>
 
         <article class="adm-op-card">
           <div class="adm-op-top">
-            <div class="adm-op-ic op-bank">${icon('compass')}</div>
+            <div class="adm-op-ic" style="background:#fee2e2;color:#dc2626;font-size:1.3rem;display:grid;place-items:center">💸</div>
             <div class="adm-op-txt">
-              <h3>إدارة جهات التمويل والشروط</h3>
-              <p>إضافة جهة أو تعديل الشروط — يتحدث فوراً عند الموظفين</p>
+              <h3>قسم الخصميات والرواتب</h3>
+              <p>كشف خصميات الموظفين الشهرية والتسوية عند الراتب</p>
             </div>
           </div>
-          <button type="button" class="adm-op-btn" data-pop="banks">🏛 إدارة الجهات</button>
+          <a href="#/admin/deductions" class="adm-op-btn" style="text-decoration:none;text-align:center">💸 فتح الخصميات</a>
         </article>
 
         <article class="adm-op-card">
@@ -134,168 +145,59 @@ export async function renderOverview(el) {
             <div class="adm-op-ic op-ann">${icon('bell')}</div>
             <div class="adm-op-txt">
               <h3>التعاميم والرسائل الفورية</h3>
-              <p>إرسال تعميم للجميع أو لموظف محدد</p>
+              <p>إرسال تعميم (مع تسجيل خصم تلقائي عند اللزوم)</p>
             </div>
           </div>
           <button type="button" class="adm-op-btn" data-pop="ann">📣 إرسال تعميم</button>
         </article>
       </section>
 
-      <div class="adm-sec-h">متابعة أداء الموظفين وسجلات العمل</div>
-      <section class="adm-logs-grid">
-        <article class="adm-op-card">
-          <div class="adm-op-top">
-            <div class="adm-op-ic op-rep">${icon('file')}</div>
-            <div class="adm-op-txt">
-              <h3>التقارير اليومية للموظفين</h3>
-              <p>ماذا أنجز كل موظف وماذا سيفعل</p>
+      <!-- 3. رادار النشاط والأدوات الإضافية (قابلة للفتح بدون زحمة) -->
+      ${(() => {
+        const lr = d.loginRadar || { onlineCount: 0, enteredTodayCount: 0, absentTodayCount: 0, inactive3dCount: 0, neverLoggedInCount: 0, list: [] };
+        return `<details class="card" id="ad-login-radar">
+          <summary class="spread wrap" style="list-style:none;cursor:pointer;gap:8px;align-items:center">
+            <div>
+              <strong style="color:var(--navy-900)">👁️ رادار دخول ونشاط الموظفين</strong>
+              <span class="xs muted" style="margin-right:8px">متصل: ${lr.onlineCount} · دخل اليوم: ${lr.enteredTodayCount} · لم يدخل: ${lr.absentTodayCount}</span>
             </div>
+            <span class="badge">عرض الرادار ▾</span>
+          </summary>
+          <div class="stack" style="gap:10px;margin-top:12px">
+            <div class="row wrap" style="gap:6px" id="ad-lr-filters">
+              <button type="button" class="btn sm" data-lr-f="all">الكل (${lr.list.length})</button>
+              <button type="button" class="btn outline sm" data-lr-f="online" style="border-color:#22c55e;color:#15803d">🟢 متصل (${lr.onlineCount})</button>
+              <button type="button" class="btn outline sm" data-lr-f="today" style="border-color:#3b82f6;color:#1d4ed8">🔵 اليوم (${lr.enteredTodayCount})</button>
+              <button type="button" class="btn outline sm" data-lr-f="absent_today" style="border-color:#f59e0b;color:#b45309">🟡 لم يدخل (${lr.absentTodayCount})</button>
+              <button type="button" class="btn outline sm" data-lr-f="inactive" style="border-color:#ef4444;color:#b91c1c">🔴 غائب (${lr.inactive3dCount + lr.neverLoggedInCount})</button>
+            </div>
+            <div id="ad-lr-body"></div>
           </div>
-          <button type="button" class="adm-op-btn" data-pop="reports">📋 عرض التقارير</button>
-        </article>
+        </details>`;
+      })()}
 
-        <article class="adm-op-card">
-          <div class="adm-op-top">
-            <div class="adm-op-ic op-att">${icon('pin')}</div>
-            <div class="adm-op-txt">
-              <h3>سجل الحضور والانصراف</h3>
-              <p>متابعة وتصدير حضور الفريق — الدوام 8:30</p>
-            </div>
-          </div>
-          <button type="button" class="adm-op-btn" data-pop="att">🕒 سجل الحضور</button>
-        </article>
-
-        <article class="adm-op-card">
-          <div class="adm-op-top">
-            <div class="adm-op-ic op-act">${icon('chart')}</div>
-            <div class="adm-op-txt">
-              <h3>سجل النشاط المباشر</h3>
-              <p>الحركات العملية المهمة لحظة بلحظة</p>
-            </div>
-          </div>
-          <button type="button" class="adm-op-btn" data-pop="activity">📈 عرض السجل</button>
-        </article>
-
-        <article class="adm-op-card">
-          <div class="adm-op-top">
-            <div class="adm-op-ic op-spark">${icon('target')}</div>
-            <div class="adm-op-txt">
-              <h3>محرك الإنتاجية والتقييم (15 يوم)</h3>
-              <p>مؤشرات الأداء الـ 7، الرد خلال ساعة، وتصدير Excel</p>
-            </div>
-          </div>
-          <button type="button" class="adm-op-btn" data-pop="productivity">⚡ لوحة الإنتاجية</button>
-        </article>
-      </section>
-
-      <div class="adm-sec-h">الأدوات الذكية والإعدادات (المزيد)</div>
-      <section class="adm-tools-grid">
-        <button type="button" class="adm-tool-card" data-pop="recommend">
-          <div class="adm-tool-ic op-bank">${icon('compass')}</div>
-          <div>
-            <h3>أداة ترشيح الجهات التمويلية</h3>
-            <p>ترشيح الجهة الأنسب لأي منشأة</p>
-          </div>
-        </button>
-        <button type="button" class="adm-tool-card" data-pop="calc">
-          <div class="adm-tool-ic op-calc">${icon('calc')}</div>
-          <div>
-            <h3>حاسبة التمويل الاحترافية</h3>
-            <p>احسب القسط، المبلغ الصافي، وإجمالي الفائدة</p>
-          </div>
-        </button>
-        <button type="button" class="adm-tool-card" data-pop="letters">
-          <div class="adm-tool-ic op-pdf">${icon('file')}</div>
-          <div>
-            <h3>مولّد الخطابات الذكي</h3>
-            <p>تجهيز عروض التمويل والمستندات — نسخ + طباعة PDF</p>
-          </div>
-        </button>
-        <button type="button" class="adm-tool-card" data-pop="tips">
-          <div class="adm-tool-ic op-tip">${icon('spark')}</div>
-          <div>
-            <h3>أفكار التسويق والإعلانات الجاهزة</h3>
-            <p>نصائح لرفع الإنتاجية + قوالب جاهزة</p>
-          </div>
-        </button>
-        <button type="button" class="adm-tool-card" id="ad-video-tour">
-          <div class="adm-tool-ic op-spark">${icon('spark')}</div>
-          <div>
-            <h3>🎬 الفيديو التعريفي الشامل (للأدمن + الموظفين)</h3>
-            <p>شرح مرئي وصوتي لجميع خدمات وقدرات التطبيق (16 مشهداً)</p>
-          </div>
-        </button>
-        <a class="adm-tool-card" href="#/pdf-tools" style="text-decoration:none;color:inherit">
-          <div class="adm-tool-ic op-pdf">${icon('download')}</div>
-          <div>
-            <h3>🧰 أدوات PDF وضغط الملفات (صور ← PDF · دمج · ZIP)</h3>
-            <p>تحويل الصور إلى PDF، دمج عدة ملفات PDF، ضغط الملفات الثقيلة، وتجهيز ZIP</p>
-          </div>
-        </a>
-        <button type="button" class="adm-tool-card" data-pop="doc-templates">
-          <div class="adm-tool-ic op-spark">${icon('shield')}</div>
-          <div>
-            <h3>🧠 مكتبة تعريف المستندات (تدريب الفاحص)</h3>
-            <p>ارفع نماذج المستندات ليتعرف عليها النظام ويفرّق بينها تلقائياً</p>
-          </div>
-        </button>
-        <button type="button" class="adm-tool-card" data-pop="settings">
-          <div class="adm-tool-ic op-set">${icon('settings')}</div>
-          <div>
-            <h3>إعدادات الموقع والدوام والتنبيهات</h3>
-            <p>إحداثيات المكتب وساعات الدوام 8:30</p>
-          </div>
-        </button>
-        <button type="button" class="adm-tool-card" data-pop="install">
-          <div class="adm-tool-ic op-inst">${icon('download')}</div>
-          <div>
-            <h3>تثبيت التطبيق على الجوال والكمبيوتر</h3>
-            <p>آيفون، أندرويد، ويندوز، ماك</p>
-          </div>
-        </button>
-      </section>
-
-      <div class="adm-sec-h">الموظفون (${d.employees.length}) — اضغط على أي موظف لعرض معاملاته وتفاصيله</div>
-      ${d.employees.length ? `<div class="grid two">
-        ${d.employees.map((r) => {
-          const ds = r.dealStats || { pending: 0, in_progress: 0, completed: 0, total: 0 };
-          return `
-          <div class="emp" data-emp="${r.user.id}">
-            <div class="row">
-              <div class="mini-score" style="--p:${r.stats.score}"><span>${r.stats.score}</span></div>
-              <div class="grow" style="min-width:0">
-                <div class="row wrap" style="gap:6px">
-                  <strong>${esc(r.user.full_name)}</strong>
-                  ${!r.user.active ? '<span class="badge danger">موقوف</span>' : r.attendance?.check_in_at ? (r.attendance.check_out_at ? '<span class="badge">انصرف</span>' : '<span class="badge ok">حاضر</span>') : '<span class="badge warn">لم يحضر</span>'}
-                  ${r.attendance?.late_minutes > 0 ? `<span class="badge danger">متأخر ${formatDurationAr(r.attendance.late_minutes)}</span>` : ''}
-                  ${r.attendance?.early_leave_minutes > 0 ? `<span class="badge warn">انصراف مبكر ${formatDurationAr(r.attendance.early_leave_minutes)}</span>` : ''}
-                  ${r.overdue ? `<span class="badge danger">${r.overdue} متأخرة</span>` : ''}
-                </div>
-                <div class="xs muted">
-                  ${r.attendance?.check_in_at ? `حضور ${fmtTime(r.attendance.check_in_at)}${r.attendance.check_out_at ? ' · انصراف ' + fmtTime(r.attendance.check_out_at) : ''}` : 'لا يوجد تسجيل حضور'}
-                </div>
-              </div>
-              ${icon('left', 'sm')}
-            </div>
-            <div class="stats">
-              <div><b class="num" style="color:var(--ok)">${ds.completed}</b><span>مقدّمة</span></div>
-              <div><b class="num" style="color:var(--aqua-700)">${ds.in_progress + ds.pending}</b><span>تحت التجهيز</span></div>
-              <div><b class="num">${r.stats.touches}</b><span>تواصل</span></div>
-              <div><b class="num" style="color:#b45309">${Number(ds.total_commission || 0).toLocaleString('en-US')}</b><span>عمولاته (ر.س)</span></div>
-            </div>
-            ${ds.stages ? `<div class="row wrap xs" style="gap:5px;margin-top:8px">
-              <span class="badge" style="background:#dbeafe;color:#1d4ed8;font-weight:700">🔵 تقديم: ${ds.stages.submitted || 0}</span>
-              <span class="badge" style="background:#fef3c7;color:#b45309;font-weight:700">🟡 نواقص: ${ds.stages.missing_docs || 0}</span>
-              <span class="badge" style="background:#dcfce7;color:#15803d;font-weight:700">🟢 موافقة: ${ds.stages.approved || 0}</span>
-              <span class="badge" style="background:#ccfbf1;color:#0f766e;font-weight:700">🏦 تمويل: ${(ds.stages.funded || 0) + (ds.stages.disbursed || 0)}</span>
-              <span class="badge" style="background:#d1fae5;color:#047857;font-weight:700">💸 تحويل: ${ds.stages.transferred || 0}</span>
-              <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700">🔴 مرفوض: ${ds.stages.rejected || 0}</span>
-              <span class="badge" style="background:#e2e8f0;color:#334155;font-weight:700">⚫ كنسل: ${ds.stages.cancelled || 0}</span>
-              ${ds.total_funded_amount ? `<span class="badge ok" style="font-weight:800">💵 إجمالي التمويل: ${Number(ds.total_funded_amount).toLocaleString('en-US')} ر.س</span>` : ''}
-            </div>` : ''}
-          </div>`;
-        }).join('')}
-      </div>` : `<div class="card">${empty('users', 'لم تضف أي موظف بعد', 'انتقل إلى "الموظفون والتقارير" لإنشاء حسابات فريقك')}</div>`}
+      <details class="card">
+        <summary class="spread wrap" style="list-style:none;cursor:pointer;gap:8px;align-items:center">
+          <strong style="color:var(--navy-900)">🧰 السجلات والأدوات الذكية والإعدادات (الحضور، التقارير، الحاسبة، PDF، الفيديو)</strong>
+          <span class="badge">فتح الأدوات ▾</span>
+        </summary>
+        <section class="adm-tools-grid" style="margin-top:14px">
+          <button type="button" class="adm-tool-card" data-pop="reports"><div class="adm-tool-ic op-rep">${icon('file')}</div><div><h3>التقارير اليومية</h3><p>إنجازات وخطط الفريق</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="att"><div class="adm-tool-ic op-att">${icon('pin')}</div><div><h3>سجل الحضور والانصراف</h3><p>متابعة وتصدير حضور الفريق</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="productivity"><div class="adm-tool-ic op-spark">${icon('target')}</div><div><h3>محرك الإنتاجية (15 يوم)</h3><p>مؤشرات الأداء وتصدير Excel</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="banks"><div class="adm-tool-ic op-bank">${icon('compass')}</div><div><h3>جهات التمويل والشروط</h3><p>إدارة الجهات وتحديث الشروط</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="recommend"><div class="adm-tool-ic op-bank">${icon('compass')}</div><div><h3>أداة الترشيح الذكي</h3><p>ترشيح الجهة الأنسب لأي منشأة</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="calc"><div class="adm-tool-ic op-calc">${icon('calc')}</div><div><h3>حاسبة التمويل</h3><p>القسط وصافي التمويل</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="letters"><div class="adm-tool-ic op-pdf">${icon('file')}</div><div><h3>مولّد الخطابات الذكي</h3><p>نسخ وطباعة PDF</p></div></button>
+          <a class="adm-tool-card" href="#/pdf-tools" style="text-decoration:none;color:inherit"><div class="adm-tool-ic op-pdf">${icon('download')}</div><div><h3>أدوات PDF والضغط</h3><p>دمج، ضغط، ZIP</p></div></a>
+          <button type="button" class="adm-tool-card" data-pop="doc-templates"><div class="adm-tool-ic op-spark">${icon('shield')}</div><div><h3>مكتبة تعريف المستندات</h3><p>تدريب الفاحص الذكي</p></div></button>
+          <button type="button" class="adm-tool-card" id="ad-video-tour"><div class="adm-tool-ic op-spark">${icon('spark')}</div><div><h3>🎬 الفيديو التعريفي الشامل</h3><p>شرح مرئي وصوتي للنظام</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="activity"><div class="adm-tool-ic op-act">${icon('chart')}</div><div><h3>سجل النشاط المباشر</h3><p>حركات النظام لحظة بلحظة</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="settings"><div class="adm-tool-ic op-set">${icon('settings')}</div><div><h3>إعدادات النظام والدوام</h3><p>الموقع وساعات الدوام</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="tips"><div class="adm-tool-ic op-tip">${icon('spark')}</div><div><h3>أفكار التسويق والإعلانات</h3><p>قوالب جاهزة للفريق</p></div></button>
+          <button type="button" class="adm-tool-card" data-pop="install"><div class="adm-tool-ic op-inst">${icon('download')}</div><div><h3>تثبيت التطبيق</h3><p>جوال وكمبيوتر</p></div></button>
+        </section>
+      </details>
 
       <section class="card">
         <div class="card-h">
@@ -964,6 +866,7 @@ export async function renderEmployee(el, id) {
         <div class="kpi"><div class="l">تحت التجهيز</div><div class="v num" style="color:var(--aqua-700)">${ds.in_progress + ds.pending}</div></div>
         <div class="kpi"><div class="l">إجمالي التمويل</div><div class="v num" style="color:#0f766e">${Number(ds.total_funded_amount || 0).toLocaleString('en-US')} <small>ر.س</small></div></div>
         <div class="kpi"><div class="l">عمولاته</div><div class="v num" style="color:#b45309">${Number(ds.total_commission || 0).toLocaleString('en-US')} <small>ر.س</small></div></div>
+        <div class="kpi"><div class="l">خصميات الشهر</div><div class="v num" style="color:${(d.deductionsMonthTotal || 0) > 0 ? '#dc2626' : '#059669'}">${Number(d.deductionsMonthTotal || 0).toLocaleString('en-US')} <small>ر.س</small></div></div>
       </div>
       ${ds.stages ? `<div class="row wrap xs" style="gap:6px;margin-top:12px">
         <span class="badge" style="background:#dbeafe;color:#1d4ed8;font-weight:800">🔵 تقديم: ${ds.stages.submitted || 0}</span>
@@ -979,6 +882,7 @@ export async function renderEmployee(el, id) {
 
     <div class="seg" id="ae-tabs">
       <button data-t="deals" class="on">المعاملات (${ds.total})</button>
+      <button data-t="deductions">💸 الخصميات (${(d.deductions || []).length})</button>
       <button data-t="att">الحضور (${d.attendance.length})</button>
       <button data-t="alerts">التنبيهات (${urgent.length})</button>
       <button data-t="inter">التواصل (${d.interactions.length})</button>
@@ -1068,6 +972,28 @@ export async function renderEmployee(el, id) {
           <td>${esc(a.check_in_office || '—')}</td>
         </tr>`).join('')}</tbody>
       </table></div>` : empty('pin', 'لا يوجد سجل حضور')}</section>`;
+    } else if (tab === 'deductions') {
+      const deds = d.deductions || [];
+      b.innerHTML = `<section class="card stack" style="gap:10px">
+        <div class="spread wrap" style="gap:8px;align-items:center">
+          <h3 style="margin:0">💸 خصميات ${esc(d.user.full_name)} (قيد الخصم لشهر ${esc(d.monthKey || '')}: ${Number(d.deductionsMonthTotal || 0).toLocaleString('en-US')} ر.س)</h3>
+          <a href="#/admin/deductions" class="btn outline sm">إدارة جميع الخصميات والرواتب</a>
+        </div>
+        ${deds.length ? `<div class="list">${deds.map((dd) => `
+          <div class="item" style="border-right:4px solid ${dd.status === 'pending' ? '#ef4444' : dd.status === 'settled' ? '#10b981' : '#94a3b8'};padding-right:10px">
+            <div class="grow">
+              <div class="spread wrap" style="gap:6px">
+                <strong style="color:${dd.status === 'pending' ? '#b91c1c' : 'var(--navy-900)'}">💸 ${Number(dd.amount).toLocaleString('en-US')} ريال سعودي</strong>
+                <div class="row wrap" style="gap:6px">
+                  <span class="badge aqua">شهر ${esc(dd.month_key)}</span>
+                  ${dd.status === 'settled' ? '<span class="badge ok">✓ تم الخصم مع الراتب</span>' : dd.status === 'waived' ? '<span class="badge">مُعفى</span>' : '<span class="badge danger">⏳ قيد الخصم</span>'}
+                </div>
+              </div>
+              <div class="small" style="margin-top:4px"><b>السبب:</b> ${esc(dd.reason)}</div>
+              <div class="xs muted" style="margin-top:4px">${fmtDT(dd.created_at)}${dd.author_name ? ` · بواسطة ${esc(dd.author_name)}` : ''}</div>
+            </div>
+          </div>`).join('')}</div>` : empty('check', 'لا توجد خصميات مسجلة على هذا الموظف')}
+      </section>`;
     } else if (tab === 'recs') {
       b.innerHTML = `<section class="card">${d.recommendations.length ? `<div class="list">${d.recommendations.map((r) => `
         <div class="item"><div class="body"><div class="t">${esc(r.establishment || r.contact_name || 'منشأة')} — ${esc(r.summary)}</div><div class="s">${fmtDT(r.created_at)} · ${r.eligible_count} جهات مؤهلة</div></div></div>`).join('')}</div>` : empty('compass', 'لا توجد ترشيحات بعد')}</section>`;
@@ -1628,13 +1554,17 @@ export async function renderSettings(el) {
 }
 
 export async function renderAnnouncements(el) {
-  setTitle('التعاميم والرسائل الفورية', 'يظهر التعميم فوراً على شاشة الموظف');
+  setTitle('التعاميم والرسائل الفورية', 'يظهر التعميم فوراً على شاشة الموظف — مع تسجيل أي خصم تلقائياً بالرواتب');
   const [{ rows }, { rows: users }] = await Promise.all([api('/admin/announcements'), api('/admin/users')]);
   const emps = users.filter((u) => u.role === 'employee' && u.active && u.approval_status === 'approved');
+  const curMonth = localDate(0).slice(0, 7);
 
   el.innerHTML = `<div class="stack">
     <form class="card stack" id="an-form">
-      <div class="card-h"><h2>${icon('bell')} إرسال تعميم فوري جديد</h2></div>
+      <div class="card-h">
+        <h2>${icon('bell')} إرسال تعميم فوري جديد</h2>
+        <a href="#/admin/deductions" class="btn outline sm">💸 قسم الخصميات والرواتب</a>
+      </div>
       <div class="form-grid two">
         <div class="field"><label>المستهدفون</label>
           <select class="input" id="an-target">
@@ -1650,11 +1580,40 @@ export async function renderAnnouncements(el) {
         </div>
       </div>
       <div class="field"><label>عنوان التعميم *</label>
-        <input class="input" id="an-title" required placeholder="مثلاً: تحديث عاجل في شروط التمويل / توجيه لليوم">
+        <input class="input" id="an-title" required placeholder="مثلاً: توجيه عاجل / إشعار خصم مالي">
       </div>
       <div class="field"><label>نص التعميم *</label>
-        <textarea class="input" id="an-body" required placeholder="اكتب التعميم أو التوجيه بوضوح… سيظهر فوراً في نافذة بارزة على شاشة الموظف."></textarea>
+        <textarea class="input" id="an-body" required placeholder="اكتب التعميم أو التوجيه بوضوح… (مثال: تم إرسال نموذج غير مكتمل لذلك تم خصم 200 ريال من أحمد — وسيتم التقاط الخصم تلقائياً)"></textarea>
       </div>
+
+      <!-- ربط الخصم المالي التلقائي بالتعميم -->
+      <div class="card" style="background:#fff7f7;border:1.5px solid #fecaca;padding:12px 14px">
+        <div class="spread wrap" style="gap:8px;align-items:center">
+          <label class="row" style="gap:8px;cursor:pointer;font-weight:800;color:#991b1b">
+            <input type="checkbox" id="an-ded-on">
+            <span>💸 تسجيل خصم مالي مرتبط بهذا التعميم (يظهر للموظف وفي قسم الخصميات نهاية الشهر)</span>
+          </label>
+          <span class="xs" id="an-ded-detect" style="color:#b91c1c;font-weight:700"></span>
+        </div>
+        <div id="an-ded-box" class="form-grid two hidden" style="margin-top:10px;gap:10px">
+          <div class="field"><label>الموظف المخصوم منه *</label>
+            <select class="input" id="an-ded-user">
+              <option value="">— اختر الموظف —</option>
+              ${emps.map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>مبلغ الخصم (ريال سعودي) *</label>
+            <input type="number" min="1" step="any" class="input ltr" id="an-ded-amt" placeholder="200">
+          </div>
+          <div class="field"><label>شهر الراتب</label>
+            <input type="month" class="input ltr" id="an-ded-month" value="${curMonth}">
+          </div>
+          <div class="field"><label>سبب الخصم (اتركه فارغاً لاستخدام نص التعميم)</label>
+            <input class="input" id="an-ded-reason" placeholder="مثال: إرسال نموذج طلب غير مكتمل البيانات">
+          </div>
+        </div>
+      </div>
+
       <button class="btn lg block" type="submit" id="an-send">${icon('send')} إرسال الآن</button>
     </form>
 
@@ -1683,15 +1642,73 @@ export async function renderAnnouncements(el) {
 
   let priority = 'normal';
   $$('#an-pri button', el).forEach((b) => { b.onclick = () => { priority = b.dataset.v; $$('#an-pri button', el).forEach((x) => x.classList.toggle('on', x === b)); }; });
+
+  const dedOn = $('#an-ded-on', el);
+  const dedBox = $('#an-ded-box', el);
+  const dedDetect = $('#an-ded-detect', el);
+  const dedUser = $('#an-ded-user', el);
+  const dedAmt = $('#an-ded-amt', el);
+  dedOn.onchange = () => { dedBox.classList.toggle('hidden', !dedOn.checked); };
+
+  const normAr = (s) => String(s || '').replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase();
+  const autoDetect = () => {
+    const txt = normAr($('#an-body', el).value);
+    const m = /(?:خصم|بخصم|حسم|بحسم|غرامه)\s*(?:مبلغ\s*)?(\d+(?:\.\d{1,2})?)/.exec(txt);
+    if (m) {
+      const amt = Number(m[1]);
+      if (amt > 0) {
+        if (!dedAmt.value) dedAmt.value = String(amt);
+        if (!dedOn.checked) { dedOn.checked = true; dedBox.classList.remove('hidden'); }
+        if (!dedUser.value) {
+          const targetSel = $('#an-target', el).value;
+          if (targetSel) {
+            dedUser.value = targetSel;
+          } else {
+            const found = emps.find((u) => {
+              const fn = normAr(u.full_name);
+              const first = fn.split(' ')[0];
+              return (fn && txt.includes(fn)) || (first && first.length >= 2 && txt.includes(first));
+            });
+            if (found) dedUser.value = String(found.id);
+          }
+        }
+        const pickedEmp = emps.find((u) => String(u.id) === String(dedUser.value));
+        dedDetect.textContent = pickedEmp
+          ? `✓ تم التقاط خصم ${dedAmt.value || amt} ريال على (${pickedEmp.full_name}) تلقائياً`
+          : `✓ تم التقاط خصم ${dedAmt.value || amt} ريال — اختر الموظف`;
+      }
+    } else if (!dedOn.checked) {
+      dedDetect.textContent = '';
+    }
+  };
+  $('#an-body', el).addEventListener('input', autoDetect);
+  $('#an-target', el).addEventListener('change', () => {
+    if ($('#an-target', el).value && !dedUser.value) dedUser.value = $('#an-target', el).value;
+  });
+
   $('#an-form', el).onsubmit = async (e) => {
     e.preventDefault();
     const btn = $('#an-send', el); btn.disabled = true;
     try {
-      await api('/admin/announcements', {
-        method: 'POST',
-        body: { title: $('#an-title', el).value, body: $('#an-body', el).value, priority, target_user_id: $('#an-target', el).value || null },
-      });
-      toast('تم إرسال التعميم فوراً');
+      const payload = {
+        title: $('#an-title', el).value,
+        body: $('#an-body', el).value,
+        priority,
+        target_user_id: $('#an-target', el).value || null,
+        deduction_enabled: dedOn.checked,
+      };
+      if (dedOn.checked) {
+        payload.deduction_user_id = dedUser.value ? Number(dedUser.value) : null;
+        payload.deduction_amount = Number(dedAmt.value) || 0;
+        payload.deduction_month = $('#an-ded-month', el).value || curMonth;
+        payload.deduction_reason = $('#an-ded-reason', el).value.trim() || $('#an-body', el).value.trim();
+      }
+      const res = await api('/admin/announcements', { method: 'POST', body: payload });
+      if (res.deduction) {
+        toast(`تم إرسال التعميم وتسجيل خصم ${res.deduction.amount} ريال على ${res.deduction.employee_name} فوراً ✓`);
+      } else {
+        toast('تم إرسال التعميم فوراً');
+      }
       renderAnnouncements(el);
     } catch (err) { fail(err); btn.disabled = false; }
   };
@@ -2429,3 +2446,158 @@ export async function renderAdminLeads(el) {
 
   await paintShell();
 }
+
+export async function renderDeductions(el) {
+  let monthKey = localDate(0).slice(0, 7);
+  let showAll = false;
+  setTitle('الخصميات وكشف الرواتب الشهري', 'تسجيل الخصميات تلقائياً من التعاميم أو يدوياً وتصفيتها نهاية الشهر عند تسليم الرواتب');
+
+  const load = async () => {
+    const [d, { rows: users }] = await Promise.all([
+      api(`/admin/deductions?month=${encodeURIComponent(monthKey)}${showAll ? '&all=1' : ''}`),
+      api('/admin/users'),
+    ]);
+    const emps = users.filter((u) => u.role === 'employee' && u.active && u.approval_status === 'approved');
+    const byEmp = d.byEmployee || [];
+    const rows = d.rows || [];
+    const totals = d.totals || { pendingTotal: 0, settledTotal: 0, waivedTotal: 0, count: 0, pendingCount: 0 };
+
+    el.innerHTML = `<div class="stack">
+      <section class="card">
+        <div class="spread wrap" style="gap:10px;align-items:center">
+          <div class="row wrap" style="gap:8px;align-items:center">
+            <label class="small" style="font-weight:800">شهر الراتب:</label>
+            <input type="month" class="input ltr" id="ded-month" value="${esc(monthKey)}" style="width:170px">
+            <button type="button" class="btn ${showAll ? '' : 'outline'} sm" id="ded-all">${showAll ? 'عرض الشهر المحدد' : 'عرض كل الأشهر'}</button>
+          </div>
+          <div class="row wrap" style="gap:8px">
+            <button type="button" class="btn danger sm" id="ded-add">+ تسجيل خصم جديد</button>
+            <a href="#/admin/announcements" class="btn outline sm">📣 إرسال تعميم بخصم</a>
+          </div>
+        </div>
+        <div class="kpis" style="margin-top:14px">
+          <div class="kpi"><div class="l">قيد الخصم عند الراتب</div><div class="v num" style="color:#dc2626">${Number(totals.pendingTotal).toLocaleString('en-US')} <small>ر.س</small></div></div>
+          <div class="kpi"><div class="l">تم خصمه وتسويته</div><div class="v num" style="color:#059669">${Number(totals.settledTotal).toLocaleString('en-US')} <small>ر.س</small></div></div>
+          <div class="kpi"><div class="l">مُعفى / ملغي</div><div class="v num" style="color:#64748b">${Number(totals.waivedTotal).toLocaleString('en-US')} <small>ر.س</small></div></div>
+          <div class="kpi"><div class="l">عدد البنود</div><div class="v num">${totals.count} <small>(${totals.pendingCount} معلّق)</small></div></div>
+        </div>
+      </section>
+
+      <section class="card stack" style="gap:10px">
+        <div class="card-h">
+          <h2>💰 كشف خصميات الرواتب حسب الموظف (${showAll ? 'كل الأشهر' : `شهر ${esc(monthKey)}`})</h2>
+        </div>
+        ${byEmp.length ? `<div class="table-wrap"><table class="t">
+          <thead><tr><th>الموظف</th><th>عدد الخصميات</th><th>المطلوب خصمه من الراتب</th><th>تم خصمه</th><th>إجراء نهاية الشهر</th></tr></thead>
+          <tbody>${byEmp.map((g) => `<tr>
+            <td><a href="#/admin/emp/${g.user_id}" style="font-weight:800;color:var(--navy-900)">${esc(g.employee_name)}</a></td>
+            <td class="num">${g.count}</td>
+            <td><b class="num" style="color:${g.pending_total > 0 ? '#dc2626' : '#059669'}">${Number(g.pending_total).toLocaleString('en-US')} ر.س</b></td>
+            <td class="num" style="color:#059669">${Number(g.settled_total).toLocaleString('en-US')} ر.س</td>
+            <td>
+              ${g.pending_total > 0
+                ? `<button type="button" class="btn ok sm" data-settle-emp="${g.user_id}" data-settle-name="${esc(g.employee_name)}" data-settle-amt="${g.pending_total}">✓ تم الخصم مع الراتب</button>`
+                : '<span class="badge ok">✓ مسوّى بالكامل</span>'}
+            </td>
+          </tr>`).join('')}</tbody>
+        </table></div>` : empty('check', 'لا توجد خصميات في هذه الفترة', 'كل الموظفين بدون خصميات لهذا الشهر')}
+      </section>
+
+      <section class="card stack" style="gap:10px">
+        <div class="card-h"><h2>📋 سجل تفاصيل الخصميات (${rows.length})</h2></div>
+        ${rows.length ? `<div class="table-wrap"><table class="t">
+          <thead><tr><th>الموظف</th><th>المبلغ</th><th>السبب</th><th>الشهر</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr>
+            <td><a href="#/admin/emp/${r.user_id}" style="font-weight:800">${esc(r.employee_name)}</a><div class="xs muted">${fmtDT(r.created_at)}</div></td>
+            <td><b class="num" style="color:#b91c1c">${Number(r.amount).toLocaleString('en-US')} ر.س</b></td>
+            <td style="max-width:320px;line-height:1.5">${esc(r.reason)}</td>
+            <td class="ltr">${esc(r.month_key)}</td>
+            <td>${r.status === 'settled' ? '<span class="badge ok">✓ تم الخصم</span>' : r.status === 'waived' ? '<span class="badge">مُعفى</span>' : '<span class="badge danger">⏳ قيد الخصم</span>'}</td>
+            <td>
+              <div class="row wrap" style="gap:5px">
+                ${r.status === 'pending' ? `<button type="button" class="btn ok sm" data-ded-st="${r.id}:settled">✓ تسوية</button>` : ''}
+                ${r.status === 'pending' ? `<button type="button" class="btn outline sm" data-ded-st="${r.id}:waived">إعفاء</button>` : ''}
+                ${r.status !== 'pending' ? `<button type="button" class="btn outline sm" data-ded-st="${r.id}:pending">إرجاع</button>` : ''}
+                <button type="button" class="iconbtn" data-ded-del="${r.id}" title="حذف">${icon('trash', 'sm')}</button>
+              </div>
+            </td>
+          </tr>`).join('')}</tbody>
+        </table></div>` : empty('file', 'لا توجد تفاصيل مسجلة')}
+      </section>
+    </div>`;
+
+    $('#ded-month', el).onchange = (e) => { monthKey = e.target.value || localDate(0).slice(0, 7); showAll = false; load(); };
+    $('#ded-all', el).onclick = () => { showAll = !showAll; load(); };
+
+    $('#ded-add', el).onclick = () => {
+      sheet({
+        title: '💸 تسجيل خصم مالي جديد على موظف',
+        body: `<form class="stack" id="ded-new-form">
+          <div class="field"><label>الموظف *</label>
+            <select class="input" id="dn-user" required>
+              <option value="">— اختر الموظف —</option>
+              ${emps.map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-grid two">
+            <div class="field"><label>مبلغ الخصم (ريال سعودي) *</label><input type="number" min="1" step="any" class="input ltr" id="dn-amt" required placeholder="200"></div>
+            <div class="field"><label>شهر الراتب</label><input type="month" class="input ltr" id="dn-month" value="${esc(monthKey)}"></div>
+          </div>
+          <div class="field"><label>سبب الخصم *</label><textarea class="input" id="dn-reason" required placeholder="مثال: إرسال نموذج طلب غير مكتمل البيانات"></textarea></div>
+          <label class="row" style="gap:8px;cursor:pointer;font-size:.9rem"><input type="checkbox" id="dn-notify" checked> إرسال إشعار فوري للموظف بالخصم والسبب</label>
+          <button class="btn danger lg block" type="submit">💸 اعتماد وتسجيل الخصم</button>
+        </form>`,
+        onMount: (sEl, close) => {
+          $('#ded-new-form', sEl).onsubmit = async (ev) => {
+            ev.preventDefault();
+            try {
+              await api('/admin/deductions', {
+                method: 'POST',
+                body: {
+                  user_id: Number($('#dn-user', sEl).value),
+                  amount: Number($('#dn-amt', sEl).value),
+                  month_key: $('#dn-month', sEl).value || monthKey,
+                  reason: $('#dn-reason', sEl).value,
+                  notify: $('#dn-notify', sEl).checked,
+                },
+              });
+              close();
+              toast('تم تسجيل الخصم وإظهاره للموظف فوراً ✓');
+              load();
+            } catch (err) { fail(err); }
+          };
+        },
+      });
+    };
+
+    $$('[data-settle-emp]', el).forEach((b) => {
+      b.onclick = async () => {
+        const name = b.dataset.settleName;
+        const amt = Number(b.dataset.settleAmt || 0).toLocaleString('en-US');
+        if (!(await confirmBox(`تأكيد خصم وتسوية مبلغ ${amt} ريال من راتب (${name}) لشهر ${monthKey}؟`, 'تأكيد التسوية'))) return;
+        try {
+          await api('/admin/deductions/settle-month', { method: 'POST', body: { user_id: Number(b.dataset.settleEmp), month_key: monthKey } });
+          toast('تمت تسوية خصميات الراتب بنجاح ✓');
+          load();
+        } catch (err) { fail(err); }
+      };
+    });
+
+    $$('[data-ded-st]', el).forEach((b) => {
+      b.onclick = async () => {
+        const [id, st] = b.dataset.dedSt.split(':');
+        try { await api(`/admin/deductions/${id}`, { method: 'PATCH', body: { status: st } }); toast('تم تحديث حالة الخصم ✓'); load(); } catch (err) { fail(err); }
+      };
+    });
+
+    $$('[data-ded-del]', el).forEach((b) => {
+      b.onclick = async () => {
+        if (!(await confirmBox('حذف هذا الخصم نهائياً؟', 'حذف', true))) return;
+        try { await api(`/admin/deductions/${b.dataset.dedDel}`, { method: 'DELETE' }); toast('تم حذف الخصم'); load(); } catch (err) { fail(err); }
+      };
+    });
+  };
+
+  await load();
+}
+

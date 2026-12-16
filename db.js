@@ -133,6 +133,20 @@ CREATE TABLE IF NOT EXISTS announcement_reads (
   read_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   PRIMARY KEY (announcement_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS deductions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  amount REAL NOT NULL,
+  reason TEXT NOT NULL,
+  month_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | settled | waived
+  announcement_id INTEGER REFERENCES announcements(id) ON DELETE SET NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  settled_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_deductions_user_month ON deductions(user_id, month_key, status);
 CREATE TABLE IF NOT EXISTS deals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   client_name TEXT,
