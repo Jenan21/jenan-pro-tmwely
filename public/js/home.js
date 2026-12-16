@@ -2,6 +2,7 @@
 import { state, api, icon, esc, toast, fail, $, $$, firstName, greeting, fmtTime, telLink, waLink, go, copyText, sheet, n } from './core.js';
 import { setTitle, setBadge } from './app.js';
 import { openLogSheet, openContactForm } from './contacts.js';
+import { openQuickGuestSessionModal } from './deals.js';
 
 const ROBOT_SVG = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
   <rect x="29" y="4" width="6" height="8" rx="3" fill="#2fd6ec"/>
@@ -101,6 +102,7 @@ export async function renderHome(el) {
       </div>
       <div class="row wrap" style="margin-top:14px">
         <button class="btn ok sm" id="hm-next-leads">🎯 ابدأ جلسة التواصل السريع</button>
+        <button class="btn sm" id="hm-guest-session" style="background:#0f344d;color:#fff;border:1px solid rgba(47,214,236,.55)">🔐 فتح جلسة رفع لوسيط / عميل</button>
         <button class="btn chrome sm" id="hm-focus-sprint">🔥 جلسة تركيز 25د</button>
         <button class="btn chrome sm" id="hm-ask">${icon('spark', 'sm')} اسأل المرشد (تسويق ومبيعات)</button>
         <button class="btn sm" id="hm-rec" style="background:rgba(47,214,236,.2);border:1px solid rgba(47,214,236,.38);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة لعميل</button>
@@ -310,6 +312,9 @@ export async function renderHome(el) {
 
   if ($('#hm-next-leads', el)) $('#hm-next-leads', el).onclick = openRapidQueue;
   if ($('#hm-next-leads-2', el)) $('#hm-next-leads-2', el).onclick = openRapidQueue;
+  if ($('#hm-guest-session', el)) {
+    $('#hm-guest-session', el).onclick = () => openQuickGuestSessionModal({ deals: myDeals, onCreated: () => renderHome(el) });
+  }
   if ($('#hm-focus-sprint', el)) {
     let focusIv = null;
     $('#hm-focus-sprint', el).onclick = () => {

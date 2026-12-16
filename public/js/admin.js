@@ -1,13 +1,17 @@
 // ===== لوحة المدير (متابعة الموظفين، الحضور، جهات الاتصال، التقارير، الإعدادات) =====
 import { api, icon, esc, toast, fail, $, $$, sheet, confirmBox, fmtTime, fmtDate, fmtDT, go, empty, localDate, INTER, OUTCOMES, getLocation, copyText, downloadFile, waLink, telLink, formatDurationAr } from './core.js';
 import { setTitle } from './app.js';
+import { openQuickGuestSessionModal } from './deals.js';
 
 export async function renderOverview(el) {
   let date = localDate(0);
   setTitle('لوحة تحكم مدير النظام | الصفحة الرئيسية', `اليوم: ${fmtDate(date)}`);
 
   const load = async () => {
-    const d = await api(`/admin/overview?date=${date}`);
+    const [d, gsData] = await Promise.all([
+      api(`/admin/overview?date=${date}`),
+      api('/admin/guest-sessions').catch(() => ({ sessions: [], summary: { active: 0, uploadedPending: 0, burnedZip: 0, total: 0 } })),
+    ]);
     setTitle('لوحة تحكم مدير النظام | الصفحة الرئيسية', `اليوم: ${fmtDate(d.date)}`);
     const t = d.totals;
     const totalDeals = (t.dealsPending || 0) + (t.dealsInProgress || 0) + (t.dealsCompleted || 0);
@@ -285,7 +289,66 @@ export async function renderOverview(el) {
           </tr>`).join('')}</tbody>
         </table></div>` : `<p class="small muted">ستُضاف هنا تلقائياً كل منشأة جديدة يسجلها أي موظف (الاسم ورقم الجوال وسبب عدم الإكمال).</p>`}
       </section>
+
+      <section class="card stack" style="gap:10px;border:1.5px solid rgba(14,165,233,.35)" id="ad-guest-sessions">
+        <div class="spread wrap" style="gap:8px">
+          <div>
+            <h3 style="margin:0;color:var(--navy-900)">🔐 رادار جلسات الوسطاء والعملاء (علم ومتابعة فورية للأدمن)</h3>
+            <div class="xs muted">يعرض كل جلسة رفع مؤقتة فُتحت، ومَن فتحها من الموظفين أو الإدارة، وحالتها حتى تُحرق وتختفي تلقائياً بعد ضغط الملفات ZIP وإرسالها للإدارة</div>
+          </div>
+          <div class="row wrap" style="gap:6px">
+            <span class="badge ok">🟢 مفتوحة الآن: ${gsData?.summary?.active || 0}</span>
+            ${gsData?.summary?.uploadedPending ? `<span class="badge warn">📥 بانتظار مراجعة الموظف وZIP: ${gsData.summary.uploadedPending}</span>` : ''}
+            <span class="badge aqua">🔥 منتهية بعد ZIP: ${gsData?.summary?.burnedZip || 0}</span>
+            <button type="button" class="btn sm" id="ad-open-guest-session" style="background:#0f344d;color:#fff">+ 🔐 فتح جلسة لوسيط / عميل</button>
+          </div>
+        </div>
+        ${(gsData?.sessions || []).length ? `<div class="table-wrap"><table class="t">
+          <thead><tr><th>المعاملة / المنشأة</th><th>الوسيط / العميل</th><th>فُتحت بواسطة</th><th>الملفات</th><th>حالة الجلسة</th><th>إجراء</th></tr></thead>
+          <tbody>${gsData.sessions.slice(0, 25).map((gs) => {
+            const stBadge = gs.status_key === 'open_waiting_upload'
+              ? '<span class="badge ok">🟢 مفتوحة (بانتظار الرفع)</span>'
+              : gs.status_key === 'uploaded_pending_review'
+                ? '<span class="badge warn">📥 تم الرفع — بانتظار الموظف وZIP</span>'
+                : gs.status_key === 'burned_zip'
+                  ? '<span class="badge aqua">🔥 انتهت واحترقت بعد ZIP</span>'
+                  : gs.status_key === 'expired'
+                    ? '<span class="badge">⏰ منتهية الصلاحية</span>'
+                    : '<span class="badge danger">⛔ أُغلقت وأُحرقت</span>';
+            return `<tr>
+              <td><b>#TRX-${gs.deal_id} · ${esc(gs.company)}</b>${gs.created_at ? `<div class="xs muted">فُتحت ${fmtDT(gs.created_at)}</div>` : ''}</td>
+              <td class="small">${esc(gs.guest_name || gs.client_name || 'وسيط / عميل')}</td>
+              <td><b>${esc(gs.created_by)}</b><div class="xs muted">${gs.created_by_role === 'admin' ? 'مدير النظام' : 'موظف'}</div></td>
+              <td class="num"><b>${gs.files_count}</b></td>
+              <td>${stBadge}${gs.revoked_at ? `<div class="xs muted">${fmtDT(gs.revoked_at)}${gs.revoked_by ? ` · ${esc(gs.revoked_by)}` : ''}</div>` : ''}</td>
+              <td><div class="row" style="gap:6px">
+                <a class="btn outline sm" href="#/deal/${gs.deal_id}">📂 المعاملة</a>
+                ${gs.active ? `<button type="button" class="btn danger sm" data-gs-revoke="${gs.deal_id}">🔥 حرق</button>` : ''}
+              </div></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>` : `<p class="small muted">لا توجد جلسات وسطاء مفتوحة حالياً — يمكن لأي موظف أو للأدمن فتح جلسة جديدة وإرسال رابط الدخول وكود 6 أرقام فوراً.</p>`}
+      </section>
     </div>`;
+
+    if ($('#ad-open-guest-session', el)) {
+      $('#ad-open-guest-session', el).onclick = () => openQuickGuestSessionModal({ onCreated: () => load() });
+    }
+    $$('[data-gs-revoke]', el).forEach((btn) => {
+      btn.onclick = async () => {
+        const dealId = Number(btn.dataset.gsRevoke);
+        if (!await confirmBox(`هل تريد إنهاء وحرق جلسة الوسيط/العميل لمعاملة #TRX-${dealId} نهائياً الآن؟`, 'إنهاء وحرق الجلسة', true)) return;
+        btn.disabled = true;
+        try {
+          await api(`/deals/${dealId}/guest-revoke`, { method: 'POST' });
+          toast('🔥 تم إنهاء وحرق الجلسة نهائياً ✓');
+          load();
+        } catch (err) {
+          fail(err);
+          btn.disabled = false;
+        }
+      };
+    });
 
     // رادار دخول ونشاط الموظفين (تصفية فورية + تنبيه بضغطة زر)
     const lrList = d.loginRadar?.list || [];

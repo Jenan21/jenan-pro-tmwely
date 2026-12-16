@@ -2776,34 +2776,152 @@ function buildGuestSafePayload(d, details, gp) {
   };
 }
 
-// 1) توليد رابط وكود 6 أرقام مؤقت للوسيط/العميل من داخل المعاملة
-app.post('/api/deals/:id/guest-invite', auth, wrap((req, res) => {
-  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
-  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+function createGuestPortalSession(d, reqUser, guestName = '', presetOverride = '') {
   const at = nowIso();
   const token = crypto.randomBytes(12).toString('hex');
   const pin = String(crypto.randomInt(100000, 999999));
   const expiresAt = new Date(Date.now() + 72 * 3600_000).toISOString();
-  const guestName = String(req.body?.guest_name || '').trim().slice(0, 80);
+  const cleanGuest = String(guestName || '').trim().slice(0, 80);
 
   let details = {};
   try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  if (presetOverride && !details.doc_preset) details.doc_preset = String(presetOverride).slice(0, 40);
   details.guest_portal = {
     token,
     pin_hash: sha(pin),
     active: true,
-    guest_name: guestName,
+    guest_name: cleanGuest,
     created_at: at,
-    created_by: req.user.full_name,
+    created_by: reqUser.full_name,
+    created_by_id: reqUser.id,
+    created_by_role: reqUser.role,
     expires_at: expiresAt,
     submitted_at: null,
     revoked_at: null,
   };
   q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    d.id, req.user.id, 'guest_invite', `توليد رابط وكود رفع مؤقت للوسيط/العميل${guestName ? ` (${guestName})` : ''} بواسطة ${req.user.full_name}`);
-  logActivity(req.user.id, 'guest_invite', `توليد كود رفع مؤقت لمعاملة #TRX-${d.id}`);
-  res.json({ token, pin, url_path: `/#/guest/${token}`, expires_at: expiresAt });
+    d.id, reqUser.id, 'guest_invite', `توليد رابط وكود رفع مؤقت للوسيط/العميل${cleanGuest ? ` (${cleanGuest})` : ''} بواسطة ${reqUser.full_name}`);
+  logActivity(reqUser.id, 'guest_invite', `فتح جلسة رفع مؤقتة (${cleanGuest || 'وسيط/عميل'}) لمعاملة #TRX-${d.id}`);
+
+  // إشعار فوري لكل المدراء (الأدمن) بعلمهم بكل جلسة تُفتح ومَن فتحها
+  const admins = q.all("SELECT id FROM users WHERE role = 'admin' AND active = 1");
+  const roleLabel = reqUser.role === 'admin' ? 'المدير' : 'الموظف';
+  for (const adm of admins) {
+    if (adm.id === reqUser.id) continue;
+    Deals.notifyEmployee(
+      adm.id,
+      `🔐 فتح جلسة رفع لوسيط/عميل — ${d.company || d.client_name || d.phone} (#TRX-${d.id})`,
+      `فتح ${roleLabel} «${reqUser.full_name}» جلسة رفع مؤقتة للوسيط/العميل${cleanGuest ? ` (${cleanGuest})` : ''} على معاملة #TRX-${d.id}.\nستنتهي الجلسة وتُحرق تلقائياً فور مراجعة الموظف للملفات وضغطها ZIP وإرسالها للإدارة.`,
+      'normal',
+      pushAnnouncement,
+      reqUser.id,
+    );
+  }
+  return { deal_id: d.id, company: d.company || d.client_name || d.phone, token, pin, url_path: `/#/guest/${token}`, expires_at: expiresAt };
+}
+
+// 1) توليد رابط وكود 6 أرقام مؤقت للوسيط/العميل من داخل المعاملة (لأي موظف صاحب المعاملة أو الأدمن)
+app.post('/api/deals/:id/guest-invite', auth, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const out = createGuestPortalSession(d, req.user, req.body?.guest_name || '');
+  res.json(out);
+}));
+
+// 1-ب) فتح جلسة رفع سريعة للوسيط/العميل من أي موظف أو من الأدمن (على معاملة حالية أو معاملة فورية جديدة)
+app.post('/api/guest-sessions/quick-open', auth, wrap((req, res) => {
+  const { deal_id, company = '', client_name = '', phone = '', guest_name = '', doc_preset = 'general' } = req.body || {};
+  let d = null;
+  if (deal_id) {
+    d = q.get('SELECT * FROM deals WHERE id = ?', Number(deal_id));
+    if (!canAccessDeal(req, d)) return bad(res, 'لا تملك صلاحية على هذه المعاملة', 403);
+  } else {
+    const cleanCompany = String(company || '').trim().slice(0, 120);
+    const cleanClient = String(client_name || guest_name || '').trim().slice(0, 120);
+    const cleanPhone = String(phone || '').trim().slice(0, 30) || '—';
+    if (!cleanCompany && !cleanClient) return bad(res, 'أدخل اسم المنشأة أو اسم الوسيط / العميل');
+    const at = nowIso();
+    const deadline = new Date(Date.now() + 10 * 86400_000).toISOString();
+    const initDetails = { doc_preset: String(doc_preset || 'general').slice(0, 40) };
+    const r = q.run(
+      `INSERT INTO deals(client_name, phone, company, status, assigned_to, assigned_at, accepted_at, deadline_at, sla_days, details_json, created_by)
+       VALUES(?, ?, ?, 'in_progress', ?, ?, ?, ?, 10, ?, ?)`,
+      cleanClient || cleanCompany,
+      cleanPhone,
+      cleanCompany || cleanClient,
+      req.user.id,
+      at,
+      at,
+      deadline,
+      JSON.stringify(initDetails),
+      req.user.id,
+    );
+    d = q.get('SELECT * FROM deals WHERE id = ?', r.lastInsertRowid);
+    q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+      d.id, req.user.id, 'created', `إنشاء معاملة سريعة لفتح جلسة رفع للوسيط/العميل بواسطة ${req.user.full_name}`);
+  }
+  const out = createGuestPortalSession(d, req.user, guest_name || client_name || '', doc_preset);
+  res.status(201).json(out);
+}));
+
+// 1-ج) لوحة مراقبة جلسات الوسطاء والعملاء للأدمن (معرفة كل جلسة ومَن فتحها وحالتها)
+app.get('/api/admin/guest-sessions', admin, wrap((req, res) => {
+  const rows = q.all(
+    `SELECT d.id, d.company, d.client_name, d.phone, d.status, d.assigned_to, d.details_json,
+            u.full_name AS assigned_name,
+            (SELECT COUNT(*) FROM deal_files f WHERE f.deal_id = d.id) AS files_count
+     FROM deals d
+     LEFT JOIN users u ON u.id = d.assigned_to
+     WHERE d.details_json LIKE '%guest_portal%'
+     ORDER BY d.id DESC LIMIT 120`,
+  );
+  const now = Date.now();
+  const sessions = [];
+  for (const r of rows) {
+    let details = {};
+    try { details = r.details_json ? JSON.parse(r.details_json) : {}; } catch { continue; }
+    const gp = details.guest_portal;
+    if (!gp || !gp.token) continue;
+    const expired = Boolean(gp.expires_at && now > new Date(gp.expires_at).getTime());
+    let statusKey = 'open_waiting_upload';
+    if (!gp.active) statusKey = gp.revoke_reason ? 'burned_zip' : 'revoked';
+    else if (expired) statusKey = 'expired';
+    else if (gp.submitted_at) statusKey = 'uploaded_pending_review';
+    sessions.push({
+      deal_id: r.id,
+      company: r.company || r.client_name || r.phone,
+      client_name: r.client_name || '',
+      phone: r.phone || '',
+      deal_status: r.status,
+      assigned_to: r.assigned_to,
+      assigned_name: r.assigned_name || '—',
+      files_count: Number(r.files_count || 0),
+      active: Boolean(gp.active && !expired),
+      guest_name: gp.guest_name || '',
+      created_by: gp.created_by || r.assigned_name || '—',
+      created_by_id: gp.created_by_id || null,
+      created_by_role: gp.created_by_role || 'employee',
+      created_at: gp.created_at || null,
+      expires_at: gp.expires_at || null,
+      submitted_at: gp.submitted_at || null,
+      revoked_at: gp.revoked_at || null,
+      revoked_by: gp.revoked_by || null,
+      revoke_reason: gp.revoke_reason || null,
+      guest_note: gp.guest_note || '',
+      status_key: statusKey,
+    });
+  }
+  sessions.sort((a, b) => Number(b.active) - Number(a.active) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  res.json({
+    sessions,
+    summary: {
+      active: sessions.filter((s) => s.active).length,
+      uploadedPending: sessions.filter((s) => s.status_key === 'uploaded_pending_review').length,
+      burnedZip: sessions.filter((s) => s.status_key === 'burned_zip').length,
+      total: sessions.length,
+    },
+  });
 }));
 
 // 2) إغلاق وحرق جلسة الوسيط/العميل نهائياً (لا يمكنه الدخول إلا بكود جديد)
@@ -2886,7 +3004,7 @@ app.post('/api/guest/upload', express.json({ limit: '15mb' }), wrap((req, res) =
   res.json({ ok: true, inspection: entry, portal: buildGuestSafePayload(d, details, gp) });
 }));
 
-// 5) إنهاء الرفع من جهة الوسيط/العميل وإرسال إشعار فوري للموظف المختص للمراجعة
+// 5) إنهاء الرفع من جهة الوسيط/العميل وإرسال إشعار فوري للموظف المختص والأدمن للمراجعة
 app.post('/api/guest/finish', wrap((req, res) => {
   const { token, pin, note = '' } = req.body || {};
   const resolved = resolveActiveGuestDeal(token, pin);
@@ -2898,12 +3016,26 @@ app.post('/api/guest/finish', wrap((req, res) => {
   q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
     d.id, null, 'guest_finish', `أنهى الوسيط/العميل${gp.guest_name ? ` (${gp.guest_name})` : ''} رفع المستندات (${filesCount} ملف) بانتظار مراجعة الموظف`);
+  const notified = new Set();
   if (d.assigned_to) {
+    notified.add(d.assigned_to);
     Deals.notifyEmployee(
       d.assigned_to,
       `📥 وصلت مستندات الوسيط/العميل — ${d.company || d.client_name || d.phone} (#TRX-${d.id})`,
-      `أكمل ${gp.guest_name || 'الوسيط/العميل'} رفع المستندات عبر البوابة الآمنة (${filesCount} ملف).\nافتح معاملة #TRX-${d.id} الآن لمراجعة المستندات، ضغطها ZIP وإرسالها للإدارة، وإغلاق جلسة الوسيط.`,
+      `أكمل ${gp.guest_name || 'الوسيط/العميل'} رفع المستندات عبر البوابة الآمنة (${filesCount} ملف).\nافتح معاملة #TRX-${d.id} الآن لمراجعة المستندات، ضغطها ZIP وإرسالها للإدارة، وستنتهي وتُحرق جلسة الوسيط تلقائياً.`,
       'urgent',
+      pushAnnouncement,
+      null,
+    );
+  }
+  const admins = q.all("SELECT id FROM users WHERE role = 'admin' AND active = 1");
+  for (const adm of admins) {
+    if (notified.has(adm.id)) continue;
+    Deals.notifyEmployee(
+      adm.id,
+      `📥 اكتمل رفع مستندات جلسة وسيط/عميل — ${d.company || d.client_name || d.phone} (#TRX-${d.id})`,
+      `أنهى ${gp.guest_name || 'الوسيط/العميل'} رفع (${filesCount} ملف) في الجلسة التي فتحها ${gp.created_by || 'الموظف'}.\nبانتظار مراجعة الموظف وضغط الملفات ZIP وإرسالها للإدارة لحرق الجلسة تلقائياً.`,
+      'normal',
       pushAnnouncement,
       null,
     );
