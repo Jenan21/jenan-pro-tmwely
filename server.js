@@ -1975,8 +1975,11 @@ const sseClients = new Set(); // { res, userId, role }
 function pushAnnouncement(ann) {
   const payload = `event: announcement\ndata: ${JSON.stringify(ann)}\n\n`;
   for (const c of sseClients) {
-    if (c.role === 'admin') continue;
-    if (ann.target_user_id && c.userId !== ann.target_user_id) continue;
+    if (ann.target_user_id) {
+      if (c.userId !== ann.target_user_id) continue;
+    } else if (ann.created_by && c.userId === ann.created_by) {
+      continue;
+    }
     try { c.res.write(payload); } catch { sseClients.delete(c); }
   }
 }
@@ -1994,13 +1997,19 @@ app.get('/api/stream', auth, (req, res) => {
   req.on('close', () => { clearInterval(hb); sseClients.delete(client); });
 });
 app.get('/api/announcements/unread', auth, (req, res) => {
-  if (req.user.role === 'admin') return res.json({ rows: [] });
-  const rows = q.all(`
-    SELECT a.*, u.full_name AS author_name
-    FROM announcements a LEFT JOIN users u ON u.id = a.created_by
-    WHERE (a.target_user_id IS NULL OR a.target_user_id = ?)
-      AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.user_id = ?)
-    ORDER BY a.created_at DESC LIMIT 20`, req.user.id, req.user.id);
+  const rows = req.user.role === 'admin'
+    ? q.all(`
+      SELECT a.*, u.full_name AS author_name
+      FROM announcements a LEFT JOIN users u ON u.id = a.created_by
+      WHERE (a.target_user_id = ? OR (a.target_user_id IS NULL AND COALESCE(a.created_by, 0) != ?))
+        AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.user_id = ?)
+      ORDER BY a.created_at DESC LIMIT 20`, req.user.id, req.user.id, req.user.id)
+    : q.all(`
+      SELECT a.*, u.full_name AS author_name
+      FROM announcements a LEFT JOIN users u ON u.id = a.created_by
+      WHERE (a.target_user_id IS NULL OR a.target_user_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.user_id = ?)
+      ORDER BY a.created_at DESC LIMIT 20`, req.user.id, req.user.id);
   res.json({ rows });
 });
 app.get('/api/announcements', auth, (req, res) => {

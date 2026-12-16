@@ -774,8 +774,12 @@ function showNextAnnouncement() {
   document.getElementById('ann-overlay')?.remove();
   const ov = document.createElement('div');
   ov.id = 'ann-overlay';
-  const isDealAlert = /معاملة|المعاملات/.test(`${a.title} ${a.body}`);
-  const isLeadAlert = /تزويد فوري|عملاء جدد|وسطاء جدد|تم تحويل (عميل|وسيط)/.test(`${a.title} ${a.body}`);
+  const isAdmin = state.me?.role === 'admin';
+  const combinedText = `${a.title || ''} ${a.body || ''}`;
+  const trxMatch = combinedText.match(/#TRX-(\d+)|معاملة #(\d+)/);
+  const trxId = trxMatch ? (trxMatch[1] || trxMatch[2]) : null;
+  const isDealAlert = Boolean(trxId) || /معاملة|المعاملات|نواقص|ZIP|طلب تمويل|تحديث فوري/.test(combinedText);
+  const isLeadAlert = !isAdmin && /تزويد فوري|عملاء جدد|وسطاء جدد|تم تحويل (عميل|وسيط)/.test(combinedText);
   const hasJump = isDealAlert || isLeadAlert;
   ov.className = 'ann-overlay';
   ov.innerHTML = `
@@ -784,17 +788,17 @@ function showNextAnnouncement() {
       <div class="row" style="gap:10px">
         <div class="ann-ic">${icon(isUrgent ? 'alert' : 'bell')}</div>
         <div>
-          <div class="ann-tag">${isPrivate ? 'رسالة خاصة لك من المدير' : isUrgent ? 'تعميم عاجل لجميع الموظفين' : 'تعميم إداري جديد'}</div>
+          <div class="ann-tag">${isAdmin ? 'إشعار فوري للإدارة — يحتاج مراجعة' : isPrivate ? 'رسالة خاصة لك من الإدارة' : isUrgent ? 'تعميم عاجل لجميع الموظفين' : 'تعميم إداري جديد'}</div>
           <h2>${esc(a.title)}</h2>
         </div>
       </div>
     </div>
     <div class="ann-body">
       <p style="white-space:pre-wrap;line-height:1.85;font-size:1rem">${esc(a.body)}</p>
-      <div class="xs muted" style="margin-top:14px">${esc(a.author_name || 'المدير')} · ${fmtDT(a.created_at)}</div>
+      <div class="xs muted" style="margin-top:14px">${esc(a.author_name || 'النظام')} · ${fmtDT(a.created_at)}</div>
     </div>
     <div class="ann-foot ${hasJump ? 'row' : ''}" style="${hasJump ? 'gap:8px' : ''}">
-      ${isDealAlert ? `<button class="btn lg grow" id="ann-open-deals">${icon('briefcase')} فتح المعاملات</button>` : ''}
+      ${isDealAlert ? `<button class="btn lg grow" id="ann-open-deals">${icon('briefcase')} ${trxId ? `فتح ومراجعة #TRX-${trxId}` : 'فتح ومراجعة المعاملات'}</button>` : ''}
       ${isLeadAlert ? `<button class="btn lg grow" id="ann-open-leads">${icon('phone')} فتح عملائي / وسطائي</button>` : ''}
       <button class="btn ${hasJump ? 'outline' : isUrgent ? 'danger' : ''} lg ${hasJump ? '' : 'block'}" id="ann-ack">${icon('check')} تم الاطلاع</button>
     </div>
@@ -809,18 +813,20 @@ function showNextAnnouncement() {
     showNextAnnouncement();
   };
   $('#ann-ack', ov).onclick = () => ack('');
-  if ($('#ann-open-deals', ov)) $('#ann-open-deals', ov).onclick = () => ack('#/deals');
-  if ($('#ann-open-leads', ov)) $('#ann-open-leads', ov).onclick = () => ack(/وسيط|وسطاء/.test(`${a.title} ${a.body}`) ? '#/contacts/broker' : '#/contacts/client');
+  if ($('#ann-open-deals', ov)) {
+    $('#ann-open-deals', ov).onclick = () => ack(trxId ? `#/deal/${trxId}` : (isAdmin ? '#/admin/deals' : '#/deals'));
+  }
+  if ($('#ann-open-leads', ov)) $('#ann-open-leads', ov).onclick = () => ack(/وسيط|وسطاء/.test(combinedText) ? '#/contacts/broker' : '#/contacts/client');
 }
 async function checkUnreadAnnouncements() {
-  if (!state.me || state.me.role === 'admin') return;
+  if (!state.me) return;
   try {
     const { rows } = await api('/announcements/unread');
     rows.slice().reverse().forEach(enqueueAnnouncement);
   } catch { /* ignore */ }
 }
 function startAnnouncements() {
-  if (!state.me || state.me.role === 'admin') return;
+  if (!state.me) return;
   stopAnnouncements();
   checkUnreadAnnouncements();
   if ('EventSource' in window && state.settings?.realtime_sse !== false) {
@@ -1253,7 +1259,7 @@ function renderShell() {
     });
   }
   window.onhashchange = route;
-  if (!isAdmin) startAnnouncements();
+  startAnnouncements();
 
   // محرك التحديث الدوري الذكي للبيانات (كل 30 ثانية + فور العودة للصفحة أو الاتصال) دون إزعاج أثناء الكتابة
   const LIVE_VIEWS = new Set(['#/admin', '#/admin/deals', '#/admin/users', '#/admin/establishments', '#/admin/attendance', '#/admin/activity', '#/admin/announcements', '#/home', '#/deals', '#/announcements']);
