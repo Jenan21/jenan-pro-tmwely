@@ -1895,12 +1895,7 @@ app.get('/api/admin/employee/:id', admin, wrap((req, res) => {
   const week = [];
   for (let i = 6; i >= 0; i--) { const day = A.addDays(d, -i); week.push({ date: day, ...A.dayStats(u.id, day, s) }); }
   const empDeals = q.all(`${DEAL_SELECT} WHERE d.assigned_to = ? ORDER BY CASE d.status WHEN 'pending_accept' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, d.created_at DESC LIMIT 200`, u.id).map(Deals.enrichDeal);
-  const dealStats = {
-    pending: empDeals.filter((x) => x.status === 'pending_accept').length,
-    in_progress: empDeals.filter((x) => x.status === 'in_progress').length,
-    completed: empDeals.filter((x) => x.status === 'completed').length,
-    total: empDeals.filter((x) => x.status !== 'cancelled').length,
-  };
+  const dealStats = computeEmployeeDealBreakdown(u.id);
   res.json({
     user: publicUser(u), alerts, stats, week, deals: empDeals, dealStats,
     attendance: q.all('SELECT * FROM attendance WHERE user_id = ? ORDER BY date DESC LIMIT 31', u.id),
