@@ -211,41 +211,49 @@ CREATE TABLE IF NOT EXISTS establishments (
 CREATE INDEX IF NOT EXISTS idx_est_created ON establishments(created_at DESC);
 `);
 
-// ترقية آمنة لقاعدة البيانات الحالية إن وُجدت
-try { db.exec("ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'"); } catch { /* exists */ }
-try { db.exec('ALTER TABLE users ADD COLUMN permissions_json TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE users ADD COLUMN social_json TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE attendance ADD COLUMN late_minutes INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE attendance ADD COLUMN early_leave_minutes INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE contacts ADD COLUMN funded_at TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE contacts ADD COLUMN funded_90_notified INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE contacts ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE contacts ADD COLUMN reengage_notified_at TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE establishments ADD COLUMN incomplete_reason TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE interactions ADD COLUMN proof_file TEXT'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE contacts ADD COLUMN supplied_by_admin INTEGER NOT NULL DEFAULT 0'); } catch { /* exists */ }
-try { db.exec('ALTER TABLE contacts ADD COLUMN batch_id INTEGER'); } catch { /* exists */ }
-
-db.exec(`
-CREATE TABLE IF NOT EXISTS lead_batches (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  type TEXT NOT NULL DEFAULT 'client',
-  title TEXT,
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  target_mode TEXT NOT NULL DEFAULT 'single',
-  target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  total_count INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE TABLE IF NOT EXISTS letter_templates (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  category TEXT NOT NULL DEFAULT 'عرض تمويل',
-  body TEXT NOT NULL,
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-`);
+// ترقية آمنة لقاعدة البيانات الحالية إن وُجدت (تُستدعى عند التشغيل وبعد كل مزامنة سحابية)
+function runSchemaMigrations(targetDb) {
+  const alters = [
+    "ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'",
+    'ALTER TABLE users ADD COLUMN permissions_json TEXT',
+    'ALTER TABLE users ADD COLUMN social_json TEXT',
+    'ALTER TABLE attendance ADD COLUMN late_minutes INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE attendance ADD COLUMN early_leave_minutes INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE contacts ADD COLUMN funded_at TEXT',
+    'ALTER TABLE contacts ADD COLUMN funded_90_notified INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE contacts ADD COLUMN incomplete_reason TEXT',
+    'ALTER TABLE contacts ADD COLUMN reengage_notified_at TEXT',
+    'ALTER TABLE establishments ADD COLUMN incomplete_reason TEXT',
+    'ALTER TABLE interactions ADD COLUMN proof_file TEXT',
+    'ALTER TABLE contacts ADD COLUMN supplied_by_admin INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE contacts ADD COLUMN batch_id INTEGER',
+    'ALTER TABLE deals ADD COLUMN details_json TEXT',
+  ];
+  for (const sql of alters) {
+    try { targetDb.exec(sql); } catch { /* exists */ }
+  }
+  targetDb.exec(`
+  CREATE TABLE IF NOT EXISTS lead_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL DEFAULT 'client',
+    title TEXT,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    target_mode TEXT NOT NULL DEFAULT 'single',
+    target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  CREATE TABLE IF NOT EXISTS letter_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'عرض تمويل',
+    body TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  );
+  `);
+}
+runSchemaMigrations(db);
 
 if (!db.prepare('SELECT id FROM letter_templates LIMIT 1').get()) {
   const insT = db.prepare('INSERT INTO letter_templates(title, category, body) VALUES(?, ?, ?)');
@@ -412,8 +420,7 @@ async function syncFromCloud(force = false) {
         fs.writeFileSync(DB_PATH, r.rows[0].data);
         db = new DatabaseSync(DB_PATH);
         db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-        try { db.exec('ALTER TABLE users ADD COLUMN permissions_json TEXT'); } catch { /* exists */ }
-        try { db.exec('ALTER TABLE users ADD COLUMN social_json TEXT'); } catch { /* exists */ }
+        runSchemaMigrations(db);
         lastCloudUpdatedAt = new Date(r.rows[0].updated_at).toISOString();
         lastCloudCheckMs = Date.now();
       }

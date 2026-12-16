@@ -953,7 +953,7 @@ app.post('/api/admin/leads/send', auth, requirePerm('manage_deals'), express.jso
   res.json({ ok: true, batchId, addedCount, skippedCount, perEmployee: [...perEmp.values()] });
 }));
 
-app.get('/api/admin/leads', auth, requirePerm('manage_deals'), (req, res) => {
+app.get('/api/admin/leads', auth, requirePerm('manage_deals'), wrap((req, res) => {
   const rows = q.all(`
     SELECT c.id, c.owner_id, c.type, c.name, c.phone, c.company, c.status, c.notes, c.last_contact_at, c.created_at, c.batch_id,
       u.full_name AS owner_name,
@@ -1000,7 +1000,7 @@ app.get('/api/admin/leads', auth, requirePerm('manage_deals'), (req, res) => {
     ORDER BY b.created_at DESC LIMIT 20
   `);
   res.json({ summary, byEmployee, employees: emps, batches, rows });
-});
+}));
 
 app.post('/api/admin/leads/:id/reassign', auth, requirePerm('manage_deals'), wrap((req, res) => {
   const id = Number(req.params.id);
