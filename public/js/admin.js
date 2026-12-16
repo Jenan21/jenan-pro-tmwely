@@ -945,16 +945,26 @@ export async function renderEmployee(el, id) {
       <div class="row">
         <div class="grow">
           <h1>${esc(d.user.full_name)}</h1>
-          <p class="small" style="color:var(--silver-300)">${esc(d.user.phone || '@' + d.user.username)}</p>
+          <p class="small" style="color:var(--muted)">${esc(d.user.phone || '@' + d.user.username)}</p>
         </div>
         <div class="ring" style="--p:${d.stats.score}"><span>${d.stats.score}</span><small>اليوم</small></div>
       </div>
       <div class="kpis" style="margin-top:14px">
-        <div class="kpi"><div class="l">معاملات مقدّمة</div><div class="v num" style="color:#86efac">${ds.completed}</div></div>
-        <div class="kpi"><div class="l">تحت التجهيز</div><div class="v num" style="color:var(--aqua-300)">${ds.in_progress + ds.pending}</div></div>
-        <div class="kpi"><div class="l">تواصل اليوم</div><div class="v num">${d.stats.touches}</div></div>
-        <div class="kpi"><div class="l">تنبيهات متأخرة</div><div class="v num">${urgent.length}</div></div>
+        <div class="kpi"><div class="l">معاملات مقدّمة</div><div class="v num" style="color:var(--ok)">${ds.completed}</div></div>
+        <div class="kpi"><div class="l">تحت التجهيز</div><div class="v num" style="color:var(--aqua-700)">${ds.in_progress + ds.pending}</div></div>
+        <div class="kpi"><div class="l">إجمالي التمويل</div><div class="v num" style="color:#0f766e">${Number(ds.total_funded_amount || 0).toLocaleString('en-US')} <small>ر.س</small></div></div>
+        <div class="kpi"><div class="l">عمولاته</div><div class="v num" style="color:#b45309">${Number(ds.total_commission || 0).toLocaleString('en-US')} <small>ر.س</small></div></div>
       </div>
+      ${ds.stages ? `<div class="row wrap xs" style="gap:6px;margin-top:12px">
+        <span class="badge" style="background:#dbeafe;color:#1d4ed8;font-weight:800">🔵 تقديم: ${ds.stages.submitted || 0}</span>
+        <span class="badge" style="background:#ede9fe;color:#6d28d9;font-weight:800">🟣 استلام: ${ds.stages.received || 0}</span>
+        <span class="badge" style="background:#fef3c7;color:#b45309;font-weight:800">🟡 نواقص: ${ds.stages.missing_docs || 0}</span>
+        <span class="badge" style="background:#dcfce7;color:#15803d;font-weight:800">🟢 موافقة: ${ds.stages.approved || 0}</span>
+        <span class="badge" style="background:#ccfbf1;color:#0f766e;font-weight:800">🏦 تمويل: ${(ds.stages.funded || 0) + (ds.stages.disbursed || 0)}</span>
+        <span class="badge" style="background:#d1fae5;color:#047857;font-weight:800">💸 تحويل: ${ds.stages.transferred || 0}</span>
+        <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:800">🔴 مرفوض: ${ds.stages.rejected || 0}</span>
+        <span class="badge" style="background:#e2e8f0;color:#334155;font-weight:800">⚫ كنسل: ${ds.stages.cancelled || 0}</span>
+      </div>` : ''}
     </section>
 
     <div class="seg" id="ae-tabs">
@@ -969,9 +979,27 @@ export async function renderEmployee(el, id) {
   </div>`;
 
   const dealBadge = (dl) => {
-    if (dl.status === 'completed') return '<span class="badge ok">تم التقديم</span>';
+    const fs = dl.details?.funding_stage;
+    const map = {
+      submitted: ['🔵 تم التقديم', '#dbeafe', '#1d4ed8'],
+      received: ['🟣 تم الاستلام', '#ede9fe', '#6d28d9'],
+      missing_docs: ['🟡 نواقص', '#fef3c7', '#b45309'],
+      approved: ['🟢 موافقة', '#dcfce7', '#15803d'],
+      funded: ['🏦 تم التمويل', '#0d9488', '#ffffff'],
+      disbursed: ['💵 استلم التمويل $', '#059669', '#ffffff'],
+      transferred: ['💸 تم التحويل', '#047857', '#ffffff'],
+      rejected: ['🔴 مرفوض', '#fee2e2', '#b91c1c'],
+      cancelled: ['⚫ كنسل', '#334155', '#ffffff'],
+    };
+    if (fs && map[fs]) {
+      const [lbl, bg, fg] = map[fs];
+      const amt = ['approved', 'funded', 'disbursed', 'transferred'].includes(fs) && dl.details?.approved_amount
+        ? ` · ${Number(dl.details.approved_amount).toLocaleString('en-US')} ر.س` : '';
+      return `<span class="badge" style="background:${bg};color:${fg};font-weight:800">${lbl}${amt}</span>`;
+    }
+    if (dl.status === 'completed') return '<span class="badge ok">🔵 تم التقديم</span>';
     if (dl.status === 'pending_accept') return '<span class="badge warn">بانتظار الاستلام</span>';
-    if (dl.status === 'cancelled') return '<span class="badge">ملغاة</span>';
+    if (dl.status === 'cancelled') return '<span class="badge" style="background:#334155;color:#fff">⚫ كنسل</span>';
     return `<span class="badge ${dl.days_left <= 2 ? 'danger' : 'aqua'}">تحت التجهيز · باقي ${dl.days_left} يوم</span>`;
   };
 
@@ -1218,19 +1246,24 @@ export async function renderUsers(el) {
         ? '<span class="badge danger">مرفوض</span>'
         : !u.active ? '<span class="badge warn">موقوف</span>' : '';
       const extraPerms = u.role === 'admin' ? 0 : ['manage_deals', 'manage_establishments', 'manage_products', 'send_announcements', 'view_attendance', 'manage_users'].filter((k) => u.permissions?.[k]).length;
-      return `<tr class="clickable ${u.id === selectedUid ? 'row-selected' : ''}" data-sel-u="${u.id}">
-        <td><b>${esc(u.full_name)}</b> ${statusBadge}${extraPerms ? ` <span class="badge aqua">${extraPerms} صلاحيات إضافية</span>` : ''}<div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ''}</div></td>
+      return `<tr class="clickable ${u.id === selectedUid ? 'row-selected' : ''}" data-sel-u="${u.id}" data-role="${esc(u.role)}">
+        <td><b style="color:var(--navy-900)">${esc(u.full_name)}</b> ${statusBadge}${extraPerms ? ` <span class="badge aqua">${extraPerms} صلاحيات إضافية</span>` : ''}<div class="xs muted">@${esc(u.username)}${u.role === 'admin' ? ' · مدير' : ' · اضغط لفتح صفحته وطلباته وأدائه'}</div></td>
         <td>${attBadge}</td>
-        <td class="num">${ds.pending + ds.in_progress + ds.completed}</td>
+        <td class="num"><b>${ds.pending + ds.in_progress + ds.completed}</b></td>
         <td>${rep ? '<span class="badge ok">تم الرفع</span>' : '<span class="badge warn">بانتظار</span>'}</td>
-        <td><div class="row" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل وصلاحيات</button>${u.role !== 'admin' ? `<button type="button" class="iconbtn" data-du="${u.id}" title="حذف الموظف" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}</div></td>
+        <td><div class="row wrap" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}${u.role !== 'admin' ? `<a class="btn sm" href="#/admin/employee/${u.id}" data-open-emp="${u.id}">📂 صفحته وطلباته</a>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل وصلاحيات</button>${u.role !== 'admin' ? `<button type="button" class="iconbtn" data-du="${u.id}" title="حذف الموظف" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}</div></td>
       </tr>`;
     }).join('') : '<tr><td colspan="5" class="muted">لا توجد نتائج مطابقة</td></tr>';
 
     $$('[data-sel-u]', tb).forEach((tr) => {
       tr.onclick = (e) => {
-        if (e.target.closest('[data-eu],[data-du],[data-approve]')) return;
-        selectedUid = Number(tr.dataset.selU);
+        if (e.target.closest('[data-eu],[data-du],[data-approve],[data-open-emp],a,button')) return;
+        const uid = Number(tr.dataset.selU);
+        if (tr.dataset.role !== 'admin') {
+          go(`#/admin/employee/${uid}`);
+          return;
+        }
+        selectedUid = uid;
         $$('[data-sel-u]', tb).forEach((r) => r.classList.toggle('row-selected', Number(r.dataset.selU) === selectedUid));
         paintPreview();
       };
