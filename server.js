@@ -115,6 +115,7 @@ function verifySignedSession(val) {
 }
 
 // ---------- المصادقة ----------
+const lastPresenceTouch = new Map();
 app.use((req, res, next) => {
   const cookies = parseCookies(req);
   const token = cookies[COOKIE];
@@ -127,6 +128,16 @@ app.use((req, res, next) => {
     if (uid) {
       const row = q.get('SELECT * FROM users WHERE id = ? AND active = 1', uid);
       if (row) req.user = row;
+    }
+  }
+  if (req.user && req.path.startsWith('/api/')) {
+    const nowMs = Date.now();
+    const prevTouch = lastPresenceTouch.get(req.user.id) || (req.user.last_login_at ? new Date(req.user.last_login_at).getTime() : 0);
+    if (nowMs - prevTouch > 10 * 60 * 1000) {
+      lastPresenceTouch.set(req.user.id, nowMs);
+      const iso = nowIso();
+      try { q.run('UPDATE users SET last_login_at = ? WHERE id = ?', iso, req.user.id); } catch { /* ignore */ }
+      req.user.last_login_at = iso;
     }
   }
   next();
@@ -1174,6 +1185,74 @@ app.get('/api/me/rank', auth, wrap((req, res) => {
   });
 }));
 
+// ---------- محرك التارجت الشهري (3 طلبات شهرياً + إنذار خطر الاستبعاد بعد 3 أشهر متتالية) ----------
+function computeMonthlyTargetStatus(userId, userCreatedAt, monthlyGoal = 3) {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth(); // 0-indexed
+  const ymKey = (yr, mo) => `${yr}-${String(mo + 1).padStart(2, '0')}`;
+  const currentMonth = ymKey(y, m);
+  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const daysLeftInMonth = Math.max(0, daysInMonth - now.getUTCDate());
+  const createdYm = userCreatedAt ? String(userCreatedAt).slice(0, 7) : '1970-01';
+
+  const countSubmittedInMonth = (ym) => {
+    const r = q.get(
+      "SELECT COUNT(*) AS n FROM deals WHERE assigned_to = ? AND status = 'completed' AND substr(COALESCE(completed_at, created_at), 1, 7) = ?",
+      userId, ym,
+    );
+    return Number(r?.n || 0);
+  };
+
+  const currentCount = countSubmittedInMonth(currentMonth);
+  const pastMonths = [];
+  for (let i = 1; i <= 3; i++) {
+    const dt = new Date(Date.UTC(y, m - i, 1));
+    const ym = ymKey(dt.getUTCFullYear(), dt.getUTCMonth());
+    const eligible = createdYm <= ym;
+    const count = eligible ? countSubmittedInMonth(ym) : 0;
+    pastMonths.push({ month: ym, count, eligible, met: !eligible || count >= monthlyGoal });
+  }
+
+  let consecutiveMissed = 0;
+  for (const pm of pastMonths) {
+    if (pm.eligible && pm.count < monthlyGoal) consecutiveMissed += 1;
+    else break;
+  }
+
+  const remaining = Math.max(0, monthlyGoal - currentCount);
+  let riskLevel = 'daily_reminder';
+  let alertTitle = `🎯 تذكير التارجت الشهري: ${currentCount} / ${monthlyGoal} طلبات`;
+  let alertBody = `الهدف الشهري المستهدف لكل موظف هو تقديم ${monthlyGoal} طلبات على الأقل شهرياً — متبقي لك ${remaining} ${remaining === 1 ? 'طلب' : 'طلبات'} خلال ${daysLeftInMonth} يوم.`;
+
+  if (consecutiveMissed >= 3) {
+    riskLevel = 'termination_risk';
+    alertTitle = '🚨 تنبيه خطر استبعاد — لم تحقق التارجت لمدة 3 أشهر متتالية!';
+    alertBody = `لم تحقق الهدف الشهري المستهدف (${monthlyGoal} طلبات شهرياً) لـ 3 أشهر متتالية (${pastMonths.map((p) => `${p.month}: ${p.count}/${monthlyGoal}`).join(' · ')}). استمرار عدم تحقيق التارجت يعرّضك للاستبعاد والاستغناء عن خدماتك — ارفع إنتاجيتك فوراً وتواصل مع الإدارة.`;
+  } else if (consecutiveMissed === 2) {
+    riskLevel = 'warning_2m';
+    alertTitle = `⚠️ إنذار مبكر: لم تحقق التارجت لشهرين متتاليين (${currentCount}/${monthlyGoal} هذا الشهر)`;
+    alertBody = `تبقّى لك ${remaining} ${remaining === 1 ? 'طلب' : 'طلبات'} هذا الشهر لتحقيق التارجت (${monthlyGoal} طلبات) وتفادي دخول منطقة خطر الاستبعاد (3 أشهر).`;
+  } else if (currentCount >= monthlyGoal) {
+    riskLevel = 'achieved';
+    alertTitle = `✅ بطل! حققت التارجت الشهري (${currentCount} / ${monthlyGoal} طلبات)`;
+    alertBody = `أداء ممتاز هذا الشهر — استمر في تقديم المعاملات لرفع تقييمك وأولوية توزيع المعاملات الجديدة.`;
+  }
+
+  return {
+    goal: monthlyGoal,
+    currentMonth,
+    currentCount,
+    remaining,
+    daysLeftInMonth,
+    pastMonths,
+    consecutiveMissed,
+    riskLevel,
+    alertTitle,
+    alertBody,
+  };
+}
+
 // ---------- المرشد ----------
 app.get('/api/assistant', auth, wrap((req, res) => {
   const s = getSettings();
@@ -1185,6 +1264,7 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   const { alerts, stats } = A.computeAlerts(req.user.id, s);
   const evaluation = A.computeEvaluation(req.user.id, d, s);
   const briefing = A.computeRobotBriefing(req.user.id, req.user.full_name, s);
+  const monthlyTarget = computeMonthlyTargetStatus(req.user.id, req.user.created_at, 3);
   const tasks = q.all('SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.user_id = ? AND t.date = ? ORDER BY t.done, t.id', req.user.id, d);
   const pipeline = q.all("SELECT status, COUNT(*) n FROM contacts WHERE owner_id = ? AND type = 'client' AND archived = 0 GROUP BY status", req.user.id);
   const counts = q.all('SELECT type, COUNT(*) n FROM contacts WHERE owner_id = ? AND archived = 0 GROUP BY type', req.user.id);
@@ -1193,7 +1273,7 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   const idea = A.ideaOfDay(req.user.id, 0);
   const idea2 = A.ideaOfDay(req.user.id, 1);
   res.json({
-    alerts, stats, evaluation, briefing, tasks, pipeline, counts, week,
+    alerts, stats, evaluation, briefing, monthlyTarget, tasks, pipeline, counts, week,
     tip: A.tipOfDay(req.user.id), tip2: A.tipOfDay(req.user.id, 11), idea, idea2,
     adTemplates: A.AD_TEMPLATES,
     coachTopics: A.COACH_QA.map(({ id, title }) => ({ id, title })),
@@ -1593,6 +1673,8 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const s = getSettings();
   const d = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today();
   const emps = q.all("SELECT * FROM users WHERE role = 'employee' AND approval_status = 'approved' ORDER BY active DESC, full_name");
+  const nowMs = Date.now();
+  const todayStartIso = `${d}T00:00:00.000Z`;
   const rows = emps.map((u) => {
     const att = q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', u.id, d);
     const stats = A.dayStats(u.id, d, s);
@@ -1605,8 +1687,63 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
       completed: dCounts.completed || 0,
       total: (dCounts.pending_accept || 0) + (dCounts.in_progress || 0) + (dCounts.completed || 0),
     };
-    return { user: publicUser(u), attendance: att || null, stats, overdue: alerts.filter((a) => a.level === 'danger').length, warnings: alerts.filter((a) => a.level === 'warn').length, counts, dealStats };
+    const lastAct = q.get('SELECT MAX(created_at) AS last_at, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today_n FROM activity WHERE user_id = ?', todayStartIso, u.id);
+    const candidates = [u.last_login_at, lastAct?.last_at, att?.check_in_at].filter(Boolean).sort();
+    const lastActiveAt = candidates.length ? candidates[candidates.length - 1] : null;
+    const diffMs = lastActiveAt ? Math.max(0, nowMs - new Date(lastActiveAt).getTime()) : null;
+    const minutesSince = diffMs !== null ? Math.floor(diffMs / 60000) : null;
+    const daysSince = diffMs !== null ? Math.floor(diffMs / 86400000) : null;
+    const enteredToday = Boolean(lastActiveAt && lastActiveAt.slice(0, 10) === today());
+    const activityStatus = !lastActiveAt
+      ? 'never'
+      : minutesSince <= 15
+        ? 'online'
+        : enteredToday
+          ? 'today'
+          : daysSince >= 3
+            ? 'inactive'
+            : 'recent';
+    const monthlyTarget = computeMonthlyTargetStatus(u.id, u.created_at, 3);
+    return {
+      user: publicUser(u),
+      attendance: att || null,
+      stats,
+      overdue: alerts.filter((a) => a.level === 'danger').length,
+      warnings: alerts.filter((a) => a.level === 'warn').length,
+      counts,
+      dealStats,
+      monthlyTarget,
+      presence: {
+        last_active_at: lastActiveAt,
+        minutes_since_active: minutesSince,
+        days_since_active: daysSince,
+        entered_today: enteredToday,
+        today_actions: Number(lastAct?.today_n || 0),
+        status: activityStatus,
+      },
+    };
   });
+  const activeRows = rows.filter((r) => r.user.active);
+  const loginRadar = {
+    onlineCount: activeRows.filter((r) => r.presence.status === 'online').length,
+    enteredTodayCount: activeRows.filter((r) => r.presence.entered_today).length,
+    absentTodayCount: activeRows.filter((r) => !r.presence.entered_today).length,
+    inactive3dCount: activeRows.filter((r) => r.presence.status === 'inactive').length,
+    neverLoggedInCount: activeRows.filter((r) => r.presence.status === 'never').length,
+    terminationRiskCount: activeRows.filter((r) => r.monthlyTarget?.riskLevel === 'termination_risk').length,
+    list: rows.map((r) => ({
+      id: r.user.id,
+      full_name: r.user.full_name,
+      username: r.user.username,
+      phone: r.user.phone,
+      active: r.user.active,
+      monthlyTarget: r.monthlyTarget,
+      ...r.presence,
+    })).sort((a, b) => {
+      const rank = { never: 0, inactive: 1, recent: 2, today: 3, online: 4 };
+      return (rank[a.status] ?? 5) - (rank[b.status] ?? 5);
+    }),
+  };
   const totals = rows.reduce((t, r) => ({
     present: t.present + (r.attendance?.check_in_at ? 1 : 0), touches: t.touches + r.stats.touches, offers: t.offers + r.stats.offers,
     newContacts: t.newContacts + r.stats.newContacts, deals: t.deals + r.stats.deals, overdue: t.overdue + r.overdue,
@@ -1618,7 +1755,7 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
   const establishmentsCount = q.get('SELECT COUNT(*) n FROM establishments').n;
   const recentEstablishments = q.all(`SELECT e.*, u.full_name AS registered_by_name FROM establishments e LEFT JOIN users u ON u.id = e.registered_by ORDER BY e.created_at DESC LIMIT 8`);
   const adminBriefing = A.computeAdminBriefing(s);
-  res.json({ date: d, employees: rows, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
+  res.json({ date: d, employees: rows, loginRadar, totals, activeCount: emps.filter((u) => u.active).length, pipeline, officesConfigured: (s.offices || []).length > 0, adminMustChange: !!req.user.must_change_password, pendingApprovals, pendingResets, establishmentsCount, recentEstablishments, adminBriefing });
 }));
 app.get('/api/admin/requests', requirePerm('manage_users'), (req, res) => {
   const registrations = q.all("SELECT * FROM users WHERE approval_status = 'pending' ORDER BY created_at DESC").map(publicUser);
@@ -1838,8 +1975,11 @@ const sseClients = new Set(); // { res, userId, role }
 function pushAnnouncement(ann) {
   const payload = `event: announcement\ndata: ${JSON.stringify(ann)}\n\n`;
   for (const c of sseClients) {
-    if (c.role === 'admin') continue;
-    if (ann.target_user_id && c.userId !== ann.target_user_id) continue;
+    if (ann.target_user_id) {
+      if (c.userId !== ann.target_user_id) continue;
+    } else if (ann.created_by && c.userId === ann.created_by) {
+      continue;
+    }
     try { c.res.write(payload); } catch { sseClients.delete(c); }
   }
 }
@@ -1857,13 +1997,19 @@ app.get('/api/stream', auth, (req, res) => {
   req.on('close', () => { clearInterval(hb); sseClients.delete(client); });
 });
 app.get('/api/announcements/unread', auth, (req, res) => {
-  if (req.user.role === 'admin') return res.json({ rows: [] });
-  const rows = q.all(`
-    SELECT a.*, u.full_name AS author_name
-    FROM announcements a LEFT JOIN users u ON u.id = a.created_by
-    WHERE (a.target_user_id IS NULL OR a.target_user_id = ?)
-      AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.user_id = ?)
-    ORDER BY a.created_at DESC LIMIT 20`, req.user.id, req.user.id);
+  const rows = req.user.role === 'admin'
+    ? q.all(`
+      SELECT a.*, u.full_name AS author_name
+      FROM announcements a LEFT JOIN users u ON u.id = a.created_by
+      WHERE (a.target_user_id = ? OR (a.target_user_id IS NULL AND COALESCE(a.created_by, 0) != ?))
+        AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.user_id = ?)
+      ORDER BY a.created_at DESC LIMIT 20`, req.user.id, req.user.id, req.user.id)
+    : q.all(`
+      SELECT a.*, u.full_name AS author_name
+      FROM announcements a LEFT JOIN users u ON u.id = a.created_by
+      WHERE (a.target_user_id IS NULL OR a.target_user_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM announcement_reads r WHERE r.announcement_id = a.id AND r.user_id = ?)
+      ORDER BY a.created_at DESC LIMIT 20`, req.user.id, req.user.id);
   res.json({ rows });
 });
 app.get('/api/announcements', auth, (req, res) => {
@@ -2089,8 +2235,8 @@ app.post('/api/deals/:id/files', auth, express.json({ limit: '15mb' }), wrap((re
   if (!name || !data) return bad(res, 'اختر ملفاً للرفع');
   const cleanName = path.basename(String(name)).slice(0, 180);
   const ext = path.extname(cleanName).toLowerCase();
-  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt'].includes(ext)) {
-    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel)');
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.zip'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel، ZIP)');
   }
   const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
   const buf = Buffer.from(b64, 'base64');
@@ -2105,27 +2251,182 @@ app.post('/api/deals/:id/files', auth, express.json({ limit: '15mb' }), wrap((re
   res.json({ file: q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid) });
 }));
 
-function inspectDocumentBuffer(buf, ext, docType, explicitExpiry) {
+function normalizeArText(s) {
+  return String(s || '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function hijriToApproxGregorianIso(hYear, hMonth, hDay) {
+  // Approximate Kuwaiti algorithm (accurate within ~1 day for 1400-1500H)
+  const jd = Math.floor((11 * hYear + 3) / 30) + 354 * hYear + 30 * hMonth - Math.floor((hMonth - 1) / 2) + hDay + 1948440 - 385;
+  const l = jd + 68569;
+  const n = Math.floor((4 * l) / 146097);
+  const l2 = l - Math.floor((146097 * n + 3) / 4);
+  const i = Math.floor((4000 * (l2 + 1)) / 1461001);
+  const l3 = l2 - Math.floor((1461 * i) / 4) + 31;
+  const j = Math.floor((80 * l3) / 2447);
+  const day = l3 - Math.floor((2447 * j) / 80);
+  const l4 = Math.floor(j / 11);
+  const month = j + 2 - 12 * l4;
+  const year = 100 * (n - 49) + i + l4;
+  if (year < 2000 || year > 2100) return null;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function inspectDocumentBuffer(buf, ext, docType, explicitExpiry, ctx = {}) {
   const checks = [];
   const warnings = [];
+  const sha256 = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24);
   let text = '';
+
+  // 1. Duplicate file check across other slots
+  if (ctx.existingHashes && ctx.existingHashes.has(sha256)) {
+    const dupLabel = ctx.existingHashes.get(sha256);
+    if (dupLabel && dupLabel !== ctx.docLabel) {
+      const msg = `تكرار ملف: هذا الملف مطابق تماماً لمستند مرفوع مسبقاً في خانة «${dupLabel}» — تأكد من عدم الرفع بالخطأ!`;
+      warnings.push(msg);
+      checks.push({ label: 'عدم تكرار الملف', ok: false, detail: msg });
+    }
+  } else {
+    checks.push({ label: 'عدم تكرار الملف', ok: true, detail: 'ملف فريد غير مكرر في خانة أخرى' });
+  }
+
   if (ext === '.txt') {
     text = buf.toString('utf8');
   } else if (ext === '.pdf') {
     const isPdf = buf.slice(0, 5).toString('ascii') === '%PDF-';
     checks.push({ label: 'سلامة ملف PDF', ok: isPdf, detail: isPdf ? 'ملف PDF سليم' : 'ترويسة PDF غير صالحة' });
-    // استخراج النص الظاهر والصفحات من PDF
     const raw = buf.toString('latin1');
+    if (/\/Encrypt\b/.test(raw)) {
+      warnings.push('ملف PDF محمي بكلمة مرور — قد ترفضه الجهة التمويلية، يُنصح برفع نسخة غير محمية.');
+    }
     const pages = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
     if (pages > 0) checks.push({ label: 'عدد الصفحات', ok: true, detail: `${pages} صفحة` });
     text = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s/\-.:]/g, ' ');
   } else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
     checks.push({ label: 'صورة مرفقة', ok: buf.length > 5000, detail: buf.length > 5000 ? 'دقة مناسبة للفحص البصري' : 'حجم الصورة صغير جداً — تأكد من وضوحها' });
+    if (buf.length <= 5000) warnings.push('حجم الصورة صغير جداً وقد تكون غير واضحة للجهة التمويلية.');
   } else {
     text = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s/\-.:]/g, ' ');
   }
 
-  // فحص نموذج الطلب
+  const normText = normalizeArText(text);
+  const hasRichText = normText.length > 60;
+
+  // 2. Wrong-slot conflict detection + ZATCA VAT Return vs Filing Acknowledgement vs Payment Receipt
+  if (hasRichText) {
+    const SLOT_SIGNATURES = [
+      { type: 'cr', label: 'السجل التجاري', rx: /السجل التجاري|وزاره التجاره|سجل تجاري/ },
+      { type: 'bank_statement', label: 'كشف الحساب البنكي', rx: /كشف حساب|الرصيد الافتتاحي|iban|رصيد الحساب|كشف الحساب/ },
+      { type: 'zakat', label: 'شهادة الزكاة والضريبة', rx: /شهاده الزكاه|شهاده تسجيل/ },
+      { type: 'gosi', label: 'شهادة التأمينات الاجتماعية', rx: /التامينات الاجتماعيه|المؤسسه العامه للتامينات/ },
+      { type: 'national_address', label: 'العنوان الوطني', rx: /العنوان الوطني|سبل|البريد السعودي|المختصر/ },
+      { type: 'id', label: 'الهوية الوطنية / الإقامة', rx: /الهويه الوطنيه|بطاقه الاحوال|هويه مقيم/ },
+    ];
+
+    // تفريق دقيق لمستندات ضريبة القيمة المضافة (ZATCA): إقرار ضريبي تفصيلي vs إشعار استلام إقرار vs إشعار سداد
+    const isVatAckReceipt = /اشعار استلام|تم استلام الاقرار|استلام اقرار ضريبي|acknowledgement|receipt of filing|تاكيد استلام الاقرار/.test(normText);
+    const isVatReturnDetail = /المبيعات الخاضعه|اجمالي المبيعات|المشتريات الخاضعه|ضريبه المخرجات|صافي الضريبه المستحقه|نموذج الاقرار الضريبي|standard rated sales|total vat due/.test(normText);
+    const isVatPaymentReceipt = /ايصال سداد|اشعار سداد|تم السداد|رقم الفاتوره|فاتوره سداد|المبلغ المسدد|سداد المدفوعات|sadad|payment receipt/.test(normText);
+
+    if (docType === 'tax_return' || docType === 'tax_returns') {
+      if (isVatAckReceipt && !isVatReturnDetail) {
+        const msg = 'تنبيه هام: هذا الملف «إشعار استلام إقرار ضريبي» وليس «الإقرار الضريبي التفصيلي»! المطلوب للتمويل هو نموذج الإقرار الضريبي الذي يوضح المبيعات والمشتريات.';
+        warnings.push(msg);
+        checks.push({ label: 'تفريق الإقرار عن إشعار الاستلام', ok: false, detail: msg });
+      } else if (isVatPaymentReceipt && !isVatReturnDetail) {
+        const msg = 'تنبيه تعارض خانة: هذا الملف «إشعار سداد ضريبي» وليس «إقراراً ضريبياً» — يرجى وضعه في أيقونة إشعار السداد!';
+        warnings.push(msg);
+        checks.push({ label: 'تطابق نوع المستند', ok: false, detail: msg });
+      } else if (isVatReturnDetail) {
+        checks.push({ label: 'التحقق من الإقرار الضريبي', ok: true, detail: 'تم التحقق: إقرار ضريبي تفصيلي (يحتوي بيانات المبيعات والضريبة) ✓' });
+      }
+    } else if (docType === 'tax_payment') {
+      if (isVatReturnDetail && !isVatPaymentReceipt) {
+        const msg = 'تنبيه تعارض خانة: هذا الملف «إقرار ضريبي» وليس «إشعار سداد» — يرجى وضعه في أيقونة الإقرار الضريبي!';
+        warnings.push(msg);
+        checks.push({ label: 'تطابق نوع المستند', ok: false, detail: msg });
+      } else if (isVatAckReceipt && !isVatPaymentReceipt) {
+        const msg = 'تنبيه هام: هذا «إشعار استلام إقرار» وليس «إشعار سداد الضريبة» — المطلوب إيصال/إشعار السداد الفعلي!';
+        warnings.push(msg);
+        checks.push({ label: 'تطابق إشعار السداد', ok: false, detail: msg });
+      } else if (isVatPaymentReceipt) {
+        checks.push({ label: 'التحقق من إشعار السداد', ok: true, detail: 'تم التحقق: إشعار/إيصال سداد ضريبي ✓' });
+      }
+    }
+
+    const ownSig = SLOT_SIGNATURES.find((s) => s.type === docType);
+    if (ownSig && !ownSig.rx.test(normText)) {
+      const otherHit = SLOT_SIGNATURES.find((s) => s.type !== docType && s.rx.test(normText));
+      if (otherHit) {
+        const msg = `تعارض خانة المستند: النص داخل الملف يخص «${otherHit.label}» وليس «${ownSig.label}» — تأكد من وضعه في أيقونته الصحيحة!`;
+        warnings.push(msg);
+        checks.push({ label: 'تطابق نوع المستند', ok: false, detail: msg });
+      }
+    } else if (ownSig && ownSig.rx.test(normText)) {
+      checks.push({ label: 'تطابق نوع المستند', ok: true, detail: `تم التحقق من محتوى ${ownSig.label} ✓` });
+    }
+
+    // مطابقة النماذج المرجعية المدرّبة من قِبل الأدمن (مكتبة تعريف المستندات)
+    try {
+      const s = getSettings();
+      const templates = Array.isArray(s.doc_reference_templates) ? s.doc_reference_templates : [];
+      if (templates.length) {
+        const scoreTpl = (tpl) => {
+          const kws = Array.isArray(tpl.keywords) ? tpl.keywords : [];
+          if (!kws.length) return 0;
+          const hits = kws.filter((k) => normText.includes(normalizeArText(k))).length;
+          return hits / kws.length;
+        };
+        const scored = templates.map((t) => ({ tpl: t, score: scoreTpl(t) })).sort((a, b) => b.score - a.score);
+        const best = scored[0];
+        if (best && best.score >= 0.45) {
+          const expectedMatch = scored.find((x) => x.tpl.doc_type === docType);
+          if (best.tpl.doc_type !== docType && (!expectedMatch || best.score - expectedMatch.score >= 0.25)) {
+            const msg = `تعارض حسب مكتبة المستندات المدرّبة: هذا الملف يطابق نموذج «${best.tpl.name}» (${Math.round(best.score * 100)}%) وليس الخانة المطلوبة!`;
+            warnings.push(msg);
+            checks.push({ label: 'مطابقة النماذج المدرّبة', ok: false, detail: msg });
+          } else if (best.tpl.doc_type === docType) {
+            checks.push({ label: 'مطابقة النماذج المدرّبة', ok: true, detail: `يطابق النموذج المرجعي «${best.tpl.name}» (${Math.round(best.score * 100)}%) ✓` });
+          }
+        }
+      }
+    } catch { /* ignore */ }
+
+    // 3. Facility / Owner name consistency check
+    const stopWords = new Set(['مؤسسه', 'شركه', 'المحدوده', 'للتجاره', 'للمقاولات', 'التجاريه', 'ذات', 'مسؤوليه', 'محدوده', 'بن', 'بنت', 'عبد', 'ال']);
+    const companyTokens = normalizeArText(ctx.company || '').split(' ').filter((w) => w.length >= 3 && !stopWords.has(w));
+    const ownerTokens = normalizeArText(ctx.clientName || '').split(' ').filter((w) => w.length >= 3 && !stopWords.has(w));
+    if (companyTokens.length && ['cr', 'zakat', 'vat', 'gosi', 'bank_statement', 'saudization', 'baladi', 'tax_returns', 'tax_return', 'tax_payment'].includes(docType)) {
+      const matched = companyTokens.some((t) => normText.includes(t));
+      if (!matched) {
+        const msg = `تعارض محتمل في اسم المنشأة: لم يُعثر على «${ctx.company}» داخل نص المستند — راجع تطابق الاسم قبل الرفع.`;
+        warnings.push(msg);
+        checks.push({ label: 'تطابق اسم المنشأة', ok: false, detail: msg });
+      } else {
+        checks.push({ label: 'تطابق اسم المنشأة', ok: true, detail: `متطابق مع «${ctx.company}» ✓` });
+      }
+    }
+    if (ownerTokens.length && ['id', 'application_form'].includes(docType)) {
+      const matched = ownerTokens.some((t) => normText.includes(t));
+      if (!matched) {
+        const msg = `تعارض محتمل في اسم المالك: لم يُعثر على «${ctx.clientName}» داخل نص المستند — راجع تطابق الاسم.`;
+        warnings.push(msg);
+        checks.push({ label: 'تطابق اسم المالك', ok: false, detail: msg });
+      } else {
+        checks.push({ label: 'تطابق اسم المالك', ok: true, detail: `متطابق مع «${ctx.clientName}» ✓` });
+      }
+    }
+  }
+
+  // 4. فحص نموذج الطلب
   if (docType === 'application_form') {
     const hasCR = /\b[147]\d{9}\b/.test(text) || /السجل التجاري|سجل تجاري/.test(text);
     const hasId = /\b[12]\d{9}\b/.test(text) || /الهوية|الإقامة/.test(text);
@@ -2143,50 +2444,95 @@ function inspectDocumentBuffer(buf, ext, docType, explicitExpiry) {
     }
   }
 
-  // فحص تاريخ الانتهاء (سواء أدخله الموظف أو تم استخراجه من النص)
+  // 5. فحص تاريخ الانتهاء (ميلادي + هجري 144x)
   let detectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(explicitExpiry || '').trim()) ? String(explicitExpiry).trim() : null;
+  let hijriSource = null;
   if (!detectedDate && text) {
     const isoM = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
-    if (isoM) detectedDate = `${isoM[1]}-${String(isoM[2]).padStart(2, '0')}-${String(isoM[3]).padStart(2, '0')}`;
-    else {
+    if (isoM) {
+      detectedDate = `${isoM[1]}-${String(isoM[2]).padStart(2, '0')}-${String(isoM[3]).padStart(2, '0')}`;
+    } else {
       const dmyM = text.match(/\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
-      if (dmyM) detectedDate = `${dmyM[3]}-${String(dmyM[2]).padStart(2, '0')}-${String(dmyM[1]).padStart(2, '0')}`;
+      if (dmyM) {
+        detectedDate = `${dmyM[3]}-${String(dmyM[2]).padStart(2, '0')}-${String(dmyM[1]).padStart(2, '0')}`;
+      } else {
+        const hYmd = text.match(/\b(14[45]\d)[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|30)\b/);
+        const hDmy = !hYmd ? text.match(/\b(0?[1-9]|[12]\d|30)[-/](0?[1-9]|1[0-2])[-/](14[45]\d)\b/) : null;
+        if (hYmd) {
+          hijriSource = `${hYmd[1]}/${hYmd[2]}/${hYmd[3]} هـ`;
+          detectedDate = hijriToApproxGregorianIso(Number(hYmd[1]), Number(hYmd[2]), Number(hYmd[3]));
+        } else if (hDmy) {
+          hijriSource = `${hDmy[3]}/${hDmy[2]}/${hDmy[1]} هـ`;
+          detectedDate = hijriToApproxGregorianIso(Number(hDmy[3]), Number(hDmy[2]), Number(hDmy[1]));
+        }
+      }
     }
   }
 
   let expiryStatus = 'unknown';
   let daysRemaining = null;
-  let expiryMessage = 'لم يُحدد تاريخ انتهاء — أدخل تاريخ الانتهاء الظاهر على المستند للتحقق من صلاحيته.';
+  let expiryMessage = 'لم يُحدد تاريخ انتهاء — أدخل تاريخ الانتهاء إن كان المستند له صلاحية محددة.';
   if (detectedDate) {
     const diff = Math.ceil((new Date(detectedDate + 'T23:59:59Z') - Date.now()) / 86400000);
     daysRemaining = diff;
+    const dateLabel = hijriSource ? `${hijriSource} (≈ ${detectedDate})` : detectedDate;
     if (diff < 0) {
       expiryStatus = 'expired';
-      expiryMessage = `منتهي الصلاحية منذ ${Math.abs(diff)} يوم (${detectedDate}) — يجب تجديد المستند قبل رفع الطلب!`;
+      expiryMessage = `منتهي الصلاحية منذ ${Math.abs(diff)} يوم (${dateLabel}) — يجب تجديد المستند قبل رفع الطلب!`;
       warnings.push(expiryMessage);
     } else if (diff <= 30) {
       expiryStatus = 'expiring_soon';
-      expiryMessage = `قارب على الانتهاء — متبقي ${diff} يوم فقط (${detectedDate}).`;
+      expiryMessage = `قارب على الانتهاء — متبقي ${diff} يوم فقط (${dateLabel}).`;
       warnings.push(expiryMessage);
     } else {
       expiryStatus = 'valid';
-      expiryMessage = `ساري المفعول (متبقي ${diff} يوم حتى ${detectedDate}).`;
+      expiryMessage = `ساري المفعول (متبقي ${diff} يوم حتى ${dateLabel}).`;
     }
     checks.push({ label: 'صلاحية المستند', ok: expiryStatus !== 'expired', detail: expiryMessage });
   }
 
-  return { checks, warnings, expiryDate: detectedDate, expiryStatus, daysRemaining, expiryMessage };
+  return { checks, warnings, expiryDate: detectedDate, expiryStatus, daysRemaining, expiryMessage, sha256 };
+}
+
+function buildZipFromBuffers(entries) {
+  const parts = [];
+  const centrals = [];
+  let offset = 0;
+  for (const ent of entries) {
+    const raw = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(String(ent.data || ''), 'utf8');
+    const comp = zlib.deflateRawSync(raw, { level: 6 });
+    const nameBuf = Buffer.from(ent.name, 'utf8');
+    const crc = crc32(raw);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6);
+    lh.writeUInt16LE(8, 8); lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nameBuf.length, 26);
+    parts.push(lh, nameBuf, comp);
+
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8);
+    ch.writeUInt16LE(8, 10); ch.writeUInt32LE(crc, 16);
+    ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cBuf, eocd]);
 }
 
 app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
   if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
-  const { name, mime, data, doc_type = 'other', doc_label = 'مستند', expiry_date = '' } = req.body || {};
+  const { name, mime, data, doc_type = 'other', doc_label = 'مستند', expiry_date = '', slot_key = '' } = req.body || {};
   if (!name || !data) return bad(res, 'اختر ملفاً للفحص');
   const cleanName = path.basename(String(name)).slice(0, 180);
   const ext = path.extname(cleanName).toLowerCase();
-  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt'].includes(ext)) {
-    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel)');
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.zip'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel، ZIP)');
   }
   const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
   const buf = Buffer.from(b64, 'base64');
@@ -2198,15 +2544,29 @@ app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), w
     d.id, req.user.id, cleanName, stored, String(mime || 'application/octet-stream').slice(0, 100), buf.length);
   const fileRow = q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid);
 
-  const report = inspectDocumentBuffer(buf, ext, doc_type, expiry_date);
   let details = {};
   try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
   const inspected = Array.isArray(details.inspected_docs) ? details.inspected_docs : [];
+  const existingHashes = new Map();
+  for (const prev of inspected) {
+    if (prev.sha256) existingHashes.set(prev.sha256, prev.doc_label || prev.file_name);
+  }
+
+  const report = inspectDocumentBuffer(buf, ext, doc_type, expiry_date, {
+    company: d.company,
+    clientName: d.client_name,
+    phone: d.phone,
+    docLabel: String(doc_label || cleanName),
+    existingHashes,
+  });
+
   const entry = {
     file_id: fileRow.id,
     file_name: cleanName,
     doc_type,
+    slot_key: String(slot_key || doc_label || ''),
     doc_label: String(doc_label || cleanName),
+    sha256: report.sha256,
     expiry_date: report.expiryDate,
     expiry_status: report.expiryStatus,
     days_remaining: report.daysRemaining,
@@ -2216,12 +2576,478 @@ app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), w
     inspected_at: nowIso(),
   };
   inspected.unshift(entry);
-  details.inspected_docs = inspected.slice(0, 40);
+  details.inspected_docs = inspected.slice(0, 80);
+
+  // ربط الملف تلقائياً بخانة المستند وتحديث قائمة التحقق
+  if (slot_key) {
+    const slotMap = details.slot_files && typeof details.slot_files === 'object' ? { ...details.slot_files } : {};
+    const curList = Array.isArray(slotMap[slot_key]) ? slotMap[slot_key] : [];
+    curList.push({ file_id: fileRow.id, file_name: cleanName, warnings_count: report.warnings.length, expiry_status: report.expiryStatus });
+    slotMap[slot_key] = curList;
+    details.slot_files = slotMap;
+    const checked = new Set(Array.isArray(details.docs_checked) ? details.docs_checked : []);
+    checked.add(slot_key);
+    details.docs_checked = [...checked];
+  }
+
   q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    d.id, req.user.id, 'doc_inspect', `فحص ${entry.doc_label} (${cleanName}): ${report.expiryStatus === 'expired' ? 'منتهي الصلاحية ⚠️' : report.expiryStatus === 'valid' ? 'ساري ✓' : 'تم الفحص'}`);
-  res.json({ file: fileRow, inspection: entry });
+    d.id, req.user.id, 'doc_inspect', `رفع وفحص ${entry.doc_label} (${cleanName}): ${report.warnings.length ? `يوجد ${report.warnings.length} تنبيه ⚠️` : 'سليم ✓'}`);
+  res.json({ file: fileRow, inspection: entry, details });
 }));
+
+// توليد وتحميل حزمة ZIP منظمة لجميع مستندات المعاملة
+app.get('/api/deals/:id/zip', auth, wrap((req, res) => {
+  const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير مصرح', 403);
+  const files = q.all('SELECT * FROM deal_files WHERE deal_id = ? ORDER BY id ASC', d.id);
+  if (!files.length) return bad(res, 'لا توجد مستندات مرفوعة لضغطها بعد', 400);
+
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  const inspectedByFile = new Map();
+  for (const x of (Array.isArray(details.inspected_docs) ? details.inspected_docs : [])) {
+    if (x.file_id && !inspectedByFile.has(x.file_id)) inspectedByFile.set(x.file_id, x);
+  }
+
+  const entries = [];
+  const usedNames = new Set();
+  const summaryLines = [
+    `=== حزمة مستندات معاملة #TRX-${d.id} ===`,
+    `اسم المنشأة: ${d.company || '—'}`,
+    `اسم المالك / المسؤول: ${d.client_name || '—'}`,
+    `رقم الجوال: ${d.phone || '—'}`,
+    `نوع التمويل / الجهة: ${d.financing_type || '—'}`,
+    `الموظف المسؤول: ${d.assigned_name || '—'}`,
+    `تاريخ تجهيز الحزمة: ${nowIso()}`,
+    `عدد الملفات المرفقة: ${files.length}`,
+    '',
+    '--- ملخص المستندات وتنبيهات الفحص الذكي ---',
+  ];
+
+  files.forEach((f, idx) => {
+    const full = path.join(UPLOAD_DIR, path.basename(f.stored_name));
+    if (!fs.existsSync(full)) return;
+    const insp = inspectedByFile.get(f.id);
+    const prefix = String(idx + 1).padStart(2, '0');
+    const slotTag = insp?.doc_label ? String(insp.doc_label).replace(/[\\/:*?"<>|]/g, '_').slice(0, 48) + '_' : '';
+    let entryName = `${prefix}_${slotTag}${path.basename(f.original_name).replace(/[\\/:*?"<>|]/g, '_')}`;
+    let counter = 1;
+    while (usedNames.has(entryName)) {
+      const ext = path.extname(entryName);
+      entryName = `${entryName.slice(0, -ext.length)}_${counter++}${ext}`;
+    }
+    usedNames.add(entryName);
+    entries.push({ name: entryName, data: fs.readFileSync(full) });
+    const warnText = insp?.warnings?.length ? `⚠️ تنبيهات: ${insp.warnings.join(' | ')}` : '✓ سليم';
+    summaryLines.push(`${prefix}. ${insp?.doc_label || f.original_name} (${f.original_name}) -> ${warnText}`);
+  });
+
+  if (!entries.length) return bad(res, 'الملفات غير متوفرة على القرص حالياً', 404);
+  entries.unshift({ name: '00_ملخص_المعاملة_والفحص.txt', data: Buffer.from('\uFEFF' + summaryLines.join('\r\n'), 'utf8') });
+
+  const zipBuf = buildZipFromBuffers(entries);
+  const safeBase = String(d.company || d.client_name || `deal_${d.id}`).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="TRX_${d.id}.zip"; filename*=UTF-8''${encodeURIComponent(`ملف_${safeBase}_TRX${d.id}.zip`)}`);
+  res.send(zipBuf);
+}));
+
+// ضغط ورفع المعاملة للإدارة كطلب مرفوع للجهات التمويلية (حالة ابتدائية: تم التقديم)
+app.post('/api/deals/:id/submit-package', auth, wrap((req, res) => {
+  const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const filesCount = q.get('SELECT COUNT(*) AS c FROM deal_files WHERE deal_id = ?', d.id)?.c || 0;
+  if (!filesCount) return bad(res, 'ارفع المستندات الأساسية أولاً قبل إرسال الحزمة للإدارة', 400);
+
+  const at = nowIso();
+  const note = String(req.body?.note || '').trim();
+  const readiness = req.body?.readiness && typeof req.body.readiness === 'object' ? req.body.readiness : null;
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+
+  details.funding_stage = 'submitted';
+  details.funding_stage_updated_at = at;
+  details.funding_stage_updated_by = req.user.full_name;
+  details.package_submitted_at = at;
+  details.package_files_count = filesCount;
+  if (readiness) details.package_readiness = readiness;
+  delete details.admin_missing_docs;
+  // إنهاء وحرق جلسة الوسيط/العميل المؤقتة تلقائياً فور الرفع للإدارة
+  if (details.guest_portal && details.guest_portal.active) {
+    details.guest_portal = {
+      ...details.guest_portal,
+      active: false,
+      revoked_at: at,
+      revoked_by: req.user.full_name,
+      revoke_reason: 'تم استلام الملفات ورفع الحزمة للإدارة',
+    };
+  }
+
+  q.run(
+    "UPDATE deals SET status = 'completed', completed_at = COALESCE(completed_at, ?), details_json = ?, employee_notes = CASE WHEN ? != '' THEN COALESCE(employee_notes || char(10), '') || ? ELSE employee_notes END WHERE id = ?",
+    at, JSON.stringify(details), note, note, d.id,
+  );
+  if (d.contact_id) q.run("UPDATE contacts SET status = 'submitted', updated_at = ? WHERE id = ?", at, d.contact_id);
+
+  const pctStr = readiness?.overallPct != null ? ` (جاهزية ${readiness.overallPct}% · ${filesCount} ملف)` : ` (${filesCount} ملف)`;
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'package_submitted', `تم ضغط ورفع حزمة المعاملة للإدارة (تم التقديم 🔵)${pctStr} بواسطة ${req.user.full_name}${note ? ': ' + note : ''}`);
+  logActivity(req.user.id, 'deal_package_submit', `رفع حزمة ZIP لمعاملة ${Deals.dealLabel(d)}${pctStr}`);
+
+  // إشعار فوري لكل المدراء (الأدمن)
+  const admins = q.all("SELECT id FROM users WHERE role = 'admin' AND active = 1");
+  for (const adm of admins) {
+    Deals.notifyEmployee(
+      adm.id,
+      `📦 طلب تمويل جديد مرفوع (ZIP) — ${d.company || d.client_name || d.phone}`,
+      `رفع الموظف ${req.user.full_name} حزمة مستندات معاملة #TRX-${d.id}${pctStr}.\nافتح لوحة المعاملات لتحميل الملف المضغوط ZIP وتحديث حالة الطلب بضغطة زر.`,
+      'urgent',
+      pushAnnouncement,
+      req.user.id,
+    );
+  }
+
+  res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)), zip_url: `/api/deals/${d.id}/zip` });
+}));
+
+// ---------- بوابة الرفع المؤقتة للوسيط / العميل بكود دخول لمرة واحدة (Zero-Trust One-Time Portal) ----------
+const guestPinAttempts = new Map();
+
+function checkGuestRateLimit(ip, token) {
+  const key = `${ip || 'x'}|${String(token || '').slice(0, 32)}`;
+  const now = Date.now();
+  const rec = guestPinAttempts.get(key) || { n: 0, resetAt: now + 15 * 60_000 };
+  if (now > rec.resetAt) { rec.n = 0; rec.resetAt = now + 15 * 60_000; }
+  rec.n += 1;
+  guestPinAttempts.set(key, rec);
+  return rec.n <= 12;
+}
+
+function resolveActiveGuestDeal(token, pin) {
+  const cleanToken = String(token || '').trim();
+  const cleanPin = String(pin || '').trim();
+  if (!/^[a-f0-9]{16,40}$/i.test(cleanToken)) return { err: 'رابط الجلسة غير صالح', code: 404 };
+  if (!/^\d{6}$/.test(cleanPin)) return { err: 'أدخل كود الدخول المكوّن من 6 أرقام', code: 400 };
+  const candidates = q.all('SELECT * FROM deals WHERE details_json LIKE ? ORDER BY id DESC LIMIT 10', `%${cleanToken}%`);
+  for (const d of candidates) {
+    let details = {};
+    try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { continue; }
+    const gp = details.guest_portal;
+    if (!gp || gp.token !== cleanToken) continue;
+    if (!gp.active) {
+      return { err: 'تم إغلاق هذه الجلسة بأمان بعد استلام الملفات — لا يمكن الدخول إلا بكود جديد من الموظف المختص.', code: 403, closed: true };
+    }
+    if (gp.expires_at && Date.now() > new Date(gp.expires_at).getTime()) {
+      return { err: 'انتهت صلاحية كود الدخول المؤقت — اطلب كوداً جديداً من الموظف المختص.', code: 403, closed: true };
+    }
+    if (sha(cleanPin) !== gp.pin_hash) {
+      return { err: 'كود الدخول غير صحيح — تأكد من الأرقام الـ 6 وحاول مجدداً.', code: 401 };
+    }
+    return { deal: d, details, gp };
+  }
+  return { err: 'رابط الجلسة غير موجود أو انتهت صلاحيته', code: 404, closed: true };
+}
+
+function buildGuestSafePayload(d, details, gp) {
+  const inspectedSummary = (Array.isArray(details.inspected_docs) ? details.inspected_docs : []).map((x) => ({
+    file_id: x.file_id,
+    file_name: x.file_name,
+    slot_key: x.slot_key,
+    doc_label: x.doc_label,
+    expiry_status: x.expiry_status,
+    warnings: x.warnings || [],
+  }));
+  return {
+    deal_id: d.id,
+    company: d.company || 'منشأة العميل',
+    client_name: d.client_name || '',
+    financing_type: d.financing_type || '',
+    guest_name: gp.guest_name || '',
+    doc_preset: details.doc_preset || 'general',
+    is_foreign: !!details.is_foreign,
+    is_contracting: !!details.is_contracting,
+    custom_docs: Array.isArray(details.custom_docs) ? details.custom_docs : [],
+    slot_files: details.slot_files && typeof details.slot_files === 'object' ? details.slot_files : {},
+    docs_checked: Array.isArray(details.docs_checked) ? details.docs_checked : [],
+    inspected_docs: inspectedSummary,
+    expires_at: gp.expires_at,
+    submitted_at: gp.submitted_at || null,
+  };
+}
+
+// 1) توليد رابط وكود 6 أرقام مؤقت للوسيط/العميل من داخل المعاملة
+app.post('/api/deals/:id/guest-invite', auth, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const at = nowIso();
+  const token = crypto.randomBytes(12).toString('hex');
+  const pin = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(Date.now() + 72 * 3600_000).toISOString();
+  const guestName = String(req.body?.guest_name || '').trim().slice(0, 80);
+
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  details.guest_portal = {
+    token,
+    pin_hash: sha(pin),
+    active: true,
+    guest_name: guestName,
+    created_at: at,
+    created_by: req.user.full_name,
+    expires_at: expiresAt,
+    submitted_at: null,
+    revoked_at: null,
+  };
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'guest_invite', `توليد رابط وكود رفع مؤقت للوسيط/العميل${guestName ? ` (${guestName})` : ''} بواسطة ${req.user.full_name}`);
+  logActivity(req.user.id, 'guest_invite', `توليد كود رفع مؤقت لمعاملة #TRX-${d.id}`);
+  res.json({ token, pin, url_path: `/#/guest/${token}`, expires_at: expiresAt });
+}));
+
+// 2) إغلاق وحرق جلسة الوسيط/العميل نهائياً (لا يمكنه الدخول إلا بكود جديد)
+app.post('/api/deals/:id/guest-revoke', auth, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const at = nowIso();
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  if (details.guest_portal) {
+    details.guest_portal = { ...details.guest_portal, active: false, revoked_at: at, revoked_by: req.user.full_name };
+    q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+    q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+      d.id, req.user.id, 'guest_revoke', `إنهاء وحرق جلسة الوسيط/العميل بواسطة ${req.user.full_name}`);
+  }
+  res.json({ ok: true });
+}));
+
+// 3) التحقق من كود الوسيط/العميل وفتح بوابة المستندات المعزولة فقط
+app.post('/api/guest/verify', wrap((req, res) => {
+  const { token, pin } = req.body || {};
+  if (!checkGuestRateLimit(req.ip, token)) return bad(res, 'محاولات كثيرة جداً — انتظر 15 دقيقة', 429);
+  const resolved = resolveActiveGuestDeal(token, pin);
+  if (resolved.err) return res.status(resolved.code || 400).json({ error: resolved.err, closed: !!resolved.closed });
+  res.json({ portal: buildGuestSafePayload(resolved.deal, resolved.details, resolved.gp) });
+}));
+
+// 4) رفع وفحص مستند داخل أيقونته من بوابة الوسيط/العميل
+app.post('/api/guest/upload', express.json({ limit: '15mb' }), wrap((req, res) => {
+  const { token, pin, name, mime, data, doc_type = 'other', doc_label = 'مستند', slot_key = '' } = req.body || {};
+  if (!checkGuestRateLimit(req.ip, token)) return bad(res, 'محاولات كثيرة جداً — انتظر 15 دقيقة', 429);
+  const resolved = resolveActiveGuestDeal(token, pin);
+  if (resolved.err) return res.status(resolved.code || 400).json({ error: resolved.err, closed: !!resolved.closed });
+  const { deal: d, details, gp } = resolved;
+
+  if (!name || !data) return bad(res, 'اختر ملفاً للرفع');
+  const cleanName = path.basename(String(name)).slice(0, 180);
+  const ext = path.extname(cleanName).toLowerCase();
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.zip'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel، ZIP)');
+  }
+  const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length || buf.length > 10 * 1024 * 1024) return bad(res, 'حجم الملف يجب ألا يتجاوز 10 ميجابايت');
+
+  const stored = `${d.id}_g_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, stored), buf);
+  const r = q.run('INSERT INTO deal_files(deal_id, uploaded_by, original_name, stored_name, mime_type, size_bytes) VALUES(?, ?, ?, ?, ?, ?)',
+    d.id, d.assigned_to || null, cleanName, stored, String(mime || 'application/octet-stream').slice(0, 100), buf.length);
+  const fileRow = q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid);
+
+  const inspected = Array.isArray(details.inspected_docs) ? details.inspected_docs : [];
+  const existingHashes = new Map();
+  for (const prev of inspected) { if (prev.sha256) existingHashes.set(prev.sha256, prev.doc_label || prev.file_name); }
+  const report = inspectDocumentBuffer(buf, ext, doc_type, '', {
+    company: d.company, clientName: d.client_name, phone: d.phone, docLabel: String(doc_label || cleanName), existingHashes,
+  });
+  const entry = {
+    file_id: fileRow.id, file_name: cleanName, doc_type, slot_key: String(slot_key || doc_label || ''),
+    doc_label: String(doc_label || cleanName), sha256: report.sha256, expiry_date: report.expiryDate,
+    expiry_status: report.expiryStatus, days_remaining: report.daysRemaining, expiry_message: report.expiryMessage,
+    checks: report.checks, warnings: report.warnings, inspected_at: nowIso(), uploaded_via: 'guest_portal',
+  };
+  inspected.unshift(entry);
+  details.inspected_docs = inspected.slice(0, 80);
+  if (slot_key) {
+    const slotMap = details.slot_files && typeof details.slot_files === 'object' ? { ...details.slot_files } : {};
+    const curList = Array.isArray(slotMap[slot_key]) ? slotMap[slot_key] : [];
+    curList.push({ file_id: fileRow.id, file_name: cleanName, warnings_count: report.warnings.length, expiry_status: report.expiryStatus, via_guest: true });
+    slotMap[slot_key] = curList;
+    details.slot_files = slotMap;
+    const checked = new Set(Array.isArray(details.docs_checked) ? details.docs_checked : []);
+    checked.add(slot_key);
+    details.docs_checked = [...checked];
+  }
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, null, 'guest_upload', `رفع عبر بوابة الوسيط/العميل${gp.guest_name ? ` (${gp.guest_name})` : ''}: ${entry.doc_label} (${cleanName})`);
+
+  res.json({ ok: true, inspection: entry, portal: buildGuestSafePayload(d, details, gp) });
+}));
+
+// 5) إنهاء الرفع من جهة الوسيط/العميل وإرسال إشعار فوري للموظف المختص للمراجعة
+app.post('/api/guest/finish', wrap((req, res) => {
+  const { token, pin, note = '' } = req.body || {};
+  const resolved = resolveActiveGuestDeal(token, pin);
+  if (resolved.err) return res.status(resolved.code || 400).json({ error: resolved.err, closed: !!resolved.closed });
+  const { deal: d, details, gp } = resolved;
+  const at = nowIso();
+  const filesCount = q.get('SELECT COUNT(*) AS c FROM deal_files WHERE deal_id = ?', d.id)?.c || 0;
+  details.guest_portal = { ...gp, submitted_at: at, guest_note: String(note || '').trim().slice(0, 300) };
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, null, 'guest_finish', `أنهى الوسيط/العميل${gp.guest_name ? ` (${gp.guest_name})` : ''} رفع المستندات (${filesCount} ملف) بانتظار مراجعة الموظف`);
+  if (d.assigned_to) {
+    Deals.notifyEmployee(
+      d.assigned_to,
+      `📥 وصلت مستندات الوسيط/العميل — ${d.company || d.client_name || d.phone} (#TRX-${d.id})`,
+      `أكمل ${gp.guest_name || 'الوسيط/العميل'} رفع المستندات عبر البوابة الآمنة (${filesCount} ملف).\nافتح معاملة #TRX-${d.id} الآن لمراجعة المستندات، ضغطها ZIP وإرسالها للإدارة، وإغلاق جلسة الوسيط.`,
+      'urgent',
+      pushAnnouncement,
+      null,
+    );
+  }
+  res.json({ ok: true, filesCount, submitted_at: at });
+}));
+
+// تحديث حالة الطلب المرفوع بضغطة زر من الأدمن (تحديث فوري للموظف بأيقونات الألوان ومبلغ التمويل)
+const FUNDING_STAGE_META = {
+  submitted: { label: 'تم التقديم', emoji: '🔵' },
+  received: { label: 'تم الاستلام', emoji: '🟣' },
+  missing_docs: { label: 'نواقص', emoji: '🟡' },
+  approved: { label: 'مكتمل / موافقة', emoji: '🟢' },
+  disbursed: { label: 'استلم التمويل', emoji: '💵' },
+  rejected: { label: 'مرفوض', emoji: '🔴' },
+};
+
+app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap((req, res) => {
+  const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
+  if (!d) return bad(res, 'المعاملة غير موجودة', 404);
+  const stage = String(req.body?.stage || '').trim();
+  const meta = FUNDING_STAGE_META[stage];
+  if (!meta) return bad(res, 'حالة غير صالحة');
+
+  const at = nowIso();
+  const note = String(req.body?.note || '').trim().slice(0, 500);
+  const rawAmt = req.body?.amount;
+  const amount = rawAmt !== undefined && rawAmt !== null && String(rawAmt).trim() !== '' ? Number(rawAmt) : null;
+
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+
+  details.funding_stage = stage;
+  details.funding_stage_updated_at = at;
+  details.funding_stage_updated_by = req.user.full_name;
+  details.funding_stage_note = note || '';
+  if (amount !== null && Number.isFinite(amount) && amount >= 0) {
+    details.approved_amount = amount;
+  }
+
+  // عند التغيير من «نواقص» لأي حالة أخرى تختفي «نواقص» تماماً وتظهر الحالة الجديدة
+  if (stage === 'missing_docs') {
+    details.admin_missing_docs = {
+      docs: note ? note.split(/[،,\n]+/).map((s) => s.trim()).filter(Boolean) : [],
+      note: note || 'يرجى استكمال المستندات الناقصة وإعادة الرفع',
+      at,
+      by: req.user.full_name,
+    };
+  } else {
+    delete details.admin_missing_docs;
+  }
+
+  const nextDealStatus = stage === 'missing_docs' && d.status === 'completed' ? 'in_progress'
+    : (['submitted', 'received', 'approved', 'disbursed'].includes(stage) ? 'completed' : d.status);
+
+  q.run(
+    'UPDATE deals SET status = ?, completed_at = CASE WHEN ? = \'completed\' AND completed_at IS NULL THEN ? ELSE completed_at END, details_json = ?, admin_notes = CASE WHEN ? != \'\' THEN ? ELSE admin_notes END WHERE id = ?',
+    nextDealStatus, nextDealStatus, at, JSON.stringify(details), note, note, d.id,
+  );
+
+  if (d.contact_id) {
+    if (stage === 'disbursed') {
+      q.run("UPDATE contacts SET status = 'funded', funded_at = COALESCE(funded_at, ?), updated_at = ? WHERE id = ?", at, at, d.contact_id);
+    } else if (stage === 'approved') {
+      q.run("UPDATE contacts SET status = 'approved', updated_at = ? WHERE id = ?", at, d.contact_id);
+    } else if (stage === 'rejected') {
+      q.run("UPDATE contacts SET status = 'rejected', updated_at = ? WHERE id = ?", at, d.contact_id);
+    }
+  }
+
+  const amtTxt = details.approved_amount ? ` · مبلغ التمويل: ${Number(details.approved_amount).toLocaleString('en-US')} ر.س` : '';
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, `stage_${stage}`, `تحديث حالة الطلب: ${meta.emoji} ${meta.label}${amtTxt}${note ? ` — ${note}` : ''}`);
+  logActivity(req.user.id, 'deal_stage', `تحديث حالة #TRX-${d.id} إلى ${meta.label}${amtTxt}`);
+
+  if (d.assigned_to) {
+    Deals.notifyEmployee(
+      d.assigned_to,
+      `${meta.emoji} تحديث فوري لطلب ${d.company || d.client_name || d.phone}: ${meta.label}`,
+      `تم تحديث حالة معاملة #TRX-${d.id} إلى «${meta.label}»${amtTxt}.${note ? `\nملاحظة الإدارة: ${note}` : ''}`,
+      stage === 'missing_docs' || stage === 'disbursed' ? 'urgent' : 'normal',
+      pushAnnouncement,
+      req.user.id,
+    );
+  }
+
+  res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
+}));
+
+// مكتبة تعريف المستندات المرجعية (تدريب الفاحص الذكي من قِبل الأدمن)
+app.get('/api/admin/doc-templates', admin, wrap((req, res) => {
+  const s = getSettings();
+  res.json({ rows: Array.isArray(s.doc_reference_templates) ? s.doc_reference_templates : [] });
+}));
+app.post('/api/admin/doc-templates', admin, express.json({ limit: '15mb' }), wrap((req, res) => {
+  const { name, doc_type = 'other', keywords = '', sample_name = '', sample_data = '' } = req.body || {};
+  const cleanName = String(name || '').trim().slice(0, 80);
+  if (!cleanName) return bad(res, 'أدخل اسم نموذج المستند');
+
+  const kwSet = new Set(
+    String(keywords || '').split(/[،,\n]+/).map((k) => normalizeArText(k)).filter((k) => k.length >= 3),
+  );
+  // استخراج الكلمات المفتاحية المميزة تلقائياً من الملف النموذجي المرفوع إن وُجد
+  let sampleSize = 0;
+  if (sample_data) {
+    const b64 = String(sample_data).includes(',') ? String(sample_data).split(',')[1] : String(sample_data);
+    const buf = Buffer.from(b64, 'base64');
+    sampleSize = buf.length;
+    const rawText = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s]/g, ' ');
+    const stop = new Set(['من', 'في', 'على', 'الى', 'عن', 'مع', 'هذا', 'هذه', 'التي', 'الذي', 'المملكة', 'العربية', 'السعودية', 'تاريخ', 'رقم', 'اسم', 'the', 'and', 'for', 'pdf', 'obj', 'endobj', 'stream', 'endstream']);
+    const freq = new Map();
+    for (const w of normalizeArText(rawText).split(' ')) {
+      if (w.length < 4 || /^\d+$/.test(w) || stop.has(w)) continue;
+      freq.set(w, (freq.get(w) || 0) + 1);
+    }
+    const topWords = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([w]) => w);
+    topWords.forEach((w) => kwSet.add(w));
+  }
+  if (!kwSet.size) return bad(res, 'ارفع ملفاً نموذجياً يحتوي نصاً أو أضف 3 كلمات مميزة على الأقل لتعريف المستند');
+
+  const s = getSettings();
+  const list = Array.isArray(s.doc_reference_templates) ? [...s.doc_reference_templates] : [];
+  const item = {
+    id: crypto.randomBytes(6).toString('hex'),
+    name: cleanName,
+    doc_type: String(doc_type || 'other').slice(0, 40),
+    keywords: [...kwSet].slice(0, 25),
+    sample_name: String(sample_name || '').slice(0, 120),
+    sample_size: sampleSize,
+    created_at: nowIso(),
+    created_by: req.user.full_name,
+  };
+  list.unshift(item);
+  saveSettings({ doc_reference_templates: list.slice(0, 60) });
+  logActivity(req.user.id, 'doc_template_add', `تدريب الفاحص على نموذج: ${cleanName} (${item.keywords.length} كلمة مميزة)`);
+  res.json({ template: item, rows: list.slice(0, 60) });
+}));
+app.delete('/api/admin/doc-templates/:id', admin, wrap((req, res) => {
+  const s = getSettings();
+  const list = (Array.isArray(s.doc_reference_templates) ? s.doc_reference_templates : []).filter((x) => x.id !== req.params.id);
+  saveSettings({ doc_reference_templates: list });
+  res.json({ ok: true, rows: list });
+}));
+
 app.get('/api/deals/:id/files/:fid', auth, wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
   if (!canAccessDeal(req, d)) return bad(res, 'غير مصرح', 403);
@@ -2240,6 +3066,24 @@ app.delete('/api/deals/:id/files/:fid', auth, wrap((req, res) => {
   if (!f) return bad(res, 'غير موجود', 404);
   try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(f.stored_name))); } catch { /* ignore */ }
   q.run('DELETE FROM deal_files WHERE id = ?', f.id);
+  // تنظيف ارتباط الملف من تفاصيل الأيقونات إن وجد
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  if (details.slot_files && typeof details.slot_files === 'object') {
+    for (const [k, arr] of Object.entries(details.slot_files)) {
+      if (!Array.isArray(arr)) continue;
+      const filtered = arr.filter((x) => Number(x.file_id) !== f.id);
+      if (filtered.length) details.slot_files[k] = filtered;
+      else {
+        delete details.slot_files[k];
+        if (Array.isArray(details.docs_checked)) details.docs_checked = details.docs_checked.filter((c) => c !== k);
+      }
+    }
+  }
+  if (Array.isArray(details.inspected_docs)) {
+    details.inspected_docs = details.inspected_docs.filter((x) => Number(x.file_id) !== f.id);
+  }
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
   res.json({ ok: true });
 }));
 

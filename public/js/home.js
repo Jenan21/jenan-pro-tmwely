@@ -39,7 +39,28 @@ export async function renderHome(el) {
   const doneDealsCount = allMyDeals.filter((x) => x.status === 'completed').length;
   setTitle('لوحة تحكم مستشار التمويل | الرئيسية', state.attendance?.check_in_at ? `أهلاً بك، ${br.first} 👋 • حضورك اليوم ${fmtTime(state.attendance.check_in_at)}` : `أهلاً بك، ${br.first} 👋 • جاهز للإنجاز`);
 
+  const mt = d.monthlyTarget || null;
   el.innerHTML = `<div class="stack adm-exec">
+    ${mt ? (() => {
+      const isRisk = mt.riskLevel === 'termination_risk';
+      const isWarn = mt.riskLevel === 'warning_2m';
+      const isOk = mt.riskLevel === 'achieved';
+      const bg = isRisk ? '#fef2f2' : isWarn ? '#fffbeb' : isOk ? '#f0fdf4' : '#eff6ff';
+      const bd = isRisk ? '#ef4444' : isWarn ? '#f59e0b' : isOk ? '#22c55e' : '#3b82f6';
+      const fg = isRisk ? '#991b1b' : isWarn ? '#92400e' : isOk ? '#166534' : '#1e3a8a';
+      const targetPct = Math.min(100, Math.round((mt.currentCount / (mt.goal || 3)) * 100));
+      return `<section class="card stack" style="gap:8px;background:${bg};border:2px solid ${bd};color:${fg}">
+        <div class="spread wrap" style="gap:8px">
+          <div style="font-weight:800;font-size:.98rem">${esc(mt.alertTitle)}</div>
+          <span class="badge" style="background:${bd};color:#fff;font-weight:800">هدف الشهر: ${mt.currentCount} / ${mt.goal} طلبات</span>
+        </div>
+        <div class="small" style="line-height:1.7;font-weight:${isRisk ? '700' : '500'}">${esc(mt.alertBody)}</div>
+        <div class="bar" style="background:rgba(15,23,42,.1)"><i style="width:${targetPct}%;background:${bd}"></i></div>
+        <div class="row wrap xs" style="gap:10px;opacity:.9">
+          ${(mt.pastMonths || []).map((p) => `<span>شهر ${esc(p.month)}: <b>${p.eligible ? `${p.count}/${mt.goal} ${p.met ? '✓' : '✗'}` : 'قبل الانضمام'}</b></span>`).join(' · ')}
+        </div>
+      </section>`;
+    })() : ''}
     <section class="adm-hero-banner">
       <div class="usr-kpi-grid">
         <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">معاملاتي النشطة</div><div class="adm-kpi-v"><b class="num">${myDeals.length}</b> معاملة جارية</div><div class="adm-kpi-s">مسندة ومتابعة مع البنوك</div></div></a>

@@ -161,6 +161,17 @@ if ('serviceWorker' in navigator) {
 }
 
 async function boot() {
+  const gm = String(location.hash || '').match(/^#\/guest\/([a-f0-9]{16,40})$/i);
+  if (gm) {
+    // منع تثبيت التطبيق كـ PWA أو تخزين أي ملفات مؤقتة على جهاز الوسيط/العميل
+    document.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-icon"]').forEach((l) => l.remove());
+    document.title = 'بوابة رفع مؤقتة';
+    if ('caches' in window) {
+      caches.keys().then((ks) => ks.forEach((k) => caches.delete(k))).catch(() => {});
+    }
+    const m = await VIEWS.deals();
+    return m.renderGuestUploadPortal(root, gm[1]);
+  }
   try {
     const me = await api('/me');
     Object.assign(state, { me: me.user, settings: me.settings, attendance: me.attendance, today: me.today });
@@ -615,38 +626,170 @@ function typeText(el, text, speed = 28) {
     const t = setInterval(() => { el.textContent = text.slice(0, ++i); if (i >= text.length) { clearInterval(t); el.classList.remove('typing'); res(); } }, speed);
   });
 }
+const ONBOARDING_SCENES = [
+  {
+    badge: 'المشهد 1 من 6 · المقدمة',
+    icon: '🚀',
+    accent: '#0ea5e9',
+    title: 'أهلاً بك في منصة «تمويلي — جنان برو»',
+    body: 'منصتك الذكية المتكاملة لترشيح الجهات التمويلية، متابعة العملاء والوسطاء، إدارة معاملات التمويل، ومضاعفة إنتاجيتك اليومية بأعلى معايير الاحترافية.',
+    highlights: ['ترشيح ذكي لأفضل جهة تمويلية', 'حاسبة تمويل وخطابات رسمية فورية', 'مرشد آلي يتابع معك خطوة بخطوة'],
+  },
+  {
+    badge: 'المشهد 2 من 6 · الانضباط والأهداف',
+    icon: '🎯',
+    accent: '#8b5cf6',
+    title: 'مهلة الـ 10 أيام والتارجت الشهري (3 طلبات)',
+    body: 'عند استلام أي معاملة يبدأ العد التنازلي (10 أيام) مع تنبيه عند بقاء 5 أيام — وعند انتهاء المهلة دون إنجاز تُسحب تلقائياً لموظف آخر. والهدف الشهري لكل موظف هو تقديم 3 طلبات على الأقل شهرياً.',
+    highlights: ['مهلة 10 أيام + سحب وتحويل تلقائي', 'الهدف الشهري: 3 طلبات مقدّمة شهرياً', 'تقييم 15 يوم يحدد أولوية توزيع المعاملات'],
+  },
+  {
+    badge: 'المشهد 3 من 6 · تجهيز الملفات',
+    icon: '📂',
+    accent: '#10b981',
+    title: 'أيقونات المستندات وقاعدة الجاهزية (70%–75%)',
+    body: 'بمجرد إدخال اسم المنشأة واسم المالك ورقم الجوال، تفتح لك أيقونات جميع المستندات المطلوبة للجهة المختارة. وعند استيفاء المستندات الأساسية ينبّهك النظام بإمكانية الرفع فوراً واستكمال النواقص الثانوية لاحقاً.',
+    highlights: ['رفع كل مستند داخل أيقونته الصحيحة', 'تنبيه فوري عند بقاء مستند أساسي ناقص', 'نسخ النواقص للعميل بضغطة زر'],
+  },
+  {
+    badge: 'المشهد 4 من 6 · الفحص الذكي والضغط ZIP',
+    icon: '🛡️',
+    accent: '#f59e0b',
+    title: 'فحص تلقائي للأخطاء وضغط ZIP بضغطة زر',
+    body: 'يفحص النظام كل ملف فور رفعه ليكشف تواريخ الانتهاء (هجري وميلادي)، تعارض اسم المنشأة أو المالك، وضع مستند في خانة خاطئة، أو تكرار نفس الملف — ثم يضغط كل الملفات في حزمة ZIP منظمة ويرسلها للإدارة.',
+    highlights: ['كشف انتهاء السجل والهوية والزكاة تلقائياً', 'كشف تعارض الأسماء والملفات المكررة', 'حزمة ZIP جاهزة ومرتّبة للإدارة بضغطة زر'],
+  },
+  {
+    badge: 'المشهد 5 من 6 · التحديثات الفورية',
+    icon: '🔔',
+    accent: '#06b6d4',
+    title: 'متابعة لحظية بأيقونات الألوان والإشعارات',
+    body: 'بمجرد رفع الطلب، يصلك كل تحديث من الإدارة فوراً مع صوت تنبيه وشارة ملوّنة بجوار معاملتك: 🔵 تم التقديم · 🟣 تم الاستلام · 🟡 نواقص · 🟢 موافقة ومبلغ التمويل · 💵 استلم التمويل.',
+    highlights: ['تختفي «نواقص» تلقائياً فور اكتمال الملف', 'إشعار فوري وجرس لكل رسالة أو تعميم', 'متابعة دقيقة لمبلغ التمويل وتاريخ الصرف'],
+  },
+  {
+    badge: 'المشهد 6 من 6 · الخاتمة المهنية الهامة',
+    icon: '🏛️',
+    accent: '#ef4444',
+    title: 'آلية العمل الرسمية المعتمدة — هنا وليس عبر واتساب',
+    body: 'تنبيه مهني هام: جميع المعاملات، رفع المستندات، استكمال النواقص، والتعليمات الإدارية تتم حصراً عبر منصة «تمويلي — جنان برو»، ولا يُعتمد إرسال الملفات أو النواقص عبر تطبيق واتساب؛ وذلك لضمان سرية بيانات العملاء، توثيق كل خطوة، وحفظ حقوق الموظف والشركة.\n\nنتمنى لك مسيرة موفّقة وإنجازات متميزة!',
+    highlights: ['رفع جميع الملفات والنواقص حصراً داخل المنصة', 'لا يُعتمد إرسال المستندات عبر واتساب', 'حفظ كامل لسرية العملاء وحقوق الموظف'],
+    isClosing: true,
+  },
+];
+
 async function renderWelcome(first) {
   const name = firstName(state.me.full_name);
-  const steps = [
-    ['سجّل حضورك من موقع العمل كل يوم', 'pin'],
-    ['أضف أرقام عملائك ووسطائك والجهات التي تتعامل معها', 'users'],
-    ['ضع خطة يومك وسأذكّرك بكل متابعة', 'calendar'],
-    ['أدخل بيانات أي منشأة وسأرشّح لك الجهة التمويلية الأنسب', 'compass'],
-  ];
-  root.innerHTML = `
-  <main class="auth" style="text-align:center">
-    <img class="logo" src="${LOGO_SRC}" alt="جنان برو" style="width:min(200px,55vw)">
-    <h1 style="color:#fff;font-size:1.6rem;margin-top:22px;min-height:2.2em" id="wl-h"></h1>
-    <p style="color:var(--silver-200);max-width:440px;min-height:4.8em;font-size:1rem" id="wl-p"></p>
-    ${first ? `<div class="welcome-steps hidden" id="wl-steps" style="width:100%;max-width:440px">
-      ${steps.map((s, i) => `<div style="animation-delay:${i * 0.12}s"><b>${i + 1}</b><span class="grow">${s[0]}</span>${icon(s[1])}</div>`).join('')}
-    </div>` : ''}
-    <button class="btn chrome lg ${first ? 'hidden' : ''}" id="wl-go" style="min-width:220px;margin-top:10px">${first ? 'لنبدأ الرحلة' : 'متابعة'} ${icon('left')}</button>
-  </main>`;
-  const skip = () => { clearTimeout(auto); $('#wl-go')?.click(); };
-  let auto;
-  await typeText($('#wl-h'), first ? `أهلاً يا ${name} 👋` : `${greeting()} يا ${name} 👋`);
-  await typeText($('#wl-p'), first
-    ? 'سنبدأ سوياً رحلتنا في التسويق والمبيعات، وسوف أتابع معك خطوة بخطوة لترفع إنتاجيتك في المبيعات.'
-    : 'جاهز ليوم جديد من الإنجاز؟ لديّ لك متابعات ونصائح اليوم.', 18);
-  if (first) $('#wl-steps').classList.remove('hidden');
-  const btn = $('#wl-go'); btn.classList.remove('hidden');
-  btn.onclick = async () => {
-    clearTimeout(auto);
-    if (first) { try { await api('/me/onboarded', { method: 'POST' }); state.me.onboarded = true; } catch { /* ignore */ } }
-    continueFlow();
+  if (!first) {
+    root.innerHTML = `
+    <main class="auth" style="text-align:center">
+      <img class="logo" src="${LOGO_SRC}" alt="جنان برو" style="width:min(200px,55vw)">
+      <h1 style="color:#fff;font-size:1.6rem;margin-top:22px;min-height:2.2em" id="wl-h"></h1>
+      <p style="color:var(--silver-200);max-width:440px;min-height:3.6em;font-size:1rem" id="wl-p"></p>
+      <div class="row wrap" style="justify-content:center;gap:10px;margin-top:10px">
+        <button class="btn chrome lg" id="wl-go" style="min-width:190px">متابعة ${icon('left')}</button>
+        <button class="btn outline lg" id="wl-replay" style="color:#fff;border-color:rgba(255,255,255,.35)">🎬 مشاهدة الفيديو التعريفي</button>
+      </div>
+    </main>`;
+    let auto;
+    await typeText($('#wl-h'), `${greeting()} يا ${name} 👋`);
+    await typeText($('#wl-p'), 'جاهز ليوم جديد من الإنجاز؟ تابع معاملاتك وتارجت الشهر من هنا.', 18);
+    $('#wl-go').onclick = () => { clearTimeout(auto); continueFlow(); };
+    $('#wl-replay').onclick = () => { clearTimeout(auto); renderWelcome(true); };
+    auto = setTimeout(() => { $('#wl-go')?.click(); }, 2800);
+    return;
+  }
+
+  let idx = 0;
+  let playing = true;
+  let voiceOn = false;
+  let timer = null;
+  const SCENE_MS = 6500;
+
+  const stopVoice = () => { try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } };
+  const speakScene = (sc) => {
+    if (!voiceOn || !('speechSynthesis' in window)) return;
+    stopVoice();
+    try {
+      const utt = new SpeechSynthesisUtterance(`${sc.title}. ${sc.body}`);
+      utt.lang = 'ar-SA';
+      utt.rate = 0.96;
+      window.speechSynthesis.speak(utt);
+    } catch { /* ignore */ }
   };
-  if (!first) { auto = setTimeout(skip, 2200); }
+
+  const renderScene = () => {
+    clearTimeout(timer);
+    const sc = ONBOARDING_SCENES[idx];
+    const isLast = idx === ONBOARDING_SCENES.length - 1;
+    const progressPct = Math.round(((idx + 1) / ONBOARDING_SCENES.length) * 100);
+    root.innerHTML = `
+    <main class="auth" style="padding:18px;max-width:680px;margin:0 auto;width:100%">
+      <div class="card stack" style="gap:14px;background:linear-gradient(155deg,#0b2538,#071826);color:#fff;border:1.5px solid rgba(47,214,236,.35);border-radius:22px;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.45)">
+        <div class="spread wrap" style="gap:8px">
+          <div class="row" style="gap:8px;align-items:center">
+            <img src="${LOGO_SRC}" alt="جنان برو" style="height:30px;width:auto">
+            <span class="badge" style="background:rgba(47,214,236,.16);color:#67e8f9;border:1px solid rgba(47,214,236,.4)">🎬 جولة مرئية · أهلاً يا ${esc(name)}</span>
+          </div>
+          <div class="row" style="gap:6px">
+            <button type="button" class="btn sm outline" id="ov-voice" style="color:#fff;border-color:rgba(255,255,255,.25)">${voiceOn ? '🔊 الصوت مفعّل' : '🔇 تشغيل الصوت'}</button>
+            <button type="button" class="btn sm outline" id="ov-play" style="color:#fff;border-color:rgba(255,255,255,.25)">${playing ? '⏸ إيقاف مؤقت' : '▶ تشغيل'}</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(${ONBOARDING_SCENES.length},1fr);gap:6px">
+          ${ONBOARDING_SCENES.map((_, i) => `<div style="height:5px;border-radius:99px;background:${i <= idx ? sc.accent : 'rgba(255,255,255,.15)'};transition:background .3s"></div>`).join('')}
+        </div>
+
+        <div class="stack" style="gap:12px;padding:18px;border-radius:16px;background:${sc.isClosing ? 'linear-gradient(135deg,rgba(239,68,68,.18),rgba(15,23,42,.85))' : 'rgba(255,255,255,.06)'};border:1.5px solid ${sc.isClosing ? '#ef4444' : 'rgba(255,255,255,.12)'};text-align:right">
+          <div class="spread wrap" style="gap:8px">
+            <span class="badge" style="background:${sc.accent};color:#fff;font-weight:800">${esc(sc.badge)}</span>
+            <span style="font-size:2.2rem;line-height:1">${sc.icon}</span>
+          </div>
+          <h2 style="margin:0;color:#fff;font-size:1.3rem;line-height:1.45">${esc(sc.title)}</h2>
+          <p style="margin:0;color:#e2e8f0;font-size:.98rem;line-height:1.85;white-space:pre-line">${esc(sc.body)}</p>
+          <div class="row wrap" style="gap:6px;margin-top:4px">
+            ${sc.highlights.map((h) => `<span class="badge" style="background:rgba(255,255,255,.1);color:#f8fafc;border:1px solid rgba(255,255,255,.18);padding:5px 10px">✓ ${esc(h)}</span>`).join('')}
+          </div>
+        </div>
+
+        <div class="spread wrap" style="gap:8px;align-items:center">
+          <div class="row" style="gap:6px">
+            <button type="button" class="btn outline sm" id="ov-prev" style="color:#fff;border-color:rgba(255,255,255,.25)" ${idx === 0 ? 'disabled' : ''}>السابق</button>
+            ${!isLast ? `<button type="button" class="btn sm" id="ov-next" style="background:${sc.accent};color:#fff">المشهد التالي ◀</button>` : ''}
+          </div>
+          <div class="xs" style="color:#94a3b8">${progressPct}%</div>
+          ${isLast
+            ? `<button type="button" class="btn ok lg" id="wl-go" style="font-weight:800">✓ فهمت وألتزم بآلية العمل — دخول للبرنامج</button>`
+            : `<button type="button" class="btn outline sm" id="ov-skip" style="color:#cbd5e1;border-color:rgba(255,255,255,.2)">الانتقال للخاتمة ⏭</button>`}
+        </div>
+      </div>
+    </main>`;
+
+    speakScene(sc);
+
+    $('#ov-voice').onclick = () => { voiceOn = !voiceOn; if (!voiceOn) stopVoice(); renderScene(); };
+    $('#ov-play').onclick = () => { playing = !playing; renderScene(); };
+    $('#ov-prev').onclick = () => { if (idx > 0) { idx--; renderScene(); } };
+    if ($('#ov-next')) $('#ov-next').onclick = () => { if (idx < ONBOARDING_SCENES.length - 1) { idx++; renderScene(); } };
+    if ($('#ov-skip')) $('#ov-skip').onclick = () => { idx = ONBOARDING_SCENES.length - 1; playing = false; renderScene(); };
+    if ($('#wl-go')) {
+      $('#wl-go').onclick = async () => {
+        clearTimeout(timer);
+        stopVoice();
+        if (!state.me.onboarded) {
+          try { await api('/me/onboarded', { method: 'POST' }); state.me.onboarded = true; } catch { /* ignore */ }
+        }
+        continueFlow();
+      };
+    }
+
+    if (playing && !isLast) {
+      timer = setTimeout(() => { idx++; renderScene(); }, SCENE_MS);
+    }
+  };
+
+  renderScene();
 }
 
 // ---------- بوابة الحضور ----------
@@ -774,8 +917,12 @@ function showNextAnnouncement() {
   document.getElementById('ann-overlay')?.remove();
   const ov = document.createElement('div');
   ov.id = 'ann-overlay';
-  const isDealAlert = /معاملة|المعاملات/.test(`${a.title} ${a.body}`);
-  const isLeadAlert = /تزويد فوري|عملاء جدد|وسطاء جدد|تم تحويل (عميل|وسيط)/.test(`${a.title} ${a.body}`);
+  const isAdmin = state.me?.role === 'admin';
+  const combinedText = `${a.title || ''} ${a.body || ''}`;
+  const trxMatch = combinedText.match(/#TRX-(\d+)|معاملة #(\d+)/);
+  const trxId = trxMatch ? (trxMatch[1] || trxMatch[2]) : null;
+  const isDealAlert = Boolean(trxId) || /معاملة|المعاملات|نواقص|ZIP|طلب تمويل|تحديث فوري/.test(combinedText);
+  const isLeadAlert = !isAdmin && /تزويد فوري|عملاء جدد|وسطاء جدد|تم تحويل (عميل|وسيط)/.test(combinedText);
   const hasJump = isDealAlert || isLeadAlert;
   ov.className = 'ann-overlay';
   ov.innerHTML = `
@@ -784,17 +931,17 @@ function showNextAnnouncement() {
       <div class="row" style="gap:10px">
         <div class="ann-ic">${icon(isUrgent ? 'alert' : 'bell')}</div>
         <div>
-          <div class="ann-tag">${isPrivate ? 'رسالة خاصة لك من المدير' : isUrgent ? 'تعميم عاجل لجميع الموظفين' : 'تعميم إداري جديد'}</div>
+          <div class="ann-tag">${isAdmin ? 'إشعار فوري للإدارة — يحتاج مراجعة' : isPrivate ? 'رسالة خاصة لك من الإدارة' : isUrgent ? 'تعميم عاجل لجميع الموظفين' : 'تعميم إداري جديد'}</div>
           <h2>${esc(a.title)}</h2>
         </div>
       </div>
     </div>
     <div class="ann-body">
       <p style="white-space:pre-wrap;line-height:1.85;font-size:1rem">${esc(a.body)}</p>
-      <div class="xs muted" style="margin-top:14px">${esc(a.author_name || 'المدير')} · ${fmtDT(a.created_at)}</div>
+      <div class="xs muted" style="margin-top:14px">${esc(a.author_name || 'النظام')} · ${fmtDT(a.created_at)}</div>
     </div>
     <div class="ann-foot ${hasJump ? 'row' : ''}" style="${hasJump ? 'gap:8px' : ''}">
-      ${isDealAlert ? `<button class="btn lg grow" id="ann-open-deals">${icon('briefcase')} فتح المعاملات</button>` : ''}
+      ${isDealAlert ? `<button class="btn lg grow" id="ann-open-deals">${icon('briefcase')} ${trxId ? `فتح ومراجعة #TRX-${trxId}` : 'فتح ومراجعة المعاملات'}</button>` : ''}
       ${isLeadAlert ? `<button class="btn lg grow" id="ann-open-leads">${icon('phone')} فتح عملائي / وسطائي</button>` : ''}
       <button class="btn ${hasJump ? 'outline' : isUrgent ? 'danger' : ''} lg ${hasJump ? '' : 'block'}" id="ann-ack">${icon('check')} تم الاطلاع</button>
     </div>
@@ -809,18 +956,20 @@ function showNextAnnouncement() {
     showNextAnnouncement();
   };
   $('#ann-ack', ov).onclick = () => ack('');
-  if ($('#ann-open-deals', ov)) $('#ann-open-deals', ov).onclick = () => ack('#/deals');
-  if ($('#ann-open-leads', ov)) $('#ann-open-leads', ov).onclick = () => ack(/وسيط|وسطاء/.test(`${a.title} ${a.body}`) ? '#/contacts/broker' : '#/contacts/client');
+  if ($('#ann-open-deals', ov)) {
+    $('#ann-open-deals', ov).onclick = () => ack(trxId ? `#/deal/${trxId}` : (isAdmin ? '#/admin/deals' : '#/deals'));
+  }
+  if ($('#ann-open-leads', ov)) $('#ann-open-leads', ov).onclick = () => ack(/وسيط|وسطاء/.test(combinedText) ? '#/contacts/broker' : '#/contacts/client');
 }
 async function checkUnreadAnnouncements() {
-  if (!state.me || state.me.role === 'admin') return;
+  if (!state.me) return;
   try {
     const { rows } = await api('/announcements/unread');
     rows.slice().reverse().forEach(enqueueAnnouncement);
   } catch { /* ignore */ }
 }
 function startAnnouncements() {
-  if (!state.me || state.me.role === 'admin') return;
+  if (!state.me) return;
   stopAnnouncements();
   checkUnreadAnnouncements();
   if ('EventSource' in window && state.settings?.realtime_sse !== false) {
@@ -1253,7 +1402,7 @@ function renderShell() {
     });
   }
   window.onhashchange = route;
-  if (!isAdmin) startAnnouncements();
+  startAnnouncements();
 
   // محرك التحديث الدوري الذكي للبيانات (كل 30 ثانية + فور العودة للصفحة أو الاتصال) دون إزعاج أثناء الكتابة
   const LIVE_VIEWS = new Set(['#/admin', '#/admin/deals', '#/admin/users', '#/admin/establishments', '#/admin/attendance', '#/admin/activity', '#/admin/announcements', '#/home', '#/deals', '#/announcements']);
