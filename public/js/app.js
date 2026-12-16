@@ -691,12 +691,15 @@ async function renderWelcome(first) {
         <button class="btn outline lg" id="wl-replay" style="background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45)">🎬 مشاهدة الفيديو التعريفي</button>
       </div>
     </main>`;
-    let auto;
+    let auto = null;
+    let cancelled = false;
+    $('#wl-go').onclick = () => { cancelled = true; clearTimeout(auto); continueFlow(); };
+    $('#wl-replay').onclick = () => { cancelled = true; clearTimeout(auto); renderWelcome(true); };
     await typeText($('#wl-h'), `${greeting()} يا ${name} 👋`);
+    if (cancelled) return;
     await typeText($('#wl-p'), 'جاهز ليوم جديد من الإنجاز؟ تابع معاملاتك وتارجت الشهر من هنا.', 18);
-    $('#wl-go').onclick = () => { clearTimeout(auto); continueFlow(); };
-    $('#wl-replay').onclick = () => { clearTimeout(auto); renderWelcome(true); };
-    auto = setTimeout(() => { $('#wl-go')?.click(); }, 5500);
+    if (cancelled) return;
+    auto = setTimeout(() => { if (!cancelled) $('#wl-go')?.click(); }, 5500);
     return;
   }
 
