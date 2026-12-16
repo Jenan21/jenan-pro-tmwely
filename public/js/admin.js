@@ -1664,7 +1664,7 @@ export async function renderEstablishments(el) {
     const incompleteCount = allRows.filter((r) => r.incomplete_reason).length;
 
     const rows = allRows.filter((r) => {
-      if (srcFilter === 'incomplete') return !!r.incomplete_reason;
+      if (srcFilter === 'incomplete') return Boolean(r.incomplete_reason || r.linked_deal?.funding_stage === 'missing_docs');
       if (srcFilter !== 'all') return r.source === srcFilter;
       return true;
     });
@@ -1693,7 +1693,7 @@ export async function renderEstablishments(el) {
             <button data-s="deal" class="${srcFilter === 'deal' ? 'on' : ''}">المعاملات (${allRows.filter((r) => r.source === 'deal').length})</button>
             <button data-s="contact" class="${srcFilter === 'contact' ? 'on' : ''}">جهات الاتصال (${allRows.filter((r) => r.source === 'contact').length})</button>
             <button data-s="recommend" class="${srcFilter === 'recommend' ? 'on' : ''}">الترشيح (${allRows.filter((r) => r.source === 'recommend').length})</button>
-            <button data-s="incomplete" class="${srcFilter === 'incomplete' ? 'on' : ''}">نواقص (${incompleteCount})</button>
+            <button data-s="incomplete" class="${srcFilter === 'incomplete' ? 'on' : ''}">نواقص (${allRows.filter((r) => r.incomplete_reason || r.linked_deal?.funding_stage === 'missing_docs').length})</button>
           </div>
           <div class="adm-pop-toolbar">
             <input class="pl-inp adm-pop-search" id="es-q" value="${esc(qStr)}" placeholder="🔍 بحث باسم المنشأة، العميل، الجوال، أو سبب عدم الإكمال…">
@@ -1704,12 +1704,30 @@ export async function renderEstablishments(el) {
           </div>
           ${rows.length ? `<div class="table-wrap"><table class="t">
             <thead><tr><th>المنشأة</th><th>رقم الجوال</th><th>الموظف</th><th>الحالة</th></tr></thead>
-            <tbody id="es-tb">${rows.map((r) => `<tr class="clickable ${r.id === selectedId ? 'row-selected' : ''}" data-sel-es="${r.id}">
-              <td><b>${esc(r.name)}</b><div class="xs muted">${esc(r.city || r.owner_name || srcLabel[r.source] || '')}</div></td>
-              <td class="ltr">${r.phone ? esc(r.phone) : '—'}</td>
-              <td class="small">${esc(r.registered_by_name || '—')}</td>
-              <td>${r.incomplete_reason ? `<span class="badge warn">${esc(r.incomplete_reason.slice(0, 22))}</span>` : '<span class="badge ok">مسجلة</span>'}</td>
-            </tr>`).join('')}</tbody>
+            <tbody id="es-tb">${rows.map((r) => {
+              const ld = r.linked_deal;
+              const stMap = {
+                submitted: { lbl: '🔵 تم التقديم', bg: '#dbeafe', fg: '#1d4ed8', bd: '#93c5fd' },
+                received: { lbl: '🟣 تم الاستلام', bg: '#ede9fe', fg: '#6d28d9', bd: '#c4b5fd' },
+                missing_docs: { lbl: '🟡 نواقص', bg: '#fef3c7', fg: '#b45309', bd: '#fcd34d' },
+                approved: { lbl: '🟢 موافقة', bg: '#dcfce7', fg: '#15803d', bd: '#86efac' },
+                disbursed: { lbl: '💵 استلم التمويل $', bg: '#059669', fg: '#ffffff', bd: '#047857' },
+                rejected: { lbl: '🔴 مرفوض', bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' },
+              };
+              const sm = ld?.funding_stage ? stMap[ld.funding_stage] : null;
+              const amtTxt = sm && ['approved', 'disbursed'].includes(ld.funding_stage) && ld.approved_amount ? ` · ${Number(ld.approved_amount).toLocaleString('en-US')} ر.س` : '';
+              const badgeHtml = sm
+                ? `<span class="badge" style="background:${sm.bg};color:${sm.fg};border:1px solid ${sm.bd};font-weight:800">${sm.lbl}${amtTxt}</span>`
+                : r.incomplete_reason
+                  ? `<span class="badge warn">${esc(r.incomplete_reason.slice(0, 22))}</span>`
+                  : '<span class="badge ok">مسجلة</span>';
+              return `<tr class="clickable ${r.id === selectedId ? 'row-selected' : ''}" data-sel-es="${r.id}">
+                <td><b>${esc(r.name)}</b><div class="xs muted">${esc(r.city || r.owner_name || srcLabel[r.source] || '')}${ld?.files_count ? ` · 📎 ${ld.files_count} ملف` : ''}</div></td>
+                <td class="ltr">${r.phone ? esc(r.phone) : '—'}</td>
+                <td class="small">${esc(ld?.assigned_name || r.registered_by_name || '—')}</td>
+                <td>${badgeHtml}</td>
+              </tr>`;
+            }).join('')}</tbody>
           </table></div>` : empty('briefcase', 'لا توجد منشآت مسجلة مطابقة', 'فور تسجيل أي موظف لمنشأة جديدة ستظهر هنا مباشرة بالاسم والجوال')}
         </div>
 
@@ -1717,34 +1735,94 @@ export async function renderEstablishments(el) {
       </section>
     </div>`;
 
+    const ES_STAGES = [
+      { key: 'submitted', label: 'تم التقديم', emoji: '🔵', bg: '#dbeafe', fg: '#1d4ed8', bd: '#93c5fd' },
+      { key: 'received', label: 'تم الاستلام', emoji: '🟣', bg: '#ede9fe', fg: '#6d28d9', bd: '#c4b5fd' },
+      { key: 'missing_docs', label: 'نواقص', emoji: '🟡', bg: '#fef3c7', fg: '#b45309', bd: '#fcd34d' },
+      { key: 'approved', label: 'مكتمل / موافقة', emoji: '🟢', bg: '#dcfce7', fg: '#15803d', bd: '#86efac' },
+      { key: 'disbursed', label: 'استلم التمويل $', emoji: '💵', bg: '#059669', fg: '#ffffff', bd: '#047857' },
+      { key: 'rejected', label: 'مرفوض', emoji: '🔴', bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' },
+    ];
+    const QUICK_DOCS = ['السجل التجاري', 'الهوية الوطنية', 'كشف حساب 12 شهر', 'الإقرارات الضريبية', 'شهادة الزكاة', 'شهادة التأمينات', 'عقد الإيجار', 'رخصة بلدي'];
+
     const paintDetail = () => {
       const col = $('#es-detail-col', el);
       const r = rows.find((x) => x.id === selectedId) || rows[0];
       if (!r) {
-        col.innerHTML = `<div class="card">${empty('briefcase', 'اختر منشأة من الجدول', 'ستظهر هنا تفاصيل المنشأة كاملة مع خيار إسنادها لموظف مسؤول.')}</div>`;
+        col.innerHTML = `<div class="card">${empty('briefcase', 'اختر منشأة من الجدول', 'ستظهر هنا تفاصيل المنشأة وطلباتها مع أيقونات الموافقة والرفض والنواقص والمستندات.')}</div>`;
         return;
       }
+      const ld = r.linked_deal;
+      const activeStage = ld?.funding_stage || '';
+      const activeStObj = ES_STAGES.find((s) => s.key === activeStage);
+      const empName = ld?.assigned_name || r.registered_by_name || '—';
+      const filesList = ld?.files || [];
       col.innerHTML = `
         <div class="card stack" style="gap:12px">
-          <div class="spread" style="gap:8px">
+          <div class="spread wrap" style="gap:8px">
             <div>
-              <div class="xs muted">#EST-${r.id} · ${esc(srcLabel[r.source] || r.source)}</div>
+              <div class="xs muted">#EST-${r.id} · ${esc(srcLabel[r.source] || r.source)}${ld ? ` · معاملة #TRX-${ld.id}` : ''}</div>
               <h3 style="margin-top:2px">${esc(r.name)}</h3>
             </div>
-            ${r.incomplete_reason ? '<span class="badge warn">نواقص</span>' : '<span class="badge ok">مسجلة</span>'}
+            ${activeStObj
+              ? `<span class="badge" style="background:${activeStObj.bg};color:${activeStObj.fg};border:1px solid ${activeStObj.bd};font-weight:800">${activeStObj.emoji} ${activeStObj.label}${['approved', 'disbursed'].includes(activeStage) && ld?.approved_amount ? ` · ${Number(ld.approved_amount).toLocaleString('en-US')} ر.س` : ''}</span>`
+              : r.incomplete_reason ? '<span class="badge warn">نواقص</span>' : '<span class="badge ok">مسجلة</span>'}
           </div>
           <div class="adm-pop-grid2">
             <div class="adm-pop-stat"><span>المالك / المسؤول</span><b>${esc(r.owner_name || '—')}</b></div>
             <div class="adm-pop-stat"><span>المدينة</span><b>${esc(r.city || '—')}</b></div>
             <div class="adm-pop-stat"><span>رقم الجوال</span><b class="ltr">${esc(r.phone || '—')}</b></div>
-            <div class="adm-pop-stat"><span>الموظف المسجّل</span><b>${esc(r.registered_by_name || '—')}</b></div>
+            <div class="adm-pop-stat"><span>الموظف المسؤول</span><b>${esc(empName)}</b></div>
           </div>
-          ${r.incomplete_reason ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">سبب عدم إكمال الملف / النواقص</div><div class="small" style="margin-top:3px;color:var(--warn)">${esc(r.incomplete_reason)}</div></div>` : ''}
+
+          <div class="card flat stack" style="gap:8px;background:#f8fafc;border:1.5px solid #cbd5e1;padding:10px" id="es-stage-box">
+            <div class="spread wrap" style="gap:6px">
+              <strong class="small" style="color:var(--navy-900)">🎯 تسجيل حالة الطلب وإرسالها لـ «${esc(empName)}» فوراً</strong>
+              ${activeStage ? `<button type="button" class="btn outline sm" id="es-stage-reset">↩️ إرجاع لقيد التجهيز</button>` : ''}
+            </div>
+            <div class="row wrap" style="gap:6px">
+              ${ES_STAGES.map((s) => {
+                const on = activeStage === s.key;
+                return `<button type="button" class="btn sm" data-es-stage="${s.key}" style="background:${on ? s.fg : s.bg};color:${on ? '#fff' : s.fg};border:1.5px solid ${s.bd};font-weight:800;box-shadow:${on ? '0 0 0 2px rgba(15,23,42,.2)' : 'none'}">${s.emoji} ${s.label}</button>`;
+              }).join('')}
+            </div>
+            <div>
+              <div class="xs muted" style="margin-bottom:4px">📎 اختر المستند المطلوب للنواقص (بضغطة زر):</div>
+              <div class="row wrap" style="gap:5px">
+                ${QUICK_DOCS.map((doc) => `<button type="button" class="btn outline sm" data-es-doc="${esc(doc)}" style="padding:4px 8px;font-size:.74rem">+ ${esc(doc)}</button>`).join('')}
+              </div>
+            </div>
+            <div class="stack" style="gap:6px">
+              <input class="input ltr" type="number" id="es-stage-amt" placeholder="مبلغ الموافقة/الصرف (ر.س) — عند الموافقة أو الصرف فقط" value="${esc(ld?.approved_amount ?? '')}">
+              <input class="input" id="es-stage-note" placeholder="المستند المطلوب أو الملاحظة للموظف (تصل باسم «${esc(r.name)}» فوراً)" value="${esc(ld?.funding_stage_note || r.incomplete_reason || '')}">
+              <button type="button" class="btn outline sm" id="es-note-only" style="justify-content:center">📝 إرسال الملاحظة للموظف فقط (بدون تغيير الحالة)</button>
+            </div>
+          </div>
+
+          <div class="card flat stack" style="gap:8px;background:#fff;border:1px solid #e2e8f0;padding:10px">
+            <div class="spread wrap" style="gap:6px">
+              <strong class="small">📂 مستندات المنشأة (${filesList.length})</strong>
+              <div class="row wrap" style="gap:6px">
+                ${ld && filesList.length ? `<a class="btn outline sm" href="/api/deals/${ld.id}/zip" target="_blank" rel="noopener">📦 تحميل ZIP</a>` : ''}
+                <label class="btn ok sm" style="cursor:pointer">
+                  📤 رفع مستند من هنا
+                  <input type="file" id="es-upload-file" class="hidden" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt,.zip">
+                </label>
+              </div>
+            </div>
+            ${filesList.length ? `<div class="stack" style="gap:5px;max-height:180px;overflow-y:auto">
+              ${filesList.map((f) => `<div class="spread" style="gap:6px;padding:6px 8px;background:#f8fafc;border-radius:8px;font-size:.8rem">
+                <a href="/api/deal-files/${f.id}" target="_blank" rel="noopener" style="font-weight:600;color:var(--navy-900);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📄 ${esc(f.original_name)}</a>
+                <span class="xs muted" style="flex-shrink:0">${fmtDT(f.created_at)}</span>
+              </div>`).join('')}
+            </div>` : `<div class="xs muted">لم تُرفع مستندات بعد — يمكنك أو الموظف رفع المستندات من هنا أو من صفحة المعاملة.</div>`}
+          </div>
+
           <div class="xs muted">تاريخ التسجيل: ${fmtDT(r.created_at)}</div>
           <div class="row wrap" style="gap:6px">
             ${r.phone ? `<a class="btn outline sm grow" href="${telLink(r.phone)}">📞 اتصال</a>` : ''}
             ${r.phone ? `<a class="btn ok sm grow" target="_blank" rel="noopener" href="${waLink(r.phone)}">💬 واتساب</a>` : ''}
-            ${r.deal_id ? `<a class="btn sm grow" href="#/deal/${r.deal_id}">📂 فتح المعاملة</a>` : r.contact_id ? `<a class="btn sm grow" href="#/contact/${r.contact_id}">📂 فتح الملف</a>` : ''}
+            ${r.deal_id ? `<a class="btn sm grow" href="#/deal/${r.deal_id}">📂 فتح صفحة المعاملة</a>` : r.contact_id ? `<a class="btn sm grow" href="#/contact/${r.contact_id}">📂 فتح الملف</a>` : ''}
             <button type="button" class="btn ghost sm" style="color:var(--danger)" id="es-del-one">${icon('trash', 'sm')}</button>
           </div>
         </div>
@@ -1756,7 +1834,7 @@ export async function renderEstablishments(el) {
               <label class="pl-flabel">اختر الموظف المسؤول عن المتابعة</label>
               <select class="pl-inp adm-pop-search" id="es-assign-emp" required>
                 <option value="">— اختر موظفاً —</option>
-                ${emps.map((u) => `<option value="${u.id}">${esc(u.full_name)}</option>`).join('')}
+                ${emps.map((u) => `<option value="${u.id}" ${String(u.id) === String(ld?.assigned_to || r.registered_by) ? 'selected' : ''}>${esc(u.full_name)}</option>`).join('')}
               </select>
             </div>
             <input class="pl-inp adm-pop-search" id="es-assign-note" placeholder="ملاحظة للموظف (اختياري): مثلاً استكمال الأوراق والتواصل اليوم…">
@@ -1764,6 +1842,103 @@ export async function renderEstablishments(el) {
             <div class="pl-sec-note">💡 سيتم إشعار الموظف فوراً بالمنشأة المسندة إليه عبر حسابه</div>
           </form>
         </div>`;
+
+      const ensureDealId = async () => {
+        if (r.deal_id) return r.deal_id;
+        const res = await api(`/admin/establishments/${r.id}/ensure-deal`, {
+          method: 'POST',
+          body: { assigned_to: r.registered_by || null },
+        });
+        r.deal_id = res.deal_id;
+        return res.deal_id;
+      };
+
+      $$('[data-es-doc]', col).forEach((b) => {
+        b.onclick = () => {
+          const inp = $('#es-stage-note', col);
+          const doc = b.dataset.esDoc;
+          const cur = inp.value.trim();
+          if (!cur.includes(doc)) inp.value = cur ? `${cur}، ${doc}` : doc;
+          inp.focus();
+        };
+      });
+
+      $$('[data-es-stage]', col).forEach((btn) => {
+        btn.onclick = async () => {
+          const stage = btn.dataset.esStage;
+          const stObj = ES_STAGES.find((x) => x.key === stage);
+          const note = $('#es-stage-note', col)?.value.trim() || '';
+          const amount = $('#es-stage-amt', col)?.value.trim() || '';
+          if (stage === 'missing_docs' && !note) {
+            toast('اختر المستند المطلوب أو اكتب النواقص أولاً ثم اضغط «🟡 نواقص»', 'err');
+            $('#es-stage-note', col)?.focus();
+            return;
+          }
+          if (!(await confirmBox(`هل تريد تأكيد تسجيل حالة طلب «${r.name}» إلى «${stObj?.emoji} ${stObj?.label}» وإرسال إشعار فوري إلى ${empName}؟`, `تأكيد: ${stObj?.label}`))) return;
+          btn.disabled = true;
+          try {
+            const dealId = await ensureDealId();
+            await api(`/admin/deals/${dealId}/funding-stage`, {
+              method: 'POST',
+              body: {
+                stage,
+                amount: ['approved', 'disbursed'].includes(stage) && amount ? Number(amount) : undefined,
+                note,
+              },
+            });
+            toast(`تم تحديث حالة «${r.name}» إلى ${stObj?.emoji} ${stObj?.label} وإشعار ${empName} فوراً ✓`);
+            load();
+          } catch (err) {
+            fail(err);
+            btn.disabled = false;
+          }
+        };
+      });
+
+      if ($('#es-note-only', col)) {
+        $('#es-note-only', col).onclick = async () => {
+          const note = $('#es-stage-note', col)?.value.trim() || '';
+          if (!note) { toast('اكتب الملاحظة أو المستند المطلوب أولاً', 'err'); $('#es-stage-note', col)?.focus(); return; }
+          const btn = $('#es-note-only', col); btn.disabled = true;
+          try {
+            const dealId = await ensureDealId();
+            await api(`/admin/deals/${dealId}/funding-stage`, { method: 'POST', body: { stage: 'note_only', note } });
+            toast(`📝 تم إرسال الملاحظة باسم «${r.name}» إلى ${empName} دون تغيير الحالة ✓`);
+            load();
+          } catch (err) { fail(err); } finally { btn.disabled = false; }
+        };
+      }
+
+      if ($('#es-stage-reset', col)) {
+        $('#es-stage-reset', col).onclick = async () => {
+          if (!(await confirmBox(`إرجاع طلب «${r.name}» إلى قيد التجهيز وإزالة شارة الحالة؟`, 'إرجاع لقيد التجهيز'))) return;
+          try {
+            const dealId = await ensureDealId();
+            await api(`/admin/deals/${dealId}/funding-stage`, { method: 'POST', body: { stage: 'reset' } });
+            toast(`↩️ تم إرجاع «${r.name}» إلى قيد التجهيز ✓`);
+            load();
+          } catch (err) { fail(err); }
+        };
+      }
+
+      if ($('#es-upload-file', col)) {
+        $('#es-upload-file', col).onchange = async (e) => {
+          const files = [...(e.target.files || [])];
+          if (!files.length) return;
+          try {
+            const dealId = await ensureDealId();
+            let ok = 0;
+            for (const f of files) {
+              if (f.size > 10 * 1024 * 1024) { toast(`"${f.name}" أكبر من 10 ميجابايت`, 'err'); continue; }
+              const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(f); });
+              await api(`/deals/${dealId}/files`, { method: 'POST', body: { name: f.name, mime: f.type, data: dataUrl } });
+              ok++;
+            }
+            e.target.value = '';
+            if (ok) { toast(`✅ تم رفع (${ok}) مستند لملف «${r.name}» بنجاح`); load(); }
+          } catch (err) { fail(err); }
+        };
+      }
 
       $('#es-del-one', col).onclick = async () => {
         if (!await confirmBox(`حذف "${r.name}" من كشف المنشآت؟`, 'حذف', true)) return;
@@ -1781,7 +1956,7 @@ export async function renderEstablishments(el) {
             method: 'POST',
             body: {
               title: `إسناد متابعة منشأة: ${r.name}`,
-              body: `تم إسناد متابعة المنشأة "${r.name}"${r.phone ? ' (جوال: ' + r.phone + ')' : ''}${r.city ? ' — ' + r.city : ''} إليك.${note ? '\nملاحظة المدير: ' + note : ''}`,
+              body: `📌 اسم الطلب / المنشأة: «${r.name}»\nتم إسناد متابعة المنشأة "${r.name}"${r.phone ? ' (جوال: ' + r.phone + ')' : ''}${r.city ? ' — ' + r.city : ''} إليك.${note ? '\n📣 ملاحظة المدير: ' + note : ''}`,
               priority: 'urgent',
               target_user_id: uid,
             },
