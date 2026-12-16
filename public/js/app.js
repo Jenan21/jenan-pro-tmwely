@@ -1128,6 +1128,8 @@ function startAnnouncements() {
 const NAV_EMP = [
   ['#/home', 'home', 'الرئيسية / المتابعة'],
   ['#/deals', 'briefcase', 'معاملاتي النشطة'],
+  ['#/guest-open', 'key', '🔐 فتح حساب وسيط / عميل'],
+  ['#/pdf-tools', 'download', '🧰 أدوات PDF والضغط'],
   ['#/contacts', 'users', 'المنشآت والعملاء'],
   ['#/deductions', 'alert', 'الخصميات'],
   ['#/announcements', 'bell', 'التعاميم والرسائل'],
@@ -1137,6 +1139,8 @@ const NAV_EMP = [
 const NAV_ADMIN = [
   ['#/admin', 'home', 'الرئيسية والموظفون'],
   ['#/admin/deals', 'briefcase', 'طلبات الجهات التمويلية'],
+  ['#/guest-open', 'key', '🔐 فتح حساب وسيط / عميل'],
+  ['#/pdf-tools', 'download', '🧰 أدوات PDF والضغط'],
   ['#/admin/establishments', 'compass', 'المنشآت المسجلة'],
   ['#/admin/deductions', 'alert', 'الخصميات والرواتب'],
   ['#/admin/announcements', 'bell', 'التعاميم والرسائل'],
@@ -1241,6 +1245,20 @@ function renderShell() {
   if ($('#top-video')) $('#top-video').onclick = () => openInteractiveVideoTour();
   $('#avatar-btn').onclick = () => go('#/more');
   if ($('#side-user-btn')) $('#side-user-btn').onclick = () => go('#/more');
+  if ($('#nav-guest-open')) {
+    $('#nav-guest-open').onclick = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        const m = await VIEWS.deals();
+        if (typeof m.openQuickGuestSessionModal === 'function') {
+          m.openQuickGuestSessionModal({ onCreated: () => route(true) });
+        } else {
+          go(isAdmin ? '#/admin' : '#/deals');
+        }
+      } catch (err) { fail(err); }
+    };
+  }
   if ($('#top-add-deal')) $('#top-add-deal').onclick = () => go('#/admin/deals');
   if ($('#top-install')) $('#top-install').onclick = triggerAppInstall;
   if ($('#top-share')) $('#top-share').onclick = openShareAppSheet;
@@ -1646,6 +1664,12 @@ async function route(silent = false) {
       case 'daily': mod = 'daily'; fn = 'renderDaily'; break;
       case 'more': mod = 'more'; fn = 'renderMore'; break;
       case 'pdf-tools': mod = 'pdf-tools'; fn = 'renderPdfTools'; break;
+      case 'guest-open': {
+        const m = await VIEWS.deals();
+        if (typeof m.openQuickGuestSessionModal === 'function') m.openQuickGuestSessionModal();
+        go(isAdmin ? '#/admin' : '#/home');
+        return;
+      }
       case 'guide': mod = 'more'; fn = 'renderGuide'; break;
       case 'tips': mod = 'more'; fn = 'renderTips'; break;
       case 'attendance': mod = 'more'; fn = 'renderMyAttendance'; break;
