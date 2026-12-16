@@ -1,6 +1,6 @@
 // ===== المزيد: دليل الجهات، الأفكار والإعلانات، سجل الحضور، التعاميم، التثبيت، كلمة المرور =====
 import { state, api, icon, esc, toast, fail, $, $$, sheet, confirmBox, money, fmtDate, fmtTime, fmtDT, go, copyText, downloadFile, empty, formatDurationAr } from './core.js';
-import { setTitle, logout, deferredInstall } from './app.js';
+import { setTitle, logout, deferredInstall, openInteractiveVideoTour } from './app.js';
 import { LOGO_SRC } from './brand.js';
 
 export async function renderMore(el) {
@@ -33,12 +33,13 @@ export async function renderMore(el) {
 
   el.innerHTML = `<div class="stack">
     <section class="card">
-      <div class="row">
+      <div class="row wrap" style="gap:10px">
         <div class="initials company" style="width:52px;height:52px;font-size:1.2rem">${esc(state.me.full_name.trim()[0] || '؟')}</div>
         <div class="grow">
           <h2>${esc(state.me.full_name)}</h2>
           <div class="small muted">@${esc(state.me.username)} · ${isAdmin ? 'مدير النظام' : 'موظف مبيعات وتسويق'}</div>
         </div>
+        <button type="button" class="btn sm" id="more-video-tour" style="background:linear-gradient(135deg,#0f344d,#0284c7);color:#fff">🎬 الفيديو التعريفي للتطبيق</button>
       </div>
     </section>
 
@@ -60,6 +61,7 @@ export async function renderMore(el) {
     ${isAdmin ? `<button type="button" class="btn ok block" id="mr-dl-zip">${icon('download', 'sm')} تحميل ملفات التطبيق كاملة (jenan-pro-tmwely.zip)</button>` : ''}
     <button class="btn danger block" id="mr-out">${icon('logout', 'sm')} تسجيل الخروج</button>
   </div>`;
+  if ($('#more-video-tour', el)) $('#more-video-tour', el).onclick = () => openInteractiveVideoTour();
   if ($('#mr-dl-zip', el)) $('#mr-dl-zip', el).onclick = () => downloadFile('/api/admin/download-code', 'jenan-pro-tmwely.zip');
   $('#mr-out', el).onclick = logout;
 }

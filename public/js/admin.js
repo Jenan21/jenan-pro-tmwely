@@ -1,6 +1,6 @@
 // ===== لوحة المدير (متابعة الموظفين، الحضور، جهات الاتصال، التقارير، الإعدادات) =====
 import { api, icon, esc, toast, fail, $, $$, sheet, confirmBox, fmtTime, fmtDate, fmtDT, go, empty, localDate, INTER, OUTCOMES, getLocation, copyText, downloadFile, waLink, telLink, formatDurationAr } from './core.js';
-import { setTitle } from './app.js';
+import { setTitle, openInteractiveVideoTour } from './app.js';
 import { openQuickGuestSessionModal } from './deals.js';
 
 export async function renderOverview(el) {
@@ -218,6 +218,13 @@ export async function renderOverview(el) {
             <p>نصائح لرفع الإنتاجية + قوالب جاهزة</p>
           </div>
         </button>
+        <button type="button" class="adm-tool-card" id="ad-video-tour">
+          <div class="adm-tool-ic op-spark">${icon('spark')}</div>
+          <div>
+            <h3>🎬 الفيديو التعريفي الشامل (للأدمن + الموظفين)</h3>
+            <p>شرح مرئي وصوتي لجميع خدمات وقدرات التطبيق (16 مشهداً)</p>
+          </div>
+        </button>
         <a class="adm-tool-card" href="#/pdf-tools" style="text-decoration:none;color:inherit">
           <div class="adm-tool-ic op-pdf">${icon('download')}</div>
           <div>
@@ -348,6 +355,9 @@ export async function renderOverview(el) {
       </section>
     </div>`;
 
+    if ($('#ad-video-tour', el)) {
+      $('#ad-video-tour', el).onclick = () => openInteractiveVideoTour('admin');
+    }
     if ($('#ad-open-guest-session', el)) {
       $('#ad-open-guest-session', el).onclick = () => openQuickGuestSessionModal({ onCreated: () => load() });
     }
