@@ -309,17 +309,28 @@ export async function renderOverview(el) {
         return true;
       });
       box.innerHTML = filtered.length ? `<div class="table-wrap"><table class="t">
-        <thead><tr><th>الموظف</th><th>حالة الدخول</th><th>آخر دخول / نشاط</th><th>حركات اليوم</th><th>إجراء سريع</th></tr></thead>
-        <tbody>${filtered.map((u) => `<tr>
+        <thead><tr><th>الموظف</th><th>حالة الدخول</th><th>التارجت الشهري (3 طلبات)</th><th>آخر دخول / نشاط</th><th>حركات اليوم</th><th>إجراء سريع</th></tr></thead>
+        <tbody>${filtered.map((u) => {
+          const mt = u.monthlyTarget;
+          const mtHtml = !mt ? '—' : mt.riskLevel === 'termination_risk'
+            ? `<span class="badge danger" style="font-weight:800">🚨 خطر استبعاد (3 أشهر تحت التارجت)</span><div class="xs muted">${mt.currentCount}/${mt.goal} هذا الشهر</div>`
+            : mt.riskLevel === 'warning_2m'
+              ? `<span class="badge warn">⚠️ إنذار شهرين (${mt.currentCount}/${mt.goal})</span>`
+              : mt.riskLevel === 'achieved'
+                ? `<span class="badge ok">✅ حقق التارجت (${mt.currentCount}/${mt.goal})</span>`
+                : `<span class="badge aqua">🎯 ${mt.currentCount}/${mt.goal} هذا الشهر</span>`;
+          return `<tr>
           <td><b style="cursor:pointer;color:var(--navy-900)" data-lr-emp="${u.id}">${esc(u.full_name)}</b><div class="xs muted">@${esc(u.username)}</div></td>
           <td>${lrBadge(u)}</td>
+          <td>${mtHtml}</td>
           <td class="xs">${u.last_active_at ? `<b>${fmtAgo(u)}</b><div class="muted">${fmtDT(u.last_active_at)}</div>` : '<span class="muted">لم يسجل دخولاً بعد</span>'}</td>
           <td class="num">${u.today_actions || 0}</td>
           <td><div class="row" style="gap:6px">
             <button type="button" class="btn outline sm" data-lr-nudge="${u.id}" data-lr-name="${esc(u.full_name)}" title="إرسال تنبيه فوري داخل البرنامج">📣 تنبيه</button>
-            ${u.phone ? `<a class="iconbtn wa" target="_blank" rel="noopener" href="${waLink(u.phone, `السلام عليكم ${u.full_name}، نرجو الدخول لبرنامج تمويلي وتحديث معاملاتك اليوم.`)}" title="تذكير واتساب">${icon('wa', 'sm')}</a>` : ''}
+            ${u.phone ? `<a class="iconbtn wa" target="_blank" rel="noopener" href="${waLink(u.phone, `السلام عليكم ${u.full_name}، نرجو الدخول لبرنامج تمويلي وتحديث معاملاتك اليوم (الهدف الشهري 3 طلبات).`)}" title="تذكير واتساب">${icon('wa', 'sm')}</a>` : ''}
           </div></td>
-        </tr>`).join('')}</tbody>
+        </tr>`;
+        }).join('')}</tbody>
       </table></div>` : `<div class="xs muted" style="padding:8px">لا يوجد موظفون مطابقون لهذه التصفية حالياً ✓</div>`;
 
       $$('[data-lr-emp]', box).forEach((b) => { b.onclick = () => go(`#/admin/emp/${b.dataset.lrEmp}`); });

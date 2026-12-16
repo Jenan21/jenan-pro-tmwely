@@ -1185,6 +1185,74 @@ app.get('/api/me/rank', auth, wrap((req, res) => {
   });
 }));
 
+// ---------- محرك التارجت الشهري (3 طلبات شهرياً + إنذار خطر الاستبعاد بعد 3 أشهر متتالية) ----------
+function computeMonthlyTargetStatus(userId, userCreatedAt, monthlyGoal = 3) {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth(); // 0-indexed
+  const ymKey = (yr, mo) => `${yr}-${String(mo + 1).padStart(2, '0')}`;
+  const currentMonth = ymKey(y, m);
+  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const daysLeftInMonth = Math.max(0, daysInMonth - now.getUTCDate());
+  const createdYm = userCreatedAt ? String(userCreatedAt).slice(0, 7) : '1970-01';
+
+  const countSubmittedInMonth = (ym) => {
+    const r = q.get(
+      "SELECT COUNT(*) AS n FROM deals WHERE assigned_to = ? AND status = 'completed' AND substr(COALESCE(completed_at, created_at), 1, 7) = ?",
+      userId, ym,
+    );
+    return Number(r?.n || 0);
+  };
+
+  const currentCount = countSubmittedInMonth(currentMonth);
+  const pastMonths = [];
+  for (let i = 1; i <= 3; i++) {
+    const dt = new Date(Date.UTC(y, m - i, 1));
+    const ym = ymKey(dt.getUTCFullYear(), dt.getUTCMonth());
+    const eligible = createdYm <= ym;
+    const count = eligible ? countSubmittedInMonth(ym) : 0;
+    pastMonths.push({ month: ym, count, eligible, met: !eligible || count >= monthlyGoal });
+  }
+
+  let consecutiveMissed = 0;
+  for (const pm of pastMonths) {
+    if (pm.eligible && pm.count < monthlyGoal) consecutiveMissed += 1;
+    else break;
+  }
+
+  const remaining = Math.max(0, monthlyGoal - currentCount);
+  let riskLevel = 'daily_reminder';
+  let alertTitle = `🎯 تذكير التارجت الشهري: ${currentCount} / ${monthlyGoal} طلبات`;
+  let alertBody = `الهدف الشهري المستهدف لكل موظف هو تقديم ${monthlyGoal} طلبات على الأقل شهرياً — متبقي لك ${remaining} ${remaining === 1 ? 'طلب' : 'طلبات'} خلال ${daysLeftInMonth} يوم.`;
+
+  if (consecutiveMissed >= 3) {
+    riskLevel = 'termination_risk';
+    alertTitle = '🚨 تنبيه خطر استبعاد — لم تحقق التارجت لمدة 3 أشهر متتالية!';
+    alertBody = `لم تحقق الهدف الشهري المستهدف (${monthlyGoal} طلبات شهرياً) لـ 3 أشهر متتالية (${pastMonths.map((p) => `${p.month}: ${p.count}/${monthlyGoal}`).join(' · ')}). استمرار عدم تحقيق التارجت يعرّضك للاستبعاد والاستغناء عن خدماتك — ارفع إنتاجيتك فوراً وتواصل مع الإدارة.`;
+  } else if (consecutiveMissed === 2) {
+    riskLevel = 'warning_2m';
+    alertTitle = `⚠️ إنذار مبكر: لم تحقق التارجت لشهرين متتاليين (${currentCount}/${monthlyGoal} هذا الشهر)`;
+    alertBody = `تبقّى لك ${remaining} ${remaining === 1 ? 'طلب' : 'طلبات'} هذا الشهر لتحقيق التارجت (${monthlyGoal} طلبات) وتفادي دخول منطقة خطر الاستبعاد (3 أشهر).`;
+  } else if (currentCount >= monthlyGoal) {
+    riskLevel = 'achieved';
+    alertTitle = `✅ بطل! حققت التارجت الشهري (${currentCount} / ${monthlyGoal} طلبات)`;
+    alertBody = `أداء ممتاز هذا الشهر — استمر في تقديم المعاملات لرفع تقييمك وأولوية توزيع المعاملات الجديدة.`;
+  }
+
+  return {
+    goal: monthlyGoal,
+    currentMonth,
+    currentCount,
+    remaining,
+    daysLeftInMonth,
+    pastMonths,
+    consecutiveMissed,
+    riskLevel,
+    alertTitle,
+    alertBody,
+  };
+}
+
 // ---------- المرشد ----------
 app.get('/api/assistant', auth, wrap((req, res) => {
   const s = getSettings();
@@ -1196,6 +1264,7 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   const { alerts, stats } = A.computeAlerts(req.user.id, s);
   const evaluation = A.computeEvaluation(req.user.id, d, s);
   const briefing = A.computeRobotBriefing(req.user.id, req.user.full_name, s);
+  const monthlyTarget = computeMonthlyTargetStatus(req.user.id, req.user.created_at, 3);
   const tasks = q.all('SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.user_id = ? AND t.date = ? ORDER BY t.done, t.id', req.user.id, d);
   const pipeline = q.all("SELECT status, COUNT(*) n FROM contacts WHERE owner_id = ? AND type = 'client' AND archived = 0 GROUP BY status", req.user.id);
   const counts = q.all('SELECT type, COUNT(*) n FROM contacts WHERE owner_id = ? AND archived = 0 GROUP BY type', req.user.id);
@@ -1204,7 +1273,7 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   const idea = A.ideaOfDay(req.user.id, 0);
   const idea2 = A.ideaOfDay(req.user.id, 1);
   res.json({
-    alerts, stats, evaluation, briefing, tasks, pipeline, counts, week,
+    alerts, stats, evaluation, briefing, monthlyTarget, tasks, pipeline, counts, week,
     tip: A.tipOfDay(req.user.id), tip2: A.tipOfDay(req.user.id, 11), idea, idea2,
     adTemplates: A.AD_TEMPLATES,
     coachTopics: A.COACH_QA.map(({ id, title }) => ({ id, title })),
@@ -1634,6 +1703,7 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
           : daysSince >= 3
             ? 'inactive'
             : 'recent';
+    const monthlyTarget = computeMonthlyTargetStatus(u.id, u.created_at, 3);
     return {
       user: publicUser(u),
       attendance: att || null,
@@ -1642,6 +1712,7 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
       warnings: alerts.filter((a) => a.level === 'warn').length,
       counts,
       dealStats,
+      monthlyTarget,
       presence: {
         last_active_at: lastActiveAt,
         minutes_since_active: minutesSince,
@@ -1659,12 +1730,14 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
     absentTodayCount: activeRows.filter((r) => !r.presence.entered_today).length,
     inactive3dCount: activeRows.filter((r) => r.presence.status === 'inactive').length,
     neverLoggedInCount: activeRows.filter((r) => r.presence.status === 'never').length,
+    terminationRiskCount: activeRows.filter((r) => r.monthlyTarget?.riskLevel === 'termination_risk').length,
     list: rows.map((r) => ({
       id: r.user.id,
       full_name: r.user.full_name,
       username: r.user.username,
       phone: r.user.phone,
       active: r.user.active,
+      monthlyTarget: r.monthlyTarget,
       ...r.presence,
     })).sort((a, b) => {
       const rank = { never: 0, inactive: 1, recent: 2, today: 3, online: 4 };
