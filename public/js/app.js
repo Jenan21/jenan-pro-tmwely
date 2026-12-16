@@ -163,6 +163,12 @@ if ('serviceWorker' in navigator) {
 async function boot() {
   const gm = String(location.hash || '').match(/^#\/guest\/([a-f0-9]{16,40})$/i);
   if (gm) {
+    // منع تثبيت التطبيق كـ PWA أو تخزين أي ملفات مؤقتة على جهاز الوسيط/العميل
+    document.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-icon"]').forEach((l) => l.remove());
+    document.title = 'بوابة رفع مؤقتة';
+    if ('caches' in window) {
+      caches.keys().then((ks) => ks.forEach((k) => caches.delete(k))).catch(() => {});
+    }
     const m = await VIEWS.deals();
     return m.renderGuestUploadPortal(root, gm[1]);
   }

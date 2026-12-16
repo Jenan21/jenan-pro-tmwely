@@ -1635,7 +1635,29 @@ export function renderGuestUploadPortal(rootEl, token) {
 
   const fileToDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
 
+  const wipeGuestTrace = () => {
+    try { sessionStorage.clear(); } catch { /* ignore */ }
+    try { localStorage.clear(); } catch { /* ignore */ }
+    try {
+      if ('caches' in window) caches.keys().then((ks) => ks.forEach((k) => caches.delete(k))).catch(() => {});
+      if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+    } catch { /* ignore */ }
+    try { history.replaceState(null, '', '/'); } catch { /* ignore */ }
+    document.title = 'انتهت الجلسة';
+  };
+
   const paintPinGate = (errMsg = '', isClosed = false) => {
+    if (isClosed) {
+      wipeGuestTrace();
+      rootEl.innerHTML = `<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#f8fafc;color:#475569;text-align:center">
+        <div style="max-width:380px">
+          <div style="font-size:2.2rem;margin-bottom:8px">🔒</div>
+          <div style="font-weight:700;font-size:1.05rem;color:#0f172a">انتهت الجلسة المؤقتة</div>
+          <p style="font-size:.88rem;line-height:1.7;margin-top:6px">تم إغلاق هذه الجلسة ومسح جميع بياناتها تلقائياً — لا يمكن الوصول إليها مرة أخرى إلا بكود جديد.</p>
+        </div>
+      </main>`;
+      return;
+    }
     rootEl.innerHTML = `
     <main class="auth" style="padding:20px;max-width:460px;margin:0 auto;width:100%">
       <div class="card stack" style="gap:14px;background:linear-gradient(160deg,#0b2538,#071826);color:#fff;border:1.5px solid rgba(47,214,236,.35);border-radius:22px;padding:24px;text-align:center">
@@ -1643,11 +1665,11 @@ export function renderGuestUploadPortal(rootEl, token) {
         <h2 style="margin:0;color:#fff;font-size:1.25rem">🔐 بوابة رفع المستندات الآمنة</h2>
         <p class="small" style="color:#cbd5e1;margin:0;line-height:1.7">أدخل كود الدخول السري المكوّن من <b>6 أرقام</b> المرسل إليك من مستشار التمويل في <b>جنان برو</b> لرفع مستندات طلبك بأمان وسرية تامة.</p>
         ${errMsg ? `<div class="banner" style="background:rgba(239,68,68,.18);border:1.5px solid #ef4444;color:#fecaca;text-align:right">${esc(errMsg)}</div>` : ''}
-        ${!isClosed ? `<form class="stack" id="gp-pin-form" style="gap:10px">
+        <form class="stack" id="gp-pin-form" style="gap:10px">
           <input class="input ltr" id="gp-pin" inputmode="numeric" maxlength="6" pattern="\\d{6}" required placeholder="• • • • • •" style="text-align:center;font-size:1.8rem;letter-spacing:8px;font-weight:900;background:#fff;color:#0f172a">
           <button type="submit" class="btn ok lg block" id="gp-enter">✓ فتح بوابة رفع المستندات</button>
-        </form>` : ''}
-        <div class="xs" style="color:#94a3b8">🔒 جلسة مؤقتة مشفّرة لمعاملة واحدة فقط — تُغلق تلقائياً فور استلام الموظف للملفات.</div>
+        </form>
+        <div class="xs" style="color:#94a3b8">🔒 جلسة مؤقتة مشفّرة لمعاملة واحدة فقط — تُغلق وتُمسح تلقائياً فور الاستلام.</div>
       </div>
     </main>`;
     const form = $('#gp-pin-form', rootEl);
