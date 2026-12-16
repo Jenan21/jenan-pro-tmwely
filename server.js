@@ -442,6 +442,129 @@ function readLoc(body) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
   return { lat, lng, accuracy: Number(body.accuracy) || null };
 }
+function getAttendanceDeductionPolicy(s) {
+  return {
+    enabled: s.auto_attendance_deductions !== false,
+    lateRatePerHour: s.late_rate_per_hour !== undefined ? Math.max(0, Number(s.late_rate_per_hour) || 0) : 50,
+    earlyRatePerHour: s.early_leave_rate_per_hour !== undefined ? Math.max(0, Number(s.early_leave_rate_per_hour) || 0) : 50,
+    absenceDayAmount: s.absence_day_deduction !== undefined ? Math.max(0, Number(s.absence_day_deduction) || 0) : 200,
+    weekendDays: Array.isArray(s.weekend_days) && s.weekend_days.length ? s.weekend_days.map(Number) : [5, 6], // 5=الجمعة, 6=السبت
+  };
+}
+
+function calcMinutesDeduction(minutes, ratePerHour) {
+  if (!minutes || minutes <= 0 || !ratePerHour || ratePerHour <= 0) return 0;
+  return Math.max(10, Math.round((minutes / 60) * ratePerHour));
+}
+
+function recordAutoAttendanceDeduction({ userId, date, kind, amount, reason, notify = true }) {
+  if (!userId || !date || !amount || amount <= 0) return null;
+  const sourceKey = `att:${kind}:${userId}:${date}`;
+  const existing = q.get('SELECT * FROM deductions WHERE source_key = ?', sourceKey);
+  if (existing) return null;
+  const monthKey = String(date).slice(0, 7);
+  let annId = null;
+  if (notify) {
+    const title = kind === 'absent'
+      ? `خصم غياب تلقائي (${amount} ريال)`
+      : kind === 'early'
+        ? `خصم انصراف مبكر تلقائي (${amount} ريال)`
+        : `خصم تأخير حضور تلقائي (${amount} ريال)`;
+    const ar = q.run(
+      "INSERT INTO announcements(title, body, priority, target_user_id, created_by) VALUES(?, ?, 'urgent', ?, NULL)",
+      title,
+      `${reason}\nمبلغ الخصم المسجّل لراتب شهر ${monthKey}: ${amount} ريال سعودي.`,
+      userId,
+    );
+    annId = ar.lastInsertRowid;
+    const ann = q.get('SELECT a.*, u.full_name AS author_name FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?', annId);
+    if (ann && typeof pushAnnouncement === 'function') {
+      try { pushAnnouncement(ann); } catch { /* ignore */ }
+    }
+  }
+  const r = q.run(
+    "INSERT OR IGNORE INTO deductions(user_id, amount, reason, month_key, status, announcement_id, created_by, source_key) VALUES(?, ?, ?, ?, 'pending', ?, NULL, ?)",
+    userId, amount, reason, monthKey, annId, sourceKey,
+  );
+  if (!r.changes) return null;
+  logActivity(userId, 'auto_deduction', `${reason} (${amount} ر.س)`);
+  return q.get('SELECT * FROM deductions WHERE id = ?', r.lastInsertRowid);
+}
+
+function syncAttendanceDeductions(monthKey) {
+  const s = getSettings();
+  const pol = getAttendanceDeductionPolicy(s);
+  if (!pol.enabled) return { created: 0, late: 0, early: 0, absent: 0 };
+
+  const todayStr = today();
+  const endMins = parseHHMM(s.work_end, '16:30');
+  const nowM = nowMinsInTz(s.timezone);
+  const targetMonth = /^\d{4}-\d{2}$/.test(String(monthKey || '')) ? String(monthKey) : todayStr.slice(0, 7);
+  const [yr, mo] = targetMonth.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+
+  const emps = q.all("SELECT id, full_name, created_at FROM users WHERE role = 'employee' AND active = 1 AND approval_status = 'approved'");
+  let lateCreated = 0, earlyCreated = 0, absentCreated = 0;
+
+  // 1) Sync any late / early-leave attendance records in the target month
+  const attRows = q.all('SELECT * FROM attendance WHERE substr(date, 1, 7) = ?', targetMonth);
+  const attIndex = new Set(attRows.map((a) => `${a.user_id}|${a.date}`));
+  for (const a of attRows) {
+    if (a.late_minutes > 0 && pol.lateRatePerHour > 0) {
+      const amt = calcMinutesDeduction(a.late_minutes, pol.lateRatePerHour);
+      const created = recordAutoAttendanceDeduction({
+        userId: a.user_id,
+        date: a.date,
+        kind: 'late',
+        amount: amt,
+        reason: `تأخير حضور تلقائي بتاريخ ${a.date} بمدة ${formatDurationAr(a.late_minutes)} عن موعد الدوام (${fmtClockAr(s.work_start)})`,
+        notify: false,
+      });
+      if (created) lateCreated++;
+    }
+    if (a.early_leave_minutes > 0 && pol.earlyRatePerHour > 0) {
+      const amt = calcMinutesDeduction(a.early_leave_minutes, pol.earlyRatePerHour);
+      const created = recordAutoAttendanceDeduction({
+        userId: a.user_id,
+        date: a.date,
+        kind: 'early',
+        amount: amt,
+        reason: `انصراف مبكر تلقائي بتاريخ ${a.date} قبل نهاية الدوام بمدة ${formatDurationAr(a.early_leave_minutes)}`,
+        notify: false,
+      });
+      if (created) earlyCreated++;
+    }
+  }
+
+  // 2) Detect full-day absences on completed working days (excluding weekends & days before employee joined)
+  if (pol.absenceDayAmount > 0 && targetMonth <= todayStr.slice(0, 7)) {
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dateStr = `${targetMonth}-${String(day).padStart(2, '0')}`;
+      if (dateStr > todayStr) break;
+      if (dateStr === todayStr && nowM < endMins) continue; // الدوام لم ينتهِ بعد اليوم
+      const dow = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
+      if (pol.weekendDays.includes(dow)) continue;
+      for (const emp of emps) {
+        const joinedDate = String(emp.created_at || '').slice(0, 10);
+        if (joinedDate && dateStr < joinedDate) continue;
+        if (!attIndex.has(`${emp.id}|${dateStr}`)) {
+          const created = recordAutoAttendanceDeduction({
+            userId: emp.id,
+            date: dateStr,
+            kind: 'absent',
+            amount: pol.absenceDayAmount,
+            reason: `غياب تلقائي بدون تسجيل حضور يوم العمل ${dateStr}`,
+            notify: true,
+          });
+          if (created) absentCreated++;
+        }
+      }
+    }
+  }
+
+  return { created: lateCreated + earlyCreated + absentCreated, late: lateCreated, early: earlyCreated, absent: absentCreated };
+}
+
 app.post('/api/attendance/check-in', auth, wrap((req, res) => {
   const s = getSettings();
   const loc = readLoc(req.body);
@@ -464,11 +587,29 @@ app.post('/api/attendance/check-in', auth, wrap((req, res) => {
   q.run(`INSERT INTO attendance(user_id, date, check_in_at, check_in_lat, check_in_lng, check_in_accuracy, check_in_distance, check_in_office, late_minutes)
          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, req.user.id, d, nowIso(), loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, L.distance, L.office, lateMinutes);
   logActivity(req.user.id, 'check_in', `${L.office ? `حضور — ${L.office}${L.distance ? ` (${L.distance} م)` : ''}` : 'حضور'}${lateMinutes > 0 ? ` · متأخر ${lateText}` : ' · في الموعد'}`);
+
+  let autoDeduction = null;
+  const pol = getAttendanceDeductionPolicy(s);
+  if (req.user.role === 'employee' && lateMinutes > 0 && pol.enabled && pol.lateRatePerHour > 0) {
+    const amt = calcMinutesDeduction(lateMinutes, pol.lateRatePerHour);
+    autoDeduction = recordAutoAttendanceDeduction({
+      userId: req.user.id,
+      date: d,
+      kind: 'late',
+      amount: amt,
+      reason: `تأخير حضور تلقائي بتاريخ ${d} بمدة ${lateText} عن موعد الدوام (${fmtClockAr(s.work_start)})`,
+      notify: true,
+    });
+  }
+
   res.json({
     attendance: q.get('SELECT * FROM attendance WHERE user_id = ? AND date = ?', req.user.id, d),
     late_minutes: lateMinutes,
     late_text: lateText,
-    notice: lateMinutes > 0 ? `لقد تأخرت مدة ${lateText} عن موعد بداية الدوام (${fmtClockAr(s.work_start)}).` : null,
+    auto_deduction: autoDeduction,
+    notice: lateMinutes > 0
+      ? `لقد تأخرت مدة ${lateText} عن موعد بداية الدوام (${fmtClockAr(s.work_start)})${autoDeduction ? ` — وتم تسجيل خصم تلقائي بمبلغ ${autoDeduction.amount} ريال.` : '.'}`
+      : null,
   });
 }));
 app.post('/api/attendance/check-out', auth, wrap((req, res) => {
@@ -493,11 +634,29 @@ app.post('/api/attendance/check-out', auth, wrap((req, res) => {
   q.run('UPDATE attendance SET check_out_at = ?, check_out_lat = ?, check_out_lng = ?, check_out_accuracy = ?, check_out_distance = ?, check_out_office = ?, early_leave_minutes = ? WHERE id = ?',
     nowIso(), loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null, L.distance, L.office, earlyMinutes, att.id);
   logActivity(req.user.id, 'check_out', earlyMinutes > 0 ? `انصراف مبكر — متبقي ${earlyText} على نهاية الدوام (خصم)` : 'انصراف');
+
+  let autoDeduction = null;
+  const pol = getAttendanceDeductionPolicy(s);
+  if (req.user.role === 'employee' && earlyMinutes > 0 && pol.enabled && pol.earlyRatePerHour > 0) {
+    const amt = calcMinutesDeduction(earlyMinutes, pol.earlyRatePerHour);
+    autoDeduction = recordAutoAttendanceDeduction({
+      userId: req.user.id,
+      date: d,
+      kind: 'early',
+      amount: amt,
+      reason: `انصراف مبكر تلقائي بتاريخ ${d} قبل نهاية الدوام بمدة ${earlyText}`,
+      notify: true,
+    });
+  }
+
   res.json({
     attendance: q.get('SELECT * FROM attendance WHERE id = ?', att.id),
     early_leave_minutes: earlyMinutes,
     early_leave_text: earlyText,
-    notice: earlyMinutes > 0 ? `تم تسجيل انصرافك قبل انتهاء الدوام بمدة ${earlyText} — سيتم خصم الساعات التي لم تداومها.` : null,
+    auto_deduction: autoDeduction,
+    notice: earlyMinutes > 0
+      ? `تم تسجيل انصرافك قبل انتهاء الدوام بمدة ${earlyText}${autoDeduction ? ` — وتم تسجيل خصم تلقائي بمبلغ ${autoDeduction.amount} ريال.` : ' — سيتم خصم الساعات التي لم تداومها.'}`
+      : null,
   });
 }));
 app.get('/api/attendance/mine', auth, (req, res) => {
@@ -2050,6 +2209,10 @@ app.put('/api/admin/settings', admin, wrap((req, res) => {
   if (b.allow_local_wifi_checkin !== undefined) patch.allow_local_wifi_checkin = !!b.allow_local_wifi_checkin;
   if (b.auto_approve_employees !== undefined) patch.auto_approve_employees = !!b.auto_approve_employees;
   if (b.require_contact_proof !== undefined) patch.require_contact_proof = !!b.require_contact_proof;
+  if (b.auto_attendance_deductions !== undefined) patch.auto_attendance_deductions = !!b.auto_attendance_deductions;
+  if (b.late_rate_per_hour !== undefined) patch.late_rate_per_hour = Math.max(0, Math.min(5000, Number(b.late_rate_per_hour) || 0));
+  if (b.early_leave_rate_per_hour !== undefined) patch.early_leave_rate_per_hour = Math.max(0, Math.min(5000, Number(b.early_leave_rate_per_hour) || 0));
+  if (b.absence_day_deduction !== undefined) patch.absence_day_deduction = Math.max(0, Math.min(5000, Number(b.absence_day_deduction) || 0));
   logActivity(req.user.id, 'settings', 'تحديث الإعدادات');
   res.json({ settings: saveSettings(patch) });
 }));
@@ -2258,6 +2421,8 @@ app.get('/api/me/deductions', auth, wrap((req, res) => {
 app.get('/api/admin/deductions', admin, wrap((req, res) => {
   const monthKey = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? String(req.query.month) : today().slice(0, 7);
   const showAll = req.query.all === '1';
+  const syncResult = syncAttendanceDeductions(monthKey);
+  const policy = getAttendanceDeductionPolicy(getSettings());
   const rows = showAll
     ? q.all(`
       SELECT d.*, u.full_name AS employee_name, cu.full_name AS author_name, a.title AS announcement_title
@@ -2303,7 +2468,13 @@ app.get('/api/admin/deductions', admin, wrap((req, res) => {
     count: rows.length,
     pendingCount: rows.filter((r) => r.status === 'pending').length,
   };
-  res.json({ monthKey, rows, byEmployee, totals });
+  res.json({ monthKey, rows, byEmployee, totals, policy, syncResult });
+}));
+
+app.post('/api/admin/deductions/sync-attendance', admin, wrap((req, res) => {
+  const monthKey = /^\d{4}-\d{2}$/.test(String(req.body?.month_key || '')) ? String(req.body.month_key) : today().slice(0, 7);
+  const result = syncAttendanceDeductions(monthKey);
+  res.json({ ok: true, monthKey, ...result });
 }));
 
 app.post('/api/admin/deductions', admin, wrap((req, res) => {
