@@ -1187,7 +1187,7 @@ export async function renderUsers(el) {
         <td>${attBadge}</td>
         <td class="num"><b>${ds.pending + ds.in_progress + ds.completed}</b></td>
         <td>${rep ? '<span class="badge ok">تم الرفع</span>' : '<span class="badge warn">بانتظار</span>'}</td>
-        <td><div class="row wrap" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}${u.role !== 'admin' ? `<a class="btn sm" href="#/admin/employee/${u.id}" data-open-emp="${u.id}">📂 صفحته وطلباته</a>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل وصلاحيات</button>${u.role !== 'admin' ? `<button type="button" class="iconbtn" data-du="${u.id}" title="حذف الموظف" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}</div></td>
+        <td><div class="row wrap" style="gap:4px">${u.approval_status !== 'approved' ? `<button type="button" class="btn ok sm" data-approve="${u.id}">✓ اعتماد</button>` : ''}${u.role !== 'admin' ? `<a class="btn sm" href="#/admin/emp/${u.id}" data-open-emp="${u.id}">📂 صفحته وطلباته</a>` : ''}<button type="button" class="btn outline sm" data-eu="${u.id}">تعديل وصلاحيات</button>${u.role !== 'admin' ? `<button type="button" class="iconbtn" data-du="${u.id}" title="حذف الموظف" style="color:var(--danger)">${icon('trash', 'sm')}</button>` : ''}</div></td>
       </tr>`;
     }).join('') : '<tr><td colspan="5" class="muted">لا توجد نتائج مطابقة</td></tr>';
 
@@ -1196,7 +1196,7 @@ export async function renderUsers(el) {
         if (e.target.closest('[data-eu],[data-du],[data-approve],[data-open-emp],a,button')) return;
         const uid = Number(tr.dataset.selU);
         if (tr.dataset.role !== 'admin') {
-          go(`#/admin/employee/${uid}`);
+          go(`#/admin/emp/${uid}`);
           return;
         }
         selectedUid = uid;
@@ -1867,7 +1867,8 @@ export async function renderEstablishments(el) {
             <div class="row wrap" style="gap:6px">
               ${ES_STAGES.map((s) => {
                 const on = activeStage === s.key;
-                return `<button type="button" class="btn sm" data-es-stage="${s.key}" style="background:${on ? s.fg : s.bg};color:${on ? '#fff' : s.fg};border:1.5px solid ${s.bd};font-weight:800;box-shadow:${on ? '0 0 0 2px rgba(15,23,42,.2)' : 'none'}">${s.emoji} ${s.label}</button>`;
+                const onBg = s.fg === '#ffffff' ? s.bg : s.fg;
+                return `<button type="button" class="btn sm" data-es-stage="${s.key}" style="background:${on ? onBg : s.bg};color:${on ? '#fff' : s.fg};border:1.5px solid ${s.bd};font-weight:800;box-shadow:${on ? '0 0 0 3px rgba(15,23,42,.35)' : 'none'}">${s.emoji} ${s.label}</button>`;
               }).join('')}
             </div>
             <div>

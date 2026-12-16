@@ -134,7 +134,8 @@ function adminFundingStageBarHtml(d) {
     <div class="row wrap" style="gap:6px">
       ${FUNDING_STAGES.map((s) => {
         const on = activeKey === s.key;
-        return `<button type="button" class="btn sm" data-set-stage="${s.key}" style="background:${on ? s.fg : s.bg};color:${on ? '#fff' : s.fg};border:1.5px solid ${s.bd};font-weight:800;box-shadow:${on ? '0 0 0 2px rgba(15,23,42,.2)' : 'none'}">${s.emoji} ${s.label}</button>`;
+        const onBg = s.fg === '#ffffff' ? s.bg : s.fg;
+        return `<button type="button" class="btn sm" data-set-stage="${s.key}" style="background:${on ? onBg : s.bg};color:${on ? '#fff' : s.fg};border:1.5px solid ${s.bd};font-weight:800;box-shadow:${on ? '0 0 0 3px rgba(15,23,42,.35)' : 'none'}">${s.emoji} ${s.label}</button>`;
       }).join('')}
     </div>
     <div class="form-grid two" style="gap:6px">
