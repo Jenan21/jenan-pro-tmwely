@@ -267,8 +267,18 @@ export async function renderOverview(el) {
               <div><b class="num" style="color:var(--ok)">${ds.completed}</b><span>مقدّمة</span></div>
               <div><b class="num" style="color:var(--aqua-700)">${ds.in_progress + ds.pending}</b><span>تحت التجهيز</span></div>
               <div><b class="num">${r.stats.touches}</b><span>تواصل</span></div>
-              <div><b class="num">${r.counts.client || 0}</b><span>عملاء</span></div>
+              <div><b class="num" style="color:#b45309">${Number(ds.total_commission || 0).toLocaleString('en-US')}</b><span>عمولاته (ر.س)</span></div>
             </div>
+            ${ds.stages ? `<div class="row wrap xs" style="gap:5px;margin-top:8px">
+              <span class="badge" style="background:#dbeafe;color:#1d4ed8;font-weight:700">🔵 تقديم: ${ds.stages.submitted || 0}</span>
+              <span class="badge" style="background:#fef3c7;color:#b45309;font-weight:700">🟡 نواقص: ${ds.stages.missing_docs || 0}</span>
+              <span class="badge" style="background:#dcfce7;color:#15803d;font-weight:700">🟢 موافقة: ${ds.stages.approved || 0}</span>
+              <span class="badge" style="background:#ccfbf1;color:#0f766e;font-weight:700">🏦 تمويل: ${(ds.stages.funded || 0) + (ds.stages.disbursed || 0)}</span>
+              <span class="badge" style="background:#d1fae5;color:#047857;font-weight:700">💸 تحويل: ${ds.stages.transferred || 0}</span>
+              <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700">🔴 مرفوض: ${ds.stages.rejected || 0}</span>
+              <span class="badge" style="background:#e2e8f0;color:#334155;font-weight:700">⚫ كنسل: ${ds.stages.cancelled || 0}</span>
+              ${ds.total_funded_amount ? `<span class="badge ok" style="font-weight:800">💵 إجمالي التمويل: ${Number(ds.total_funded_amount).toLocaleString('en-US')} ر.س</span>` : ''}
+            </div>` : ''}
           </div>`;
         }).join('')}
       </div>` : `<div class="card">${empty('users', 'لم تضف أي موظف بعد', 'انتقل إلى "الموظفون والتقارير" لإنشاء حسابات فريقك')}</div>`}
@@ -1711,11 +1721,14 @@ export async function renderEstablishments(el) {
                 received: { lbl: '🟣 تم الاستلام', bg: '#ede9fe', fg: '#6d28d9', bd: '#c4b5fd' },
                 missing_docs: { lbl: '🟡 نواقص', bg: '#fef3c7', fg: '#b45309', bd: '#fcd34d' },
                 approved: { lbl: '🟢 موافقة', bg: '#dcfce7', fg: '#15803d', bd: '#86efac' },
+                funded: { lbl: '🏦 تم التمويل', bg: '#0d9488', fg: '#ffffff', bd: '#0f766e' },
                 disbursed: { lbl: '💵 استلم التمويل $', bg: '#059669', fg: '#ffffff', bd: '#047857' },
+                transferred: { lbl: '💸 تم التحويل', bg: '#047857', fg: '#ffffff', bd: '#065f46' },
                 rejected: { lbl: '🔴 مرفوض', bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' },
+                cancelled: { lbl: '⚫ كنسل', bg: '#334155', fg: '#ffffff', bd: '#1e293b' },
               };
               const sm = ld?.funding_stage ? stMap[ld.funding_stage] : null;
-              const amtTxt = sm && ['approved', 'disbursed'].includes(ld.funding_stage) && ld.approved_amount ? ` · ${Number(ld.approved_amount).toLocaleString('en-US')} ر.س` : '';
+              const amtTxt = sm && ['approved', 'funded', 'disbursed', 'transferred'].includes(ld.funding_stage) && ld.approved_amount ? ` · ${Number(ld.approved_amount).toLocaleString('en-US')} ر.س` : '';
               const badgeHtml = sm
                 ? `<span class="badge" style="background:${sm.bg};color:${sm.fg};border:1px solid ${sm.bd};font-weight:800">${sm.lbl}${amtTxt}</span>`
                 : r.incomplete_reason
@@ -1740,9 +1753,13 @@ export async function renderEstablishments(el) {
       { key: 'received', label: 'تم الاستلام', emoji: '🟣', bg: '#ede9fe', fg: '#6d28d9', bd: '#c4b5fd' },
       { key: 'missing_docs', label: 'نواقص', emoji: '🟡', bg: '#fef3c7', fg: '#b45309', bd: '#fcd34d' },
       { key: 'approved', label: 'مكتمل / موافقة', emoji: '🟢', bg: '#dcfce7', fg: '#15803d', bd: '#86efac' },
+      { key: 'funded', label: 'تم التمويل', emoji: '🏦', bg: '#0d9488', fg: '#ffffff', bd: '#0f766e' },
       { key: 'disbursed', label: 'استلم التمويل $', emoji: '💵', bg: '#059669', fg: '#ffffff', bd: '#047857' },
+      { key: 'transferred', label: 'تم التحويل', emoji: '💸', bg: '#047857', fg: '#ffffff', bd: '#065f46' },
       { key: 'rejected', label: 'مرفوض', emoji: '🔴', bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' },
+      { key: 'cancelled', label: 'كنسل', emoji: '⚫', bg: '#334155', fg: '#ffffff', bd: '#1e293b' },
     ];
+    const ES_AMT_STAGES = ['approved', 'funded', 'disbursed', 'transferred'];
     const QUICK_DOCS = ['السجل التجاري', 'الهوية الوطنية', 'كشف حساب 12 شهر', 'الإقرارات الضريبية', 'شهادة الزكاة', 'شهادة التأمينات', 'عقد الإيجار', 'رخصة بلدي'];
 
     const paintDetail = () => {
@@ -1765,7 +1782,7 @@ export async function renderEstablishments(el) {
               <h3 style="margin-top:2px">${esc(r.name)}</h3>
             </div>
             ${activeStObj
-              ? `<span class="badge" style="background:${activeStObj.bg};color:${activeStObj.fg};border:1px solid ${activeStObj.bd};font-weight:800">${activeStObj.emoji} ${activeStObj.label}${['approved', 'disbursed'].includes(activeStage) && ld?.approved_amount ? ` · ${Number(ld.approved_amount).toLocaleString('en-US')} ر.س` : ''}</span>`
+              ? `<span class="badge" style="background:${activeStObj.bg};color:${activeStObj.fg};border:1px solid ${activeStObj.bd};font-weight:800">${activeStObj.emoji} ${activeStObj.label}${ES_AMT_STAGES.includes(activeStage) && ld?.approved_amount ? ` · ${Number(ld.approved_amount).toLocaleString('en-US')} ر.س` : ''}</span>`
               : r.incomplete_reason ? '<span class="badge warn">نواقص</span>' : '<span class="badge ok">مسجلة</span>'}
           </div>
           <div class="adm-pop-grid2">
@@ -1793,7 +1810,8 @@ export async function renderEstablishments(el) {
               </div>
             </div>
             <div class="stack" style="gap:6px">
-              <input class="input ltr" type="number" id="es-stage-amt" placeholder="مبلغ الموافقة/الصرف (ر.س) — عند الموافقة أو الصرف فقط" value="${esc(ld?.approved_amount ?? '')}">
+              <input class="input ltr" type="number" id="es-stage-amt" placeholder="مبلغ التمويل (ر.س) — عند الموافقة / التمويل / التحويل" value="${esc(ld?.approved_amount ?? '')}">
+              <input class="input ltr" type="number" id="es-stage-comm" placeholder="عمولة الموظف (ر.س) — اختياري" value="${esc(ld?.commission_amount ?? '')}">
               <input class="input" id="es-stage-note" placeholder="المستند المطلوب أو الملاحظة للموظف (تصل باسم «${esc(r.name)}» فوراً)" value="${esc(ld?.funding_stage_note || r.incomplete_reason || '')}">
               <button type="button" class="btn outline sm" id="es-note-only" style="justify-content:center">📝 إرسال الملاحظة للموظف فقط (بدون تغيير الحالة)</button>
             </div>
@@ -1869,6 +1887,7 @@ export async function renderEstablishments(el) {
           const stObj = ES_STAGES.find((x) => x.key === stage);
           const note = $('#es-stage-note', col)?.value.trim() || '';
           const amount = $('#es-stage-amt', col)?.value.trim() || '';
+          const commission = $('#es-stage-comm', col)?.value.trim() || '';
           if (stage === 'missing_docs' && !note) {
             toast('اختر المستند المطلوب أو اكتب النواقص أولاً ثم اضغط «🟡 نواقص»', 'err');
             $('#es-stage-note', col)?.focus();
@@ -1882,7 +1901,8 @@ export async function renderEstablishments(el) {
               method: 'POST',
               body: {
                 stage,
-                amount: ['approved', 'disbursed'].includes(stage) && amount ? Number(amount) : undefined,
+                amount: ES_AMT_STAGES.includes(stage) && amount ? Number(amount) : undefined,
+                commission: ES_AMT_STAGES.includes(stage) && commission ? Number(commission) : undefined,
                 note,
               },
             });

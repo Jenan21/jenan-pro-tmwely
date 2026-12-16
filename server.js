@@ -1253,6 +1253,37 @@ function computeMonthlyTargetStatus(userId, userCreatedAt, monthlyGoal = 3) {
   };
 }
 
+function computeEmployeeDealBreakdown(userId) {
+  const rows = q.all('SELECT status, details_json FROM deals WHERE assigned_to = ?', userId);
+  const stages = {
+    submitted: 0, received: 0, missing_docs: 0, approved: 0,
+    funded: 0, disbursed: 0, transferred: 0, rejected: 0, cancelled: 0,
+  };
+  let pending = 0, in_progress = 0, completed = 0, cancelled = 0;
+  let totalFundedAmount = 0, totalCommission = 0;
+  for (const r of rows) {
+    if (r.status === 'pending_accept') pending++;
+    else if (r.status === 'in_progress') in_progress++;
+    else if (r.status === 'completed') completed++;
+    else if (r.status === 'cancelled') cancelled++;
+    let det = {};
+    try { det = r.details_json ? JSON.parse(r.details_json) : {}; } catch { det = {}; }
+    const st = det.funding_stage || (r.status === 'cancelled' ? 'cancelled' : r.status === 'completed' ? 'submitted' : '');
+    if (st && Object.prototype.hasOwnProperty.call(stages, st)) stages[st]++;
+    if (['approved', 'funded', 'disbursed', 'transferred'].includes(st)) {
+      if (Number(det.approved_amount) > 0) totalFundedAmount += Number(det.approved_amount);
+      if (Number(det.commission_amount) > 0) totalCommission += Number(det.commission_amount);
+    }
+  }
+  return {
+    pending, in_progress, completed, cancelled,
+    total: pending + in_progress + completed,
+    stages,
+    total_funded_amount: Math.round(totalFundedAmount),
+    total_commission: Math.round(totalCommission),
+  };
+}
+
 // ---------- المرشد ----------
 app.get('/api/assistant', auth, wrap((req, res) => {
   const s = getSettings();
@@ -1265,6 +1296,7 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   const evaluation = A.computeEvaluation(req.user.id, d, s);
   const briefing = A.computeRobotBriefing(req.user.id, req.user.full_name, s);
   const monthlyTarget = computeMonthlyTargetStatus(req.user.id, req.user.created_at, 3);
+  const dealBreakdown = computeEmployeeDealBreakdown(req.user.id);
   const tasks = q.all('SELECT t.*, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.user_id = ? AND t.date = ? ORDER BY t.done, t.id', req.user.id, d);
   const pipeline = q.all("SELECT status, COUNT(*) n FROM contacts WHERE owner_id = ? AND type = 'client' AND archived = 0 GROUP BY status", req.user.id);
   const counts = q.all('SELECT type, COUNT(*) n FROM contacts WHERE owner_id = ? AND archived = 0 GROUP BY type', req.user.id);
@@ -1273,7 +1305,7 @@ app.get('/api/assistant', auth, wrap((req, res) => {
   const idea = A.ideaOfDay(req.user.id, 0);
   const idea2 = A.ideaOfDay(req.user.id, 1);
   res.json({
-    alerts, stats, evaluation, briefing, monthlyTarget, tasks, pipeline, counts, week,
+    alerts, stats, evaluation, briefing, monthlyTarget, dealBreakdown, tasks, pipeline, counts, week,
     tip: A.tipOfDay(req.user.id), tip2: A.tipOfDay(req.user.id, 11), idea, idea2,
     adTemplates: A.AD_TEMPLATES,
     coachTopics: A.COACH_QA.map(({ id, title }) => ({ id, title })),
@@ -1673,6 +1705,7 @@ app.get('/api/admin/establishments', requirePerm('manage_establishments'), wrap(
         funding_stage: det.funding_stage || '',
         funding_stage_note: det.funding_stage_note || '',
         approved_amount: det.approved_amount || null,
+        commission_amount: det.commission_amount || null,
         admin_missing_docs: det.admin_missing_docs || null,
         admin_notes: deal.admin_notes || '',
       };
@@ -1744,13 +1777,7 @@ app.get('/api/admin/overview', admin, wrap((req, res) => {
     const stats = A.dayStats(u.id, d, s);
     const { alerts } = A.computeAlerts(u.id, s);
     const counts = Object.fromEntries(q.all('SELECT type, COUNT(*) n FROM contacts WHERE owner_id = ? AND archived = 0 GROUP BY type', u.id).map((r) => [r.type, r.n]));
-    const dCounts = Object.fromEntries(q.all("SELECT status, COUNT(*) n FROM deals WHERE assigned_to = ? AND status != 'cancelled' GROUP BY status", u.id).map((r) => [r.status, r.n]));
-    const dealStats = {
-      pending: dCounts.pending_accept || 0,
-      in_progress: dCounts.in_progress || 0,
-      completed: dCounts.completed || 0,
-      total: (dCounts.pending_accept || 0) + (dCounts.in_progress || 0) + (dCounts.completed || 0),
-    };
+    const dealStats = computeEmployeeDealBreakdown(u.id);
     const lastAct = q.get('SELECT MAX(created_at) AS last_at, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today_n FROM activity WHERE user_id = ?', todayStartIso, u.id);
     const candidates = [u.last_login_at, lastAct?.last_at, att?.check_in_at].filter(Boolean).sort();
     const lastActiveAt = candidates.length ? candidates[candidates.length - 1] : null;
@@ -3113,9 +3140,13 @@ const FUNDING_STAGE_META = {
   received: { label: 'تم الاستلام', emoji: '🟣' },
   missing_docs: { label: 'نواقص', emoji: '🟡' },
   approved: { label: 'مكتمل / موافقة', emoji: '🟢' },
-  disbursed: { label: 'استلم التمويل', emoji: '💵' },
+  funded: { label: 'تم التمويل', emoji: '🏦' },
+  disbursed: { label: 'استلم التمويل $', emoji: '💵' },
+  transferred: { label: 'تم التحويل', emoji: '💸' },
   rejected: { label: 'مرفوض', emoji: '🔴' },
+  cancelled: { label: 'كنسل', emoji: '⚫' },
 };
+const AMOUNT_STAGES = ['approved', 'funded', 'disbursed', 'transferred'];
 
 app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap((req, res) => {
   const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
@@ -3155,6 +3186,7 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
     delete details.funding_stage_updated_at;
     delete details.funding_stage_updated_by;
     delete details.approved_amount;
+    delete details.commission_amount;
     delete details.admin_missing_docs;
     q.run("UPDATE deals SET status = 'in_progress', completed_at = NULL, details_json = ? WHERE id = ?", JSON.stringify(details), d.id);
     q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
@@ -3168,15 +3200,19 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
 
   const rawAmt = req.body?.amount;
   const amount = rawAmt !== undefined && rawAmt !== null && String(rawAmt).trim() !== '' ? Number(rawAmt) : null;
+  const rawComm = req.body?.commission;
+  const commission = rawComm !== undefined && rawComm !== null && String(rawComm).trim() !== '' ? Number(rawComm) : null;
 
   details.funding_stage = stage;
   details.funding_stage_updated_at = at;
   details.funding_stage_updated_by = req.user.full_name;
   details.funding_stage_note = note || '';
-  if (['approved', 'disbursed'].includes(stage) && amount !== null && Number.isFinite(amount) && amount > 0) {
-    details.approved_amount = amount;
-  } else if (!['approved', 'disbursed'].includes(stage)) {
+  if (AMOUNT_STAGES.includes(stage)) {
+    if (amount !== null && Number.isFinite(amount) && amount > 0) details.approved_amount = amount;
+    if (commission !== null && Number.isFinite(commission) && commission >= 0) details.commission_amount = commission;
+  } else {
     delete details.approved_amount;
+    delete details.commission_amount;
   }
 
   // عند التغيير من «نواقص» لأي حالة أخرى تختفي «نواقص» تماماً وتظهر الحالة الجديدة
@@ -3191,8 +3227,11 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
     delete details.admin_missing_docs;
   }
 
-  const nextDealStatus = stage === 'missing_docs' && d.status === 'completed' ? 'in_progress'
-    : (['submitted', 'received', 'approved', 'disbursed'].includes(stage) ? 'completed' : d.status);
+  const nextDealStatus = stage === 'cancelled'
+    ? 'cancelled'
+    : stage === 'missing_docs' && d.status === 'completed'
+      ? 'in_progress'
+      : (['submitted', 'received', ...AMOUNT_STAGES].includes(stage) ? 'completed' : d.status);
 
   q.run(
     'UPDATE deals SET status = ?, completed_at = CASE WHEN ? = \'completed\' AND completed_at IS NULL THEN ? ELSE completed_at END, details_json = ?, admin_notes = CASE WHEN ? != \'\' THEN ? ELSE admin_notes END WHERE id = ?',
@@ -3200,26 +3239,27 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
   );
 
   if (d.contact_id) {
-    if (stage === 'disbursed') {
+    if (['funded', 'disbursed', 'transferred'].includes(stage)) {
       q.run("UPDATE contacts SET status = 'funded', funded_at = COALESCE(funded_at, ?), updated_at = ? WHERE id = ?", at, at, d.contact_id);
     } else if (stage === 'approved') {
       q.run("UPDATE contacts SET status = 'approved', updated_at = ? WHERE id = ?", at, d.contact_id);
-    } else if (stage === 'rejected') {
+    } else if (stage === 'rejected' || stage === 'cancelled') {
       q.run("UPDATE contacts SET status = 'rejected', updated_at = ? WHERE id = ?", at, d.contact_id);
     }
   }
 
-  const amtTxt = ['approved', 'disbursed'].includes(stage) && details.approved_amount ? ` · مبلغ التمويل: ${Number(details.approved_amount).toLocaleString('en-US')} ر.س` : '';
+  const amtTxt = AMOUNT_STAGES.includes(stage) && details.approved_amount ? ` · مبلغ التمويل: ${Number(details.approved_amount).toLocaleString('en-US')} ر.س` : '';
+  const commTxt = AMOUNT_STAGES.includes(stage) && details.commission_amount ? ` · العمولة: ${Number(details.commission_amount).toLocaleString('en-US')} ر.س` : '';
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    d.id, req.user.id, `stage_${stage}`, `تحديث حالة الطلب: ${meta.emoji} ${meta.label}${amtTxt}${note ? ` — ${note}` : ''}`);
-  logActivity(req.user.id, 'deal_stage', `تحديث حالة #TRX-${d.id} إلى ${meta.label}${amtTxt}`);
+    d.id, req.user.id, `stage_${stage}`, `تحديث حالة الطلب: ${meta.emoji} ${meta.label}${amtTxt}${commTxt}${note ? ` — ${note}` : ''}`);
+  logActivity(req.user.id, 'deal_stage', `تحديث حالة #TRX-${d.id} إلى ${meta.label}${amtTxt}${commTxt}`);
 
   if (d.assigned_to) {
     Deals.notifyEmployee(
       d.assigned_to,
       `${meta.emoji} تحديث وتعليمات طلب «${dealName}» (#TRX-${d.id}): ${meta.label}`,
-      `📌 اسم الطلب: «${dealName}» (#TRX-${d.id})\nتم تحديث حالة الطلب إلى «${meta.label}»${amtTxt}.${note ? `\n📣 تعليمات الإدارة حول طلب «${dealName}»: ${note}` : ''}`,
-      stage === 'missing_docs' || stage === 'disbursed' ? 'urgent' : 'normal',
+      `📌 اسم الطلب: «${dealName}» (#TRX-${d.id})\nتم تحديث حالة الطلب إلى «${meta.label}»${amtTxt}${commTxt}.${note ? `\n📣 تعليمات الإدارة حول طلب «${dealName}»: ${note}` : ''}`,
+      ['missing_docs', 'funded', 'disbursed', 'transferred'].includes(stage) ? 'urgent' : 'normal',
       pushAnnouncement,
       req.user.id,
     );

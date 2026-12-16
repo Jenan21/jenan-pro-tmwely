@@ -72,6 +72,34 @@ export async function renderHome(el) {
       </div>
     </section>
 
+    ${d.dealBreakdown ? (() => {
+      const db = d.dealBreakdown;
+      const st = db.stages || {};
+      const pills = [
+        ['🔵 تم التقديم', st.submitted || 0, '#dbeafe', '#1d4ed8'],
+        ['🟣 تم الاستلام', st.received || 0, '#ede9fe', '#6d28d9'],
+        ['🟡 نواقص', st.missing_docs || 0, '#fef3c7', '#b45309'],
+        ['🟢 موافقة', st.approved || 0, '#dcfce7', '#15803d'],
+        ['🏦 تم التمويل', st.funded || 0, '#ccfbf1', '#0f766e'],
+        ['💵 استلم التمويل', st.disbursed || 0, '#d1fae5', '#047857'],
+        ['💸 تم التحويل', st.transferred || 0, '#dcfce7', '#166534'],
+        ['🔴 مرفوض', st.rejected || 0, '#fee2e2', '#b91c1c'],
+        ['⚫ كنسل', st.cancelled || 0, '#e2e8f0', '#334155'],
+      ];
+      return `<section class="card stack" style="gap:10px;border:1.5px solid rgba(14,165,233,.28)">
+        <div class="spread wrap" style="gap:8px">
+          <h3 style="margin:0;color:var(--navy-900)">📊 ملخص طلباتي وحالاتها وعمولاتي</h3>
+          <div class="row wrap" style="gap:8px">
+            <span class="badge ok" style="font-size:.82rem;font-weight:800">🏦 إجمالي التمويل: ${Number(db.total_funded_amount || 0).toLocaleString('en-US')} ر.س</span>
+            <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:.82rem;font-weight:800">💰 عمولاتي: ${Number(db.total_commission || 0).toLocaleString('en-US')} ر.س</span>
+          </div>
+        </div>
+        <div class="row wrap" style="gap:7px">
+          ${pills.map(([lbl, cnt, bg, fg]) => `<a href="#/deals" class="badge" style="background:${bg};color:${fg};font-weight:800;padding:6px 10px;font-size:.8rem;text-decoration:none">${lbl}: <b class="num">${cnt}</b></a>`).join('')}
+        </div>
+      </section>`;
+    })() : ''}
+
     ${br ? `<section class="robot-card">
       <div class="robot-head">
         <div class="robot-avatar">${ROBOT_SVG}</div>

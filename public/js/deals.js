@@ -98,9 +98,13 @@ const FUNDING_STAGES = [
   { key: 'received', label: 'تم الاستلام', emoji: '🟣', bg: '#ede9fe', fg: '#6d28d9', bd: '#c4b5fd' },
   { key: 'missing_docs', label: 'نواقص', emoji: '🟡', bg: '#fef3c7', fg: '#b45309', bd: '#fcd34d' },
   { key: 'approved', label: 'مكتمل / موافقة', emoji: '🟢', bg: '#dcfce7', fg: '#15803d', bd: '#86efac' },
+  { key: 'funded', label: 'تم التمويل', emoji: '🏦', bg: '#0d9488', fg: '#ffffff', bd: '#0f766e' },
   { key: 'disbursed', label: 'استلم التمويل $', emoji: '💵', bg: '#059669', fg: '#ffffff', bd: '#047857' },
+  { key: 'transferred', label: 'تم التحويل', emoji: '💸', bg: '#047857', fg: '#ffffff', bd: '#065f46' },
   { key: 'rejected', label: 'مرفوض', emoji: '🔴', bg: '#fee2e2', fg: '#b91c1c', bd: '#fca5a5' },
+  { key: 'cancelled', label: 'كنسل', emoji: '⚫', bg: '#334155', fg: '#ffffff', bd: '#1e293b' },
 ];
+const AMOUNT_STAGE_KEYS = ['approved', 'funded', 'disbursed', 'transferred'];
 
 function getFundingStage(d) {
   const key = d?.details?.funding_stage;
@@ -110,7 +114,7 @@ function getFundingStage(d) {
 function fundingStageBadgeHtml(d) {
   const fs = getFundingStage(d);
   if (!fs) return '';
-  const showAmt = ['approved', 'disbursed'].includes(fs.key) && d?.details?.approved_amount;
+  const showAmt = AMOUNT_STAGE_KEYS.includes(fs.key) && d?.details?.approved_amount;
   const amt = showAmt ? ` · ${money(d.details.approved_amount)}` : '';
   return `<span class="badge" style="background:${fs.bg};color:${fs.fg};border:1px solid ${fs.bd};font-weight:800">${fs.emoji} ${fs.label}${amt}</span>`;
 }
@@ -118,6 +122,7 @@ function fundingStageBadgeHtml(d) {
 function adminFundingStageBarHtml(d) {
   const activeKey = d?.details?.funding_stage || '';
   const curAmt = d?.details?.approved_amount ?? '';
+  const curComm = d?.details?.commission_amount ?? '';
   return `<div class="card flat stack" style="gap:8px;background:#f8fafc;border:1.5px solid #cbd5e1;padding:10px" data-stage-bar="${d.id}">
     <div class="spread wrap" style="gap:6px">
       <strong class="small" style="color:var(--navy-900)">🎯 تحديث حالة الطلب للموظف بضغطة زر</strong>
@@ -133,7 +138,8 @@ function adminFundingStageBarHtml(d) {
       }).join('')}
     </div>
     <div class="form-grid two" style="gap:6px">
-      <input class="input ltr" type="number" data-stage-amount placeholder="مبلغ الموافقة/الصرف (ر.س) — يُحفظ عند الموافقة أو الصرف فقط" value="${esc(curAmt)}">
+      <input class="input ltr" type="number" data-stage-amount placeholder="مبلغ التمويل (ر.س) — عند الموافقة / التمويل / التحويل" value="${esc(curAmt)}">
+      <input class="input ltr" type="number" data-stage-commission placeholder="عمولة الموظف (ر.س) — اختياري" value="${esc(curComm)}">
       <input class="input" data-stage-note placeholder="ملاحظة سريعة / النواقص (تظهر للموظف فوراً)" value="${esc(d?.details?.funding_stage_note || '')}">
     </div>
     <button type="button" class="btn outline sm" data-send-note-only style="justify-content:center">📝 إرسال الملاحظة للموظف فقط (بدون تغيير حالة الطلب)</button>
@@ -194,6 +200,7 @@ function bindAdminFundingStageBar(rootEl, deal, onUpdated) {
       const stage = btn.dataset.setStage;
       const stObj = FUNDING_STAGES.find((x) => x.key === stage);
       const amount = bar.querySelector('[data-stage-amount]')?.value?.trim() || '';
+      const commission = bar.querySelector('[data-stage-commission]')?.value?.trim() || '';
       const note = bar.querySelector('[data-stage-note]')?.value?.trim() || '';
       if (stage === 'missing_docs' && !note) {
         toast('اكتب النواقص في خانة الملاحظة السريعة ثم اضغط «نواقص»', 'err');
@@ -207,7 +214,8 @@ function bindAdminFundingStageBar(rootEl, deal, onUpdated) {
           method: 'POST',
           body: {
             stage,
-            amount: ['approved', 'disbursed'].includes(stage) && amount ? Number(amount) : undefined,
+            amount: AMOUNT_STAGE_KEYS.includes(stage) && amount ? Number(amount) : undefined,
+            commission: AMOUNT_STAGE_KEYS.includes(stage) && commission ? Number(commission) : undefined,
             note,
           },
         });
@@ -224,10 +232,10 @@ function bindAdminFundingStageBar(rootEl, deal, onUpdated) {
 function statusInfo(d) {
   const fs = getFundingStage(d);
   if (fs) {
-    const showAmt = ['approved', 'disbursed'].includes(fs.key) && d?.details?.approved_amount;
+    const showAmt = AMOUNT_STAGE_KEYS.includes(fs.key) && d?.details?.approved_amount;
     const amt = showAmt ? ` · ${money(d.details.approved_amount)}` : '';
     return {
-      cls: fs.key === 'rejected' ? 'danger' : fs.key === 'missing_docs' ? 'warn' : (fs.key === 'approved' || fs.key === 'disbursed') ? 'ok' : 'aqua',
+      cls: (fs.key === 'rejected' || fs.key === 'cancelled') ? 'danger' : fs.key === 'missing_docs' ? 'warn' : AMOUNT_STAGE_KEYS.includes(fs.key) ? 'ok' : 'aqua',
       text: `${fs.emoji} ${fs.label}${amt}`,
       style: `background:${fs.bg};color:${fs.fg};border:1px solid ${fs.bd};font-weight:800`,
     };
