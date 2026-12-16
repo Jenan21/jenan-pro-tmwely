@@ -1805,3 +1805,105 @@ export function renderGuestUploadPortal(rootEl, token) {
 
   paintPinGate();
 }
+
+// ===== نافذة فتح جلسة رفع سريعة للوسيط / العميل (لأي موظف أو للأدمن) =====
+export async function openQuickGuestSessionModal({ deals = null, onCreated = null } = {}) {
+  let activeDeals = Array.isArray(deals) ? deals : [];
+  if (!deals) {
+    try {
+      const r = await api(state.me?.role === 'admin' ? '/admin/deals' : '/deals');
+      activeDeals = (r.rows || []).filter((x) => x.status === 'in_progress' || x.status === 'pending_accept');
+    } catch { activeDeals = []; }
+  }
+  const close = sheet({
+    title: '🔐 فتح جلسة رفع مؤقتة للوسيط / العميل',
+    wide: true,
+    body: `<div class="stack" style="gap:12px" id="qgs-box">
+      <div class="banner info" style="line-height:1.7">
+        <span>🛡️ <b>جلسة آمنة معزولة (Zero-Trust):</b> يفتح الوسيط أو العميل الرابط ويدخل <b>كود الدخول (6 أرقام)</b> لرفع المستندات فقط بدون رؤية النظام. وتبقى الجلسة مفتوحة حتى تراجع المستندات وتضغطها <b>ZIP</b> وترسلها للإدارة — عندها <b>تنتهي وتُحرق وتختفي تلقائياً</b>، ويصل إشعار فوري للإدارة بكل جلسة تُفتح.</span>
+      </div>
+
+      ${activeDeals.length ? `<div class="field">
+        <label>اختر معاملة حالية (أو اتركه «معاملة جديدة سريعة»)</label>
+        <select class="input" id="qgs-deal">
+          <option value="">+ إنشاء معاملة جديدة سريعة تلقائياً</option>
+          ${activeDeals.map((d) => `<option value="${d.id}">#TRX-${d.id} · ${esc(d.company || d.client_name || d.phone)}${d.assigned_name ? ` (${esc(d.assigned_name)})` : ''}</option>`).join('')}
+        </select>
+      </div>` : ''}
+
+      <div id="qgs-new-fields" class="stack" style="gap:10px">
+        <div class="form-grid two">
+          <div class="field"><label>اسم المنشأة / المؤسسة *</label><input class="input" id="qgs-company" placeholder="مثلاً: مؤسسة النجاح للتجارة"></div>
+          <div class="field"><label>رقم جوال العميل أو الوسيط</label><input class="input ltr" id="qgs-phone" placeholder="05xxxxxxxx"></div>
+        </div>
+        <div class="field">
+          <label>قائمة المستندات المطلوبة في الجلسة</label>
+          <select class="input" id="qgs-preset">
+            <option value="general">التمويل العام (المستندات الأساسية الشاملة)</option>
+            <option value="rajhi_pos">تمويل نقاط البيع (POS — الراجحي / إمكان)</option>
+            <option value="rajhi_tax">تمويل الإقرارات الضريبية (آخر سنتين ربع سنوي + السداد)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>اسم الوسيط أو العميل الذي سيستلم الرابط (اختياري)</label>
+        <input class="input" id="qgs-guest" placeholder="مثلاً: الوسيط أبو فهد / العميل خالد">
+      </div>
+
+      <button type="button" class="btn ok lg block" id="qgs-gen">🔐 توليد رابط الدخول وكود 6 أرقام الآن</button>
+      <div id="qgs-result"></div>
+    </div>`,
+    onMount: (sEl) => {
+      const dealSel = $('#qgs-deal', sEl);
+      const newFields = $('#qgs-new-fields', sEl);
+      if (dealSel && newFields) {
+        dealSel.onchange = () => { newFields.style.display = dealSel.value ? 'none' : ''; };
+      }
+      $('#qgs-gen', sEl).onclick = async () => {
+        const dealId = dealSel?.value ? Number(dealSel.value) : null;
+        const company = $('#qgs-company', sEl)?.value.trim() || '';
+        const phone = $('#qgs-phone', sEl)?.value.trim() || '';
+        const guestName = $('#qgs-guest', sEl)?.value.trim() || '';
+        const preset = $('#qgs-preset', sEl)?.value || 'general';
+        if (!dealId && !company && !guestName) {
+          return toast('أدخل اسم المنشأة أو اختر معاملة حالية', 'err');
+        }
+        const btn = $('#qgs-gen', sEl);
+        btn.disabled = true;
+        try {
+          const res = await api('/guest-sessions/quick-open', {
+            method: 'POST',
+            body: { deal_id: dealId, company, client_name: guestName || company, phone, guest_name: guestName, doc_preset: preset },
+          });
+          const fullUrl = `${window.location.origin}${res.url_path}`;
+          const waMsg = `السلام عليكم${guestName ? ` أستاذ ${guestName}` : ''} 👋\nتم فتح جلسة رفع مستندات آمنة ومؤقتة لملف (${res.company || 'التمويل'}) عبر منصة «تمويلي — جنان برو»:\n\n🔗 رابط البوابة:\n${fullUrl}\n\n🔑 كود الدخول (6 أرقام):\n${res.pin}\n\n📌 ملاحظة: البوابة مخصصة لرفع المستندات فقط وتنتهي وتُغلق تلقائياً فور مراجعة الملفات ورفعها للإدارة.`;
+          const waHref = phone && phone !== '—' ? waLink(phone, waMsg) : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+          $('#qgs-result', sEl).innerHTML = `
+            <div class="card flat stack" style="gap:10px;background:#f0fdf4;border:2px solid #22c55e;margin-top:6px">
+              <div style="text-align:center">
+                <div class="xs muted">🔑 كود الدخول المؤقت للوسيط / العميل (6 أرقام)</div>
+                <div class="num" style="font-size:2.1rem;font-weight:900;letter-spacing:7px;color:#0f344d;margin:4px 0">${esc(res.pin)}</div>
+                <div class="xs" style="color:#166534;font-weight:700">معاملة #TRX-${res.deal_id} · تم إشعار الإدارة تلقائياً ✓</div>
+              </div>
+              <div class="xs ltr" style="background:#fff;padding:9px 10px;border-radius:10px;border:1px solid #bbf7d0;word-break:break-all;font-weight:600">${esc(fullUrl)}</div>
+              <div class="row wrap" style="gap:6px">
+                <button type="button" class="btn ok sm grow" id="qgs-copy">📋 نسخ الرسالة والرابط والكود</button>
+                <a class="btn chrome sm grow" target="_blank" rel="noopener" href="${waHref}">💬 إرسال عبر واتساب</a>
+                <button type="button" class="btn outline sm" id="qgs-open-deal">📂 فتح المعاملة</button>
+              </div>
+            </div>`;
+          $('#qgs-copy', sEl).onclick = () => copyText(waMsg, 'تم نسخ الرابط وكود الدخول الجاهز للإرسال ✓');
+          $('#qgs-open-deal', sEl).onclick = () => { close(); go(`#/deal/${res.deal_id}`); };
+          toast('✅ تم فتح الجلسة وتوليد كود الدخول وإشعار الإدارة');
+          if (typeof onCreated === 'function') onCreated(res);
+        } catch (err) {
+          fail(err);
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    },
+  });
+}
+
