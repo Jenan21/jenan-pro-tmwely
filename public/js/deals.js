@@ -836,27 +836,27 @@ export async function renderDealDetail(el, id) {
         <div>
           <span class="badge ${st.cls}" style="margin-bottom:6px">${st.text}</span>
           <h1>${esc(d.company || d.client_name || d.phone)}</h1>
-          <p class="small" style="color:var(--silver-200);margin-top:4px">
+          <p class="small" style="color:var(--muted);margin-top:4px;font-weight:500">
             ${[d.client_name, d.phone, d.city, isAdmin ? `الموظف الحالي: ${d.assigned_name}` : null].filter(Boolean).map(esc).join(' · ')}
           </p>
         </div>
-        ${d.status === 'in_progress' ? `<div style="text-align:center;background:rgba(255,255,255,.1);padding:10px 14px;border-radius:14px">
-          <div class="num" style="font-size:1.6rem;font-weight:700;color:${st.cls === 'danger' ? '#ff9aa5' : 'var(--aqua-300)'}">${d.days_left}</div>
-          <div class="xs" style="color:var(--silver-200)">أيام متبقية</div>
+        ${d.status === 'in_progress' ? `<div style="text-align:center;background:rgba(14,165,233,.1);border:1px solid rgba(14,165,233,.22);padding:10px 14px;border-radius:14px">
+          <div class="num" style="font-size:1.6rem;font-weight:700;color:${st.cls === 'danger' ? 'var(--danger)' : 'var(--aqua-700)'}">${d.days_left}</div>
+          <div class="xs" style="color:var(--muted);font-weight:600">أيام متبقية</div>
         </div>` : ''}
       </div>
       <div class="kpis" style="margin-top:12px">
-        <div class="kpi"><div class="l">تاريخ الإسناد</div><div class="xs" style="color:#fff;margin-top:4px">${fmtDT(d.assigned_at || d.created_at)}</div></div>
-        <div class="kpi"><div class="l">تاريخ الاستلام</div><div class="xs" style="color:${d.accepted_at ? 'var(--aqua-300)' : 'var(--silver-300)'};margin-top:4px">${d.accepted_at ? fmtDT(d.accepted_at) : 'لم يُستلم بعد'}</div></div>
-        <div class="kpi"><div class="l">تاريخ تقديم الطلب</div><div class="xs" style="color:${d.completed_at ? '#86efac' : 'var(--silver-300)'};margin-top:4px">${d.completed_at ? fmtDT(d.completed_at) : (d.status === 'in_progress' ? 'تحت التجهيز' : '—')}</div></div>
-        <div class="kpi"><div class="l">الموعد النهائي للمهلة</div><div class="xs" style="color:#fff;margin-top:4px">${d.deadline_at ? fmtDate(d.deadline_at) : '—'}</div></div>
+        <div class="kpi"><div class="l">تاريخ الإسناد</div><div class="xs" style="color:var(--ink);font-weight:600;margin-top:4px">${fmtDT(d.assigned_at || d.created_at)}</div></div>
+        <div class="kpi"><div class="l">تاريخ الاستلام</div><div class="xs" style="color:${d.accepted_at ? 'var(--aqua-700)' : 'var(--muted)'};font-weight:600;margin-top:4px">${d.accepted_at ? fmtDT(d.accepted_at) : 'لم يُستلم بعد'}</div></div>
+        <div class="kpi"><div class="l">تاريخ تقديم الطلب</div><div class="xs" style="color:${d.completed_at ? 'var(--ok)' : 'var(--muted)'};font-weight:600;margin-top:4px">${d.completed_at ? fmtDT(d.completed_at) : (d.status === 'in_progress' ? 'تحت التجهيز' : '—')}</div></div>
+        <div class="kpi"><div class="l">الموعد النهائي للمهلة</div><div class="xs" style="color:var(--ink);font-weight:600;margin-top:4px">${d.deadline_at ? fmtDate(d.deadline_at) : '—'}</div></div>
       </div>
-      ${d.admin_notes ? `<p class="small" style="margin-top:10px;background:rgba(255,255,255,.08);padding:10px 12px;border-radius:12px"><b>ملاحظة المدير:</b> ${esc(d.admin_notes)}</p>` : ''}
+      ${d.admin_notes ? `<p class="small" style="margin-top:10px;background:rgba(14,165,233,.08);color:var(--ink);padding:10px 12px;border-radius:12px"><b>ملاحظة المدير:</b> ${esc(d.admin_notes)}</p>` : ''}
       <div class="row wrap" style="margin-top:14px">
         ${d.phone && d.phone !== '—' ? `<a class="btn chrome sm" href="${telLink(d.phone)}">${icon('phone', 'sm')} اتصال</a>` : ''}
         ${d.phone && d.phone !== '—' ? `<a class="btn ok sm" target="_blank" rel="noopener" href="${waLink(d.phone)}">${icon('wa', 'sm')} واتساب</a>` : ''}
         ${d.phone && d.phone !== '—' ? `<button type="button" class="btn chrome sm" id="dd-smart-wa">${icon('spark', 'sm')} رسائل واتساب جاهزة</button>` : ''}
-        ${d.contact_id ? `<a class="btn sm" href="#/recommend/${d.contact_id}" style="background:rgba(255,255,255,.15);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة</a>` : ''}
+        ${d.contact_id ? `<a class="btn outline sm" href="#/recommend/${d.contact_id}">${icon('compass', 'sm')} ترشيح جهة</a>` : ''}
         ${!isAdmin && d.status === 'pending_accept' ? `<button class="btn ok sm" id="dd-accept">${icon('check', 'sm')} تم الاستلام (ابدأ العد 10 أيام)</button>` : ''}
         ${d.status === 'in_progress' ? `<button class="btn ok sm" id="dd-complete">${icon('shield', 'sm')} مراجعة ورفع الطلب (المراجع الذكي)</button>` : ''}
         ${d.status === 'completed' && d.details?.pre_submit_audit?.passed ? `<span class="badge ok">${icon('shield', 'sm')} تمت مراجعة المراجع الذكي قبل الرفع</span>` : ''}
@@ -1341,7 +1341,7 @@ export async function renderDealDetail(el, id) {
     if (rd.missingCore.length > 0) {
       const proceed = await confirmBox(
         `تنبيه: متبقي مستندات أساسية لم تُرفع بعد (${rd.missingCore.join('، ')}) — نسبة الأساسيات ${rd.corePct}%. هل تريد الرفع رغم ذلك أم استكمالها أولاً؟`,
-        'مستندات أساسية ناقصة',
+        'متابعة الرفع رغم النقص',
       );
       if (!proceed) return;
     }
