@@ -218,6 +218,13 @@ export async function renderOverview(el) {
             <p>نصائح لرفع الإنتاجية + قوالب جاهزة</p>
           </div>
         </button>
+        <a class="adm-tool-card" href="#/pdf-tools" style="text-decoration:none;color:inherit">
+          <div class="adm-tool-ic op-pdf">${icon('download')}</div>
+          <div>
+            <h3>🧰 أدوات PDF وضغط الملفات (صور ← PDF · دمج · ZIP)</h3>
+            <p>تحويل الصور إلى PDF، دمج عدة ملفات PDF، ضغط الملفات الثقيلة، وتجهيز ZIP</p>
+          </div>
+        </a>
         <button type="button" class="adm-tool-card" data-pop="doc-templates">
           <div class="adm-tool-ic op-spark">${icon('shield')}</div>
           <div>

@@ -961,6 +961,7 @@ export async function renderDealDetail(el, id) {
         <h2>${icon('check')} مركز أيقونات المستندات والفحص الذكي</h2>
         <div class="row wrap" style="gap:6px">
           <button type="button" class="btn outline sm" id="dd-add-custom-doc">➕ إضافة أيقونة مستند</button>
+          <a class="btn outline sm" href="#/pdf-tools" title="تحويل صور إلى PDF أو دمج ملفات PDF أو ضغطها">🧰 دمج/تحويل PDF</a>
           <button type="button" class="btn sm" id="dd-guest-invite" style="background:#0f344d;color:#fff">🔐 كود رفع للوسيط / العميل</button>
           <button type="button" class="btn outline sm" id="dd-copy-missing">${icon('copy', 'sm')} نسخ الناقص للعميل</button>
           <a class="btn outline sm" id="dd-zip-dl" href="/api/deals/${d.id}/zip" target="_blank" rel="noopener" style="${data.files.length ? '' : 'display:none'}">📦 تحميل ZIP (${data.files.length})</a>
