@@ -286,7 +286,7 @@ export async function renderMyDeals(el) {
       <div class="md-steps">
         ${steps.map((lbl, i) => `<div class="md-step ${i + 1 <= step ? 'done' : ''}"><i>${i + 1 <= step ? '✓' : i + 1}</i><span>${lbl}</span></div>`).join('')}
       </div>
-      ${d.admin_notes ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">ملاحظة مدير النظام:</div><div class="small" style="margin-top:4px">${esc(d.admin_notes)}</div></div>` : ''}
+      ${d.admin_notes ? `<div class="adm-pop-item"><div class="xs muted" style="font-weight:700">📣 تعليمات مدير النظام لطلب «${esc(d.company || d.client_name || d.phone)}» (#TRX-${d.id}):</div><div class="small" style="margin-top:4px">${esc(d.admin_notes)}</div></div>` : ''}
       ${d.status === 'pending_accept'
         ? `<button type="button" class="pl-submit-btn" id="md-accept-btn">✓ استلام المعاملة الآن وبدء التجهيز</button>`
         : `<button type="button" class="pl-submit-btn" id="md-open-btn">📤 فتح أيقونات المستندات والفحص والرفع ZIP (${d.files_count || 0})</button>`}
@@ -556,20 +556,20 @@ export async function renderAdminDeals(el) {
       ${deal.admin_notes ? `<div class="adm-pop-item"><div class="xs muted">ملاحظات سابقة:</div><div class="small" style="margin-top:3px">${esc(deal.admin_notes)}</div></div>` : ''}
       <hr class="divider" style="margin:2px 0">
       <form class="stack" id="dl-inst-form" style="gap:9px">
-        <div class="spread">
-          <strong class="small" style="color:var(--navy-900)">📣 إرسال تعليمات للموظف حول هذه المعاملة</strong>
+        <div class="spread wrap" style="gap:6px">
+          <strong class="small" style="color:var(--navy-900)">📣 إرسال تعليمات للموظف لطلب: «${esc(deal.company || deal.client_name || deal.phone)}» (#TRX-${deal.id})</strong>
           <select class="input" id="dl-inst-prio" style="width:auto;padding:4px 8px;font-size:.78rem">
             <option value="urgent">🚨 عاجل</option>
             <option value="normal">عادي</option>
           </select>
         </div>
         <div class="row wrap" style="gap:6px">
-          <button type="button" class="btn outline sm" data-preset="نواقص مستندات مطلوبة: يرجى استكمال السجل التجاري وكشف الحساب لآخر 6 أشهر ورفعها في ملف المعاملة.">⚠️ نواقص مستندات</button>
-          <button type="button" class="btn outline sm" data-preset="تمت الموافقة المبدئية على المعاملة — يرجى استكمال إجراءات الرفع للجهة التمويلية وتحديث الحالة.">✅ موافقة واستكمال</button>
-          <button type="button" class="btn outline sm" data-preset="يرجى سرعة التواصل مع العميل اليوم وتحديث حالة المعاملة قبل انتهاء المهلة.">🔄 استعجال متابعة</button>
+          <button type="button" class="btn outline sm" data-preset="نواقص مستندات مطلوبة لطلب «${esc(deal.company || deal.client_name || deal.phone)}»: يرجى استكمال السجل التجاري وكشف الحساب لآخر 6 أشهر ورفعها في ملف المعاملة.">⚠️ نواقص مستندات</button>
+          <button type="button" class="btn outline sm" data-preset="تمت الموافقة المبدئية على طلب «${esc(deal.company || deal.client_name || deal.phone)}» — يرجى استكمال إجراءات الرفع للجهة التمويلية وتحديث الحالة.">✅ موافقة واستكمال</button>
+          <button type="button" class="btn outline sm" data-preset="يرجى سرعة التواصل مع عميل طلب «${esc(deal.company || deal.client_name || deal.phone)}» اليوم وتحديث حالة المعاملة قبل انتهاء المهلة.">🔄 استعجال متابعة</button>
         </div>
-        <textarea class="input" id="dl-inst-body" rows="3" required placeholder="اكتب تعليماتك للموظف (نواقص، موافقة، تعديل بيانات، ملاحظة عاجلة)…"></textarea>
-        <button type="submit" class="pl-submit-btn" id="dl-inst-send" ${!deal.assigned_to ? 'disabled' : ''}>📣 إرسال التعليمات لـ ${esc(deal.assigned_name || 'الموظف')} فوراً</button>
+        <textarea class="input" id="dl-inst-body" rows="3" required placeholder="اكتب تعليماتك للموظف حول طلب «${esc(deal.company || deal.client_name || deal.phone)}» (نواقص، موافقة، تعديل بيانات، ملاحظة عاجلة)…"></textarea>
+        <button type="submit" class="pl-submit-btn" id="dl-inst-send" ${!deal.assigned_to ? 'disabled' : ''}>📣 إرسال تعليمات طلب «${esc(deal.company || deal.client_name || deal.phone)}» إلى ${esc(deal.assigned_name || 'الموظف')}</button>
       </form>
       <div class="row wrap" style="gap:8px">
         <label class="btn outline sm grow" style="cursor:pointer;justify-content:center">
@@ -613,17 +613,22 @@ export async function renderAdminDeals(el) {
       e.preventDefault();
       if (!deal.assigned_to) return toast('لا يوجد موظف مسند لهذه المعاملة', 'err');
       const btn = $('#dl-inst-send', pane); btn.disabled = true;
+      const dealName = deal.company || deal.client_name || deal.phone;
+      const rawBody = $('#dl-inst-body', pane).value.trim();
+      const formattedBody = rawBody.includes(dealName)
+        ? `📌 اسم الطلب: «${dealName}» (#TRX-${deal.id})\n${rawBody}`
+        : `📌 اسم الطلب: «${dealName}» (#TRX-${deal.id})\n📣 التعليمات: ${rawBody}`;
       try {
         await api('/admin/announcements', {
           method: 'POST',
           body: {
-            title: `تعليمات معاملة #${deal.id} — ${deal.company || deal.client_name || deal.phone}`,
-            body: $('#dl-inst-body', pane).value.trim(),
+            title: `📣 تعليمات طلب «${dealName}» (#TRX-${deal.id})`,
+            body: formattedBody,
             priority: $('#dl-inst-prio', pane).value,
             target_user_id: deal.assigned_to,
           },
         });
-        toast(`تم إرسال التعليمات إلى ${deal.assigned_name} فوراً ✓`);
+        toast(`تم إرسال تعليمات طلب «${dealName}» إلى ${deal.assigned_name} فوراً ✓`);
         $('#dl-inst-body', pane).value = '';
       } catch (err) { fail(err); } finally { btn.disabled = false; }
     };
@@ -851,7 +856,7 @@ export async function renderDealDetail(el, id) {
         <div class="kpi"><div class="l">تاريخ تقديم الطلب</div><div class="xs" style="color:${d.completed_at ? 'var(--ok)' : 'var(--muted)'};font-weight:600;margin-top:4px">${d.completed_at ? fmtDT(d.completed_at) : (d.status === 'in_progress' ? 'تحت التجهيز' : '—')}</div></div>
         <div class="kpi"><div class="l">الموعد النهائي للمهلة</div><div class="xs" style="color:var(--ink);font-weight:600;margin-top:4px">${d.deadline_at ? fmtDate(d.deadline_at) : '—'}</div></div>
       </div>
-      ${d.admin_notes ? `<p class="small" style="margin-top:10px;background:rgba(14,165,233,.08);color:var(--ink);padding:10px 12px;border-radius:12px"><b>ملاحظة المدير:</b> ${esc(d.admin_notes)}</p>` : ''}
+      ${d.admin_notes ? `<p class="small" style="margin-top:10px;background:rgba(14,165,233,.08);color:var(--ink);padding:10px 12px;border-radius:12px"><b>📣 تعليمات المدير لطلب «${esc(d.company || d.client_name || d.phone)}» (#TRX-${d.id}):</b> ${esc(d.admin_notes)}</p>` : ''}
       <div class="row wrap" style="margin-top:14px">
         ${d.phone && d.phone !== '—' ? `<a class="btn chrome sm" href="${telLink(d.phone)}">${icon('phone', 'sm')} اتصال</a>` : ''}
         ${d.phone && d.phone !== '—' ? `<a class="btn ok sm" target="_blank" rel="noopener" href="${waLink(d.phone)}">${icon('wa', 'sm')} واتساب</a>` : ''}
