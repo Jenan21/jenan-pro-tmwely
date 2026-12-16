@@ -1515,6 +1515,7 @@ async function route(silent = false) {
       case 'letters': mod = 'more'; fn = 'renderLetters'; break;
       case 'daily': mod = 'daily'; fn = 'renderDaily'; break;
       case 'more': mod = 'more'; fn = 'renderMore'; break;
+      case 'pdf-tools': mod = 'pdf-tools'; fn = 'renderPdfTools'; break;
       case 'guide': mod = 'more'; fn = 'renderGuide'; break;
       case 'tips': mod = 'more'; fn = 'renderTips'; break;
       case 'attendance': mod = 'more'; fn = 'renderMyAttendance'; break;
