@@ -2461,6 +2461,7 @@ export async function renderDeductions(el) {
     const byEmp = d.byEmployee || [];
     const rows = d.rows || [];
     const totals = d.totals || { pendingTotal: 0, settledTotal: 0, waivedTotal: 0, count: 0, pendingCount: 0 };
+    const pol = d.policy || { enabled: true, lateRatePerHour: 50, earlyRatePerHour: 50, absenceDayAmount: 200 };
 
     el.innerHTML = `<div class="stack">
       <section class="card">
@@ -2471,6 +2472,7 @@ export async function renderDeductions(el) {
             <button type="button" class="btn ${showAll ? '' : 'outline'} sm" id="ded-all">${showAll ? 'عرض الشهر المحدد' : 'عرض كل الأشهر'}</button>
           </div>
           <div class="row wrap" style="gap:8px">
+            <button type="button" class="btn ok sm" id="ded-sync">🔄 فحص التأخير والغياب الآن</button>
             <button type="button" class="btn danger sm" id="ded-add">+ تسجيل خصم جديد</button>
             <a href="#/admin/announcements" class="btn outline sm">📣 إرسال تعميم بخصم</a>
           </div>
@@ -2482,6 +2484,30 @@ export async function renderDeductions(el) {
           <div class="kpi"><div class="l">عدد البنود</div><div class="v num">${totals.count} <small>(${totals.pendingCount} معلّق)</small></div></div>
         </div>
       </section>
+
+      <details class="card">
+        <summary class="spread wrap" style="list-style:none;cursor:pointer;gap:8px;align-items:center">
+          <div>
+            <strong style="color:var(--navy-900)">⚙️ قواعد الربط التلقائي للحضور والتأخير والغياب</strong>
+            <span class="badge ${pol.enabled ? 'ok' : 'warn'}" style="margin-right:8px">${pol.enabled ? 'مفعّل تلقائياً' : 'متوقف'}</span>
+          </div>
+          <span class="badge">تعديل القيم ▾</span>
+        </summary>
+        <form class="stack" id="ded-pol-form" style="margin-top:14px;gap:12px">
+          <label class="row" style="gap:8px;cursor:pointer;font-weight:800">
+            <input type="checkbox" id="dp-on" ${pol.enabled ? 'checked' : ''}>
+            <span>تفعيل الخصم الأوتوماتيكي للتأخير والانصراف المبكر والغياب (يستثني الجمعة والسبت تلقائياً)</span>
+          </label>
+          <div class="form-grid three">
+            <div class="field"><label>خصم ساعة التأخير (ريال/ساعة)</label><input type="number" min="0" class="input ltr" id="dp-late" value="${pol.lateRatePerHour}"></div>
+            <div class="field"><label>خصم ساعة الانصراف المبكر (ريال/ساعة)</label><input type="number" min="0" class="input ltr" id="dp-early" value="${pol.earlyRatePerHour}"></div>
+            <div class="field"><label>خصم يوم الغياب الكامل (ريال/يوم)</label><input type="number" min="0" class="input ltr" id="dp-absent" value="${pol.absenceDayAmount}"></div>
+          </div>
+          <div class="row wrap" style="gap:8px">
+            <button type="submit" class="btn sm">💾 حفظ قواعد الخصم التلقائي</button>
+          </div>
+        </form>
+      </details>
 
       <section class="card stack" style="gap:10px">
         <div class="card-h">
@@ -2528,6 +2554,31 @@ export async function renderDeductions(el) {
 
     $('#ded-month', el).onchange = (e) => { monthKey = e.target.value || localDate(0).slice(0, 7); showAll = false; load(); };
     $('#ded-all', el).onclick = () => { showAll = !showAll; load(); };
+    $('#ded-sync', el).onclick = async () => {
+      try {
+        const r = await api('/admin/deductions/sync-attendance', { method: 'POST', body: { month_key: monthKey } });
+        toast(r.created > 0
+          ? `تم رصد وتسجيل ${r.created} خصم تلقائي (تأخير: ${r.late} · انصراف مبكر: ${r.early} · غياب: ${r.absent}) ✓`
+          : 'تم الفحص — جميع سجلات التأخير والغياب محدثة بالفعل ✓');
+        load();
+      } catch (err) { fail(err); }
+    };
+    $('#ded-pol-form', el).onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api('/admin/settings', {
+          method: 'PUT',
+          body: {
+            auto_attendance_deductions: $('#dp-on', el).checked,
+            late_rate_per_hour: Number($('#dp-late', el).value) || 0,
+            early_leave_rate_per_hour: Number($('#dp-early', el).value) || 0,
+            absence_day_deduction: Number($('#dp-absent', el).value) || 0,
+          },
+        });
+        toast('تم حفظ قواعد الخصم التلقائي للحضور والغياب ✓');
+        load();
+      } catch (err) { fail(err); }
+    };
 
     $('#ded-add', el).onclick = () => {
       sheet({

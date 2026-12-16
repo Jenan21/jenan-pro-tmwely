@@ -144,9 +144,11 @@ CREATE TABLE IF NOT EXISTS deductions (
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   settled_at TEXT,
   notes TEXT,
+  source_key TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_deductions_user_month ON deductions(user_id, month_key, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_deductions_source_key ON deductions(source_key) WHERE source_key IS NOT NULL;
 CREATE TABLE IF NOT EXISTS deals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   client_name TEXT,
@@ -242,6 +244,7 @@ function runSchemaMigrations(targetDb) {
     'ALTER TABLE contacts ADD COLUMN supplied_by_admin INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE contacts ADD COLUMN batch_id INTEGER',
     'ALTER TABLE deals ADD COLUMN details_json TEXT',
+    'ALTER TABLE deductions ADD COLUMN source_key TEXT',
   ];
   for (const sql of alters) {
     try { targetDb.exec(sql); } catch { /* exists */ }
