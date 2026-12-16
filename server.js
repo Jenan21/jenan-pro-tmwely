@@ -1647,7 +1647,38 @@ app.get('/api/admin/establishments', requirePerm('manage_establishments'), wrap(
     LEFT JOIN users u ON u.id = e.registered_by
     WHERE ${where.join(' AND ')}
     ORDER BY e.created_at DESC LIMIT 1000
-  `, ...params);
+  `, ...params).map((r) => {
+    let deal = null;
+    if (r.deal_id) {
+      deal = q.get(`${DEAL_SELECT} WHERE d.id = ?`, r.deal_id);
+    } else if (r.contact_id) {
+      deal = q.get(`${DEAL_SELECT} WHERE d.contact_id = ? ORDER BY d.id DESC LIMIT 1`, r.contact_id);
+    } else if (r.phone) {
+      deal = q.get(`${DEAL_SELECT} WHERE d.phone = ? ORDER BY d.id DESC LIMIT 1`, r.phone);
+    }
+    let linked_deal = null;
+    if (deal) {
+      let det = {};
+      try { det = deal.details_json ? JSON.parse(deal.details_json) : {}; } catch { det = {}; }
+      const files = q.all('SELECT id, original_name, size_bytes, created_at FROM deal_files WHERE deal_id = ? ORDER BY id DESC LIMIT 25', deal.id);
+      linked_deal = {
+        id: deal.id,
+        status: deal.status,
+        financing_type: deal.financing_type || '',
+        requested_amount: deal.requested_amount || null,
+        assigned_to: deal.assigned_to || null,
+        assigned_name: deal.assigned_name || r.registered_by_name || '—',
+        files_count: files.length,
+        files,
+        funding_stage: det.funding_stage || '',
+        funding_stage_note: det.funding_stage_note || '',
+        approved_amount: det.approved_amount || null,
+        admin_missing_docs: det.admin_missing_docs || null,
+        admin_notes: deal.admin_notes || '',
+      };
+    }
+    return { ...r, deal_id: r.deal_id || linked_deal?.id || null, linked_deal };
+  });
   if (req.query.format === 'csv') {
     const tz = getSettings().timezone;
     const fdt = (iso) => (iso ? new Date(iso).toLocaleString('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
@@ -1664,6 +1695,39 @@ app.get('/api/admin/establishments', requirePerm('manage_establishments'), wrap(
   const employees = q.all("SELECT id, full_name FROM users WHERE role = 'employee' AND approval_status = 'approved' ORDER BY full_name");
   res.json({ rows, employees, total: rows.length });
 }));
+
+// ضمان وجود معاملة مرتبطة بالمنشأة حتى يتمكن المدير من تسجيل حالتها (موافقة/رفض/نواقص) ورفع المستندات من صفحة المنشأة مباشرة
+app.post('/api/admin/establishments/:id/ensure-deal', requirePerm('manage_deals'), wrap((req, res) => {
+  const est = q.get('SELECT * FROM establishments WHERE id = ?', Number(req.params.id));
+  if (!est) return bad(res, 'المنشأة غير موجودة', 404);
+  if (est.deal_id) {
+    const existing = q.get('SELECT id FROM deals WHERE id = ?', est.deal_id);
+    if (existing) return res.json({ deal_id: existing.id });
+  }
+  const at = nowIso();
+  const deadline = new Date(Date.now() + 10 * 86400_000).toISOString();
+  const assignedTo = Number(req.body?.assigned_to) || est.registered_by || req.user.id;
+  const r = q.run(
+    `INSERT INTO deals(client_name, phone, company, city, status, assigned_to, contact_id, assigned_at, accepted_at, deadline_at, sla_days, created_by)
+     VALUES(?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, 10, ?)`,
+    est.owner_name || est.name,
+    est.phone || '—',
+    est.name,
+    est.city || null,
+    assignedTo,
+    est.contact_id || null,
+    at,
+    at,
+    deadline,
+    req.user.id,
+  );
+  const newDealId = Number(r.lastInsertRowid);
+  q.run('UPDATE establishments SET deal_id = ? WHERE id = ?', newDealId, est.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    newDealId, req.user.id, 'created', `فتح ملف معاملة للمنشأة «${est.name}» من دليل المنشآت بواسطة ${req.user.full_name}`);
+  res.status(201).json({ deal_id: newDealId });
+}));
+
 app.delete('/api/admin/establishments/:id', admin, wrap((req, res) => {
   q.run('DELETE FROM establishments WHERE id = ?', Number(req.params.id));
   res.json({ ok: true });
