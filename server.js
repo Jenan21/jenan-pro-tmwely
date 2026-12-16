@@ -3057,23 +3057,62 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
   const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
   if (!d) return bad(res, 'المعاملة غير موجودة', 404);
   const stage = String(req.body?.stage || '').trim();
-  const meta = FUNDING_STAGE_META[stage];
-  if (!meta) return bad(res, 'حالة غير صالحة');
-
   const at = nowIso();
   const note = String(req.body?.note || '').trim().slice(0, 500);
-  const rawAmt = req.body?.amount;
-  const amount = rawAmt !== undefined && rawAmt !== null && String(rawAmt).trim() !== '' ? Number(rawAmt) : null;
+  const dealName = d.company || d.client_name || d.phone;
 
   let details = {};
   try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+
+  // 1) إرسال ملاحظة فقط بدون تغيير حالة الطلب إطلاقاً
+  if (stage === 'note_only') {
+    if (!note) return bad(res, 'اكتب الملاحظة أولاً');
+    details.funding_stage_note = note;
+    q.run('UPDATE deals SET details_json = ?, admin_notes = ? WHERE id = ?', JSON.stringify(details), note, d.id);
+    q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+      d.id, req.user.id, 'admin_note', `ملاحظة إدارة على طلب «${dealName}»: ${note}`);
+    logActivity(req.user.id, 'deal_note', `ملاحظة على #TRX-${d.id} (${dealName})`);
+    if (d.assigned_to) {
+      Deals.notifyEmployee(
+        d.assigned_to,
+        `📝 ملاحظة على طلب «${dealName}» (#TRX-${d.id})`,
+        `📌 اسم الطلب: «${dealName}» (#TRX-${d.id})\n📝 ملاحظة الإدارة: ${note}`,
+        'normal',
+        pushAnnouncement,
+        req.user.id,
+      );
+    }
+    return res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
+  }
+
+  // 2) إرجاع الطلب إلى «قيد التجهيز» وإزالة شارة الحالة (في حال الضغط بالخطأ)
+  if (stage === 'reset') {
+    delete details.funding_stage;
+    delete details.funding_stage_updated_at;
+    delete details.funding_stage_updated_by;
+    delete details.approved_amount;
+    delete details.admin_missing_docs;
+    q.run("UPDATE deals SET status = 'in_progress', completed_at = NULL, details_json = ? WHERE id = ?", JSON.stringify(details), d.id);
+    q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+      d.id, req.user.id, 'stage_reset', `إرجاع طلب «${dealName}» إلى قيد التجهيز بواسطة ${req.user.full_name}`);
+    logActivity(req.user.id, 'deal_stage_reset', `إرجاع #TRX-${d.id} (${dealName}) لقيد التجهيز`);
+    return res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
+  }
+
+  const meta = FUNDING_STAGE_META[stage];
+  if (!meta) return bad(res, 'حالة غير صالحة');
+
+  const rawAmt = req.body?.amount;
+  const amount = rawAmt !== undefined && rawAmt !== null && String(rawAmt).trim() !== '' ? Number(rawAmt) : null;
 
   details.funding_stage = stage;
   details.funding_stage_updated_at = at;
   details.funding_stage_updated_by = req.user.full_name;
   details.funding_stage_note = note || '';
-  if (amount !== null && Number.isFinite(amount) && amount >= 0) {
+  if (['approved', 'disbursed'].includes(stage) && amount !== null && Number.isFinite(amount) && amount > 0) {
     details.approved_amount = amount;
+  } else if (!['approved', 'disbursed'].includes(stage)) {
+    delete details.approved_amount;
   }
 
   // عند التغيير من «نواقص» لأي حالة أخرى تختفي «نواقص» تماماً وتظهر الحالة الجديدة
@@ -3106,13 +3145,12 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
     }
   }
 
-  const amtTxt = details.approved_amount ? ` · مبلغ التمويل: ${Number(details.approved_amount).toLocaleString('en-US')} ر.س` : '';
+  const amtTxt = ['approved', 'disbursed'].includes(stage) && details.approved_amount ? ` · مبلغ التمويل: ${Number(details.approved_amount).toLocaleString('en-US')} ر.س` : '';
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
     d.id, req.user.id, `stage_${stage}`, `تحديث حالة الطلب: ${meta.emoji} ${meta.label}${amtTxt}${note ? ` — ${note}` : ''}`);
   logActivity(req.user.id, 'deal_stage', `تحديث حالة #TRX-${d.id} إلى ${meta.label}${amtTxt}`);
 
   if (d.assigned_to) {
-    const dealName = d.company || d.client_name || d.phone;
     Deals.notifyEmployee(
       d.assigned_to,
       `${meta.emoji} تحديث وتعليمات طلب «${dealName}» (#TRX-${d.id}): ${meta.label}`,

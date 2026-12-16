@@ -110,17 +110,19 @@ function getFundingStage(d) {
 function fundingStageBadgeHtml(d) {
   const fs = getFundingStage(d);
   if (!fs) return '';
-  const amt = d?.details?.approved_amount ? ` · ${money(d.details.approved_amount)}` : '';
+  const showAmt = ['approved', 'disbursed'].includes(fs.key) && d?.details?.approved_amount;
+  const amt = showAmt ? ` · ${money(d.details.approved_amount)}` : '';
   return `<span class="badge" style="background:${fs.bg};color:${fs.fg};border:1px solid ${fs.bd};font-weight:800">${fs.emoji} ${fs.label}${amt}</span>`;
 }
 
 function adminFundingStageBarHtml(d) {
   const activeKey = d?.details?.funding_stage || '';
-  const curAmt = d?.details?.approved_amount ?? d?.requested_amount ?? '';
+  const curAmt = d?.details?.approved_amount ?? '';
   return `<div class="card flat stack" style="gap:8px;background:#f8fafc;border:1.5px solid #cbd5e1;padding:10px" data-stage-bar="${d.id}">
     <div class="spread wrap" style="gap:6px">
       <strong class="small" style="color:var(--navy-900)">🎯 تحديث حالة الطلب للموظف بضغطة زر</strong>
-      <div class="row" style="gap:6px">
+      <div class="row wrap" style="gap:6px">
+        ${activeKey ? `<button type="button" class="btn outline sm" data-reset-stage title="إرجاع الطلب إلى قيد التجهيز وإزالة شارة الحالة">↩️ إرجاع لقيد التجهيز</button>` : ''}
         ${d.files_count ? `<a class="btn outline sm" href="/api/deals/${d.id}/zip" target="_blank" rel="noopener">📦 تحميل ZIP (${d.files_count})</a>` : ''}
       </div>
     </div>
@@ -131,18 +133,66 @@ function adminFundingStageBarHtml(d) {
       }).join('')}
     </div>
     <div class="form-grid two" style="gap:6px">
-      <input class="input ltr" type="number" data-stage-amount placeholder="مبلغ التمويل (ر.س) عند الموافقة/الصرف" value="${esc(curAmt)}">
+      <input class="input ltr" type="number" data-stage-amount placeholder="مبلغ الموافقة/الصرف (ر.س) — يُحفظ عند الموافقة أو الصرف فقط" value="${esc(curAmt)}">
       <input class="input" data-stage-note placeholder="ملاحظة سريعة / النواقص (تظهر للموظف فوراً)" value="${esc(d?.details?.funding_stage_note || '')}">
     </div>
+    <button type="button" class="btn outline sm" data-send-note-only style="justify-content:center">📝 إرسال الملاحظة للموظف فقط (بدون تغيير حالة الطلب)</button>
   </div>`;
 }
 
 function bindAdminFundingStageBar(rootEl, deal, onUpdated) {
   const bar = rootEl.querySelector(`[data-stage-bar="${deal.id}"]`);
   if (!bar) return;
+  const dealName = deal.company || deal.client_name || deal.phone;
+
+  const noteOnlyBtn = bar.querySelector('[data-send-note-only]');
+  if (noteOnlyBtn) {
+    noteOnlyBtn.onclick = async () => {
+      const note = bar.querySelector('[data-stage-note]')?.value?.trim() || '';
+      if (!note) {
+        toast('اكتب الملاحظة أولاً ثم اضغط إرسال الملاحظة', 'err');
+        bar.querySelector('[data-stage-note]')?.focus();
+        return;
+      }
+      noteOnlyBtn.disabled = true;
+      try {
+        const res = await api(`/admin/deals/${deal.id}/funding-stage`, {
+          method: 'POST',
+          body: { stage: 'note_only', note },
+        });
+        toast(`📝 تم إرسال الملاحظة على طلب «${dealName}» دون تغيير حالته ✓`);
+        if (onUpdated) onUpdated(res.deal);
+      } catch (err) {
+        fail(err);
+      } finally {
+        noteOnlyBtn.disabled = false;
+      }
+    };
+  }
+
+  const resetBtn = bar.querySelector('[data-reset-stage]');
+  if (resetBtn) {
+    resetBtn.onclick = async () => {
+      if (!(await confirmBox(`هل تريد إرجاع طلب «${dealName}» إلى حالة «قيد التجهيز» وإزالة شارة الحالة الحالية؟`, 'إرجاع لقيد التجهيز'))) return;
+      resetBtn.disabled = true;
+      try {
+        const res = await api(`/admin/deals/${deal.id}/funding-stage`, {
+          method: 'POST',
+          body: { stage: 'reset' },
+        });
+        toast(`↩️ تم إرجاع طلب «${dealName}» إلى قيد التجهيز ✓`);
+        if (onUpdated) onUpdated(res.deal);
+      } catch (err) {
+        fail(err);
+        resetBtn.disabled = false;
+      }
+    };
+  }
+
   bar.querySelectorAll('[data-set-stage]').forEach((btn) => {
     btn.onclick = async () => {
       const stage = btn.dataset.setStage;
+      const stObj = FUNDING_STAGES.find((x) => x.key === stage);
       const amount = bar.querySelector('[data-stage-amount]')?.value?.trim() || '';
       const note = bar.querySelector('[data-stage-note]')?.value?.trim() || '';
       if (stage === 'missing_docs' && !note) {
@@ -150,14 +200,18 @@ function bindAdminFundingStageBar(rootEl, deal, onUpdated) {
         bar.querySelector('[data-stage-note]')?.focus();
         return;
       }
+      if (!(await confirmBox(`هل تريد تأكيد تغيير حالة طلب «${dealName}» إلى «${stObj?.emoji || ''} ${stObj?.label || stage}» وإشعار الموظف؟`, `تأكيد: ${stObj?.label || stage}`))) return;
       btn.disabled = true;
       try {
         const res = await api(`/admin/deals/${deal.id}/funding-stage`, {
           method: 'POST',
-          body: { stage, amount: amount ? Number(amount) : undefined, note },
+          body: {
+            stage,
+            amount: ['approved', 'disbursed'].includes(stage) && amount ? Number(amount) : undefined,
+            note,
+          },
         });
-        const stObj = FUNDING_STAGES.find((x) => x.key === stage);
-        toast(`تم تحديث الحالة فوراً إلى ${stObj?.emoji || ''} ${stObj?.label || stage} وإشعار الموظف ✓`);
+        toast(`تم تحديث حالة طلب «${dealName}» إلى ${stObj?.emoji || ''} ${stObj?.label || stage} وإشعار الموظف ✓`);
         if (onUpdated) onUpdated(res.deal);
       } catch (err) {
         fail(err);
@@ -170,7 +224,8 @@ function bindAdminFundingStageBar(rootEl, deal, onUpdated) {
 function statusInfo(d) {
   const fs = getFundingStage(d);
   if (fs) {
-    const amt = d?.details?.approved_amount ? ` · ${money(d.details.approved_amount)}` : '';
+    const showAmt = ['approved', 'disbursed'].includes(fs.key) && d?.details?.approved_amount;
+    const amt = showAmt ? ` · ${money(d.details.approved_amount)}` : '';
     return {
       cls: fs.key === 'rejected' ? 'danger' : fs.key === 'missing_docs' ? 'warn' : (fs.key === 'approved' || fs.key === 'disbursed') ? 'ok' : 'aqua',
       text: `${fs.emoji} ${fs.label}${amt}`,
