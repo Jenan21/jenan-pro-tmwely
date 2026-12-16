@@ -2615,6 +2615,16 @@ app.post('/api/deals/:id/submit-package', auth, wrap((req, res) => {
   details.package_files_count = filesCount;
   if (readiness) details.package_readiness = readiness;
   delete details.admin_missing_docs;
+  // إنهاء وحرق جلسة الوسيط/العميل المؤقتة تلقائياً فور الرفع للإدارة
+  if (details.guest_portal && details.guest_portal.active) {
+    details.guest_portal = {
+      ...details.guest_portal,
+      active: false,
+      revoked_at: at,
+      revoked_by: req.user.full_name,
+      revoke_reason: 'تم استلام الملفات ورفع الحزمة للإدارة',
+    };
+  }
 
   q.run(
     "UPDATE deals SET status = 'completed', completed_at = COALESCE(completed_at, ?), details_json = ?, employee_notes = CASE WHEN ? != '' THEN COALESCE(employee_notes || char(10), '') || ? ELSE employee_notes END WHERE id = ?",
@@ -2641,6 +2651,206 @@ app.post('/api/deals/:id/submit-package', auth, wrap((req, res) => {
   }
 
   res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)), zip_url: `/api/deals/${d.id}/zip` });
+}));
+
+// ---------- بوابة الرفع المؤقتة للوسيط / العميل بكود دخول لمرة واحدة (Zero-Trust One-Time Portal) ----------
+const guestPinAttempts = new Map();
+
+function checkGuestRateLimit(ip, token) {
+  const key = `${ip || 'x'}|${String(token || '').slice(0, 32)}`;
+  const now = Date.now();
+  const rec = guestPinAttempts.get(key) || { n: 0, resetAt: now + 15 * 60_000 };
+  if (now > rec.resetAt) { rec.n = 0; rec.resetAt = now + 15 * 60_000; }
+  rec.n += 1;
+  guestPinAttempts.set(key, rec);
+  return rec.n <= 12;
+}
+
+function resolveActiveGuestDeal(token, pin) {
+  const cleanToken = String(token || '').trim();
+  const cleanPin = String(pin || '').trim();
+  if (!/^[a-f0-9]{16,40}$/i.test(cleanToken)) return { err: 'رابط الجلسة غير صالح', code: 404 };
+  if (!/^\d{6}$/.test(cleanPin)) return { err: 'أدخل كود الدخول المكوّن من 6 أرقام', code: 400 };
+  const candidates = q.all('SELECT * FROM deals WHERE details_json LIKE ? ORDER BY id DESC LIMIT 10', `%${cleanToken}%`);
+  for (const d of candidates) {
+    let details = {};
+    try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { continue; }
+    const gp = details.guest_portal;
+    if (!gp || gp.token !== cleanToken) continue;
+    if (!gp.active) {
+      return { err: 'تم إغلاق هذه الجلسة بأمان بعد استلام الملفات — لا يمكن الدخول إلا بكود جديد من الموظف المختص.', code: 403, closed: true };
+    }
+    if (gp.expires_at && Date.now() > new Date(gp.expires_at).getTime()) {
+      return { err: 'انتهت صلاحية كود الدخول المؤقت — اطلب كوداً جديداً من الموظف المختص.', code: 403, closed: true };
+    }
+    if (sha(cleanPin) !== gp.pin_hash) {
+      return { err: 'كود الدخول غير صحيح — تأكد من الأرقام الـ 6 وحاول مجدداً.', code: 401 };
+    }
+    return { deal: d, details, gp };
+  }
+  return { err: 'رابط الجلسة غير موجود أو انتهت صلاحيته', code: 404, closed: true };
+}
+
+function buildGuestSafePayload(d, details, gp) {
+  const inspectedSummary = (Array.isArray(details.inspected_docs) ? details.inspected_docs : []).map((x) => ({
+    file_id: x.file_id,
+    file_name: x.file_name,
+    slot_key: x.slot_key,
+    doc_label: x.doc_label,
+    expiry_status: x.expiry_status,
+    warnings: x.warnings || [],
+  }));
+  return {
+    deal_id: d.id,
+    company: d.company || 'منشأة العميل',
+    client_name: d.client_name || '',
+    financing_type: d.financing_type || '',
+    guest_name: gp.guest_name || '',
+    doc_preset: details.doc_preset || 'general',
+    is_foreign: !!details.is_foreign,
+    is_contracting: !!details.is_contracting,
+    custom_docs: Array.isArray(details.custom_docs) ? details.custom_docs : [],
+    slot_files: details.slot_files && typeof details.slot_files === 'object' ? details.slot_files : {},
+    docs_checked: Array.isArray(details.docs_checked) ? details.docs_checked : [],
+    inspected_docs: inspectedSummary,
+    expires_at: gp.expires_at,
+    submitted_at: gp.submitted_at || null,
+  };
+}
+
+// 1) توليد رابط وكود 6 أرقام مؤقت للوسيط/العميل من داخل المعاملة
+app.post('/api/deals/:id/guest-invite', auth, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const at = nowIso();
+  const token = crypto.randomBytes(12).toString('hex');
+  const pin = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(Date.now() + 72 * 3600_000).toISOString();
+  const guestName = String(req.body?.guest_name || '').trim().slice(0, 80);
+
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  details.guest_portal = {
+    token,
+    pin_hash: sha(pin),
+    active: true,
+    guest_name: guestName,
+    created_at: at,
+    created_by: req.user.full_name,
+    expires_at: expiresAt,
+    submitted_at: null,
+    revoked_at: null,
+  };
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'guest_invite', `توليد رابط وكود رفع مؤقت للوسيط/العميل${guestName ? ` (${guestName})` : ''} بواسطة ${req.user.full_name}`);
+  logActivity(req.user.id, 'guest_invite', `توليد كود رفع مؤقت لمعاملة #TRX-${d.id}`);
+  res.json({ token, pin, url_path: `/#/guest/${token}`, expires_at: expiresAt });
+}));
+
+// 2) إغلاق وحرق جلسة الوسيط/العميل نهائياً (لا يمكنه الدخول إلا بكود جديد)
+app.post('/api/deals/:id/guest-revoke', auth, wrap((req, res) => {
+  const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const at = nowIso();
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  if (details.guest_portal) {
+    details.guest_portal = { ...details.guest_portal, active: false, revoked_at: at, revoked_by: req.user.full_name };
+    q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+    q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+      d.id, req.user.id, 'guest_revoke', `إنهاء وحرق جلسة الوسيط/العميل بواسطة ${req.user.full_name}`);
+  }
+  res.json({ ok: true });
+}));
+
+// 3) التحقق من كود الوسيط/العميل وفتح بوابة المستندات المعزولة فقط
+app.post('/api/guest/verify', wrap((req, res) => {
+  const { token, pin } = req.body || {};
+  if (!checkGuestRateLimit(req.ip, token)) return bad(res, 'محاولات كثيرة جداً — انتظر 15 دقيقة', 429);
+  const resolved = resolveActiveGuestDeal(token, pin);
+  if (resolved.err) return res.status(resolved.code || 400).json({ error: resolved.err, closed: !!resolved.closed });
+  res.json({ portal: buildGuestSafePayload(resolved.deal, resolved.details, resolved.gp) });
+}));
+
+// 4) رفع وفحص مستند داخل أيقونته من بوابة الوسيط/العميل
+app.post('/api/guest/upload', express.json({ limit: '15mb' }), wrap((req, res) => {
+  const { token, pin, name, mime, data, doc_type = 'other', doc_label = 'مستند', slot_key = '' } = req.body || {};
+  if (!checkGuestRateLimit(req.ip, token)) return bad(res, 'محاولات كثيرة جداً — انتظر 15 دقيقة', 429);
+  const resolved = resolveActiveGuestDeal(token, pin);
+  if (resolved.err) return res.status(resolved.code || 400).json({ error: resolved.err, closed: !!resolved.closed });
+  const { deal: d, details, gp } = resolved;
+
+  if (!name || !data) return bad(res, 'اختر ملفاً للرفع');
+  const cleanName = path.basename(String(name)).slice(0, 180);
+  const ext = path.extname(cleanName).toLowerCase();
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.zip'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel، ZIP)');
+  }
+  const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length || buf.length > 10 * 1024 * 1024) return bad(res, 'حجم الملف يجب ألا يتجاوز 10 ميجابايت');
+
+  const stored = `${d.id}_g_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, stored), buf);
+  const r = q.run('INSERT INTO deal_files(deal_id, uploaded_by, original_name, stored_name, mime_type, size_bytes) VALUES(?, ?, ?, ?, ?, ?)',
+    d.id, d.assigned_to || null, cleanName, stored, String(mime || 'application/octet-stream').slice(0, 100), buf.length);
+  const fileRow = q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid);
+
+  const inspected = Array.isArray(details.inspected_docs) ? details.inspected_docs : [];
+  const existingHashes = new Map();
+  for (const prev of inspected) { if (prev.sha256) existingHashes.set(prev.sha256, prev.doc_label || prev.file_name); }
+  const report = inspectDocumentBuffer(buf, ext, doc_type, '', {
+    company: d.company, clientName: d.client_name, phone: d.phone, docLabel: String(doc_label || cleanName), existingHashes,
+  });
+  const entry = {
+    file_id: fileRow.id, file_name: cleanName, doc_type, slot_key: String(slot_key || doc_label || ''),
+    doc_label: String(doc_label || cleanName), sha256: report.sha256, expiry_date: report.expiryDate,
+    expiry_status: report.expiryStatus, days_remaining: report.daysRemaining, expiry_message: report.expiryMessage,
+    checks: report.checks, warnings: report.warnings, inspected_at: nowIso(), uploaded_via: 'guest_portal',
+  };
+  inspected.unshift(entry);
+  details.inspected_docs = inspected.slice(0, 80);
+  if (slot_key) {
+    const slotMap = details.slot_files && typeof details.slot_files === 'object' ? { ...details.slot_files } : {};
+    const curList = Array.isArray(slotMap[slot_key]) ? slotMap[slot_key] : [];
+    curList.push({ file_id: fileRow.id, file_name: cleanName, warnings_count: report.warnings.length, expiry_status: report.expiryStatus, via_guest: true });
+    slotMap[slot_key] = curList;
+    details.slot_files = slotMap;
+    const checked = new Set(Array.isArray(details.docs_checked) ? details.docs_checked : []);
+    checked.add(slot_key);
+    details.docs_checked = [...checked];
+  }
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, null, 'guest_upload', `رفع عبر بوابة الوسيط/العميل${gp.guest_name ? ` (${gp.guest_name})` : ''}: ${entry.doc_label} (${cleanName})`);
+
+  res.json({ ok: true, inspection: entry, portal: buildGuestSafePayload(d, details, gp) });
+}));
+
+// 5) إنهاء الرفع من جهة الوسيط/العميل وإرسال إشعار فوري للموظف المختص للمراجعة
+app.post('/api/guest/finish', wrap((req, res) => {
+  const { token, pin, note = '' } = req.body || {};
+  const resolved = resolveActiveGuestDeal(token, pin);
+  if (resolved.err) return res.status(resolved.code || 400).json({ error: resolved.err, closed: !!resolved.closed });
+  const { deal: d, details, gp } = resolved;
+  const at = nowIso();
+  const filesCount = q.get('SELECT COUNT(*) AS c FROM deal_files WHERE deal_id = ?', d.id)?.c || 0;
+  details.guest_portal = { ...gp, submitted_at: at, guest_note: String(note || '').trim().slice(0, 300) };
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, null, 'guest_finish', `أنهى الوسيط/العميل${gp.guest_name ? ` (${gp.guest_name})` : ''} رفع المستندات (${filesCount} ملف) بانتظار مراجعة الموظف`);
+  if (d.assigned_to) {
+    Deals.notifyEmployee(
+      d.assigned_to,
+      `📥 وصلت مستندات الوسيط/العميل — ${d.company || d.client_name || d.phone} (#TRX-${d.id})`,
+      `أكمل ${gp.guest_name || 'الوسيط/العميل'} رفع المستندات عبر البوابة الآمنة (${filesCount} ملف).\nافتح معاملة #TRX-${d.id} الآن لمراجعة المستندات، ضغطها ZIP وإرسالها للإدارة، وإغلاق جلسة الوسيط.`,
+      'urgent',
+      pushAnnouncement,
+      null,
+    );
+  }
+  res.json({ ok: true, filesCount, submitted_at: at });
 }));
 
 // تحديث حالة الطلب المرفوع بضغطة زر من الأدمن (تحديث فوري للموظف بأيقونات الألوان ومبلغ التمويل)

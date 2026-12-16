@@ -1,6 +1,7 @@
 // ===== توزيع المعاملات العشوائي العادل + متابعة المهلة والملفات =====
 import { state, api, icon, esc, toast, fail, $, $$, sheet, confirmBox, fmtDT, fmtDate, telLink, waLink, go, empty, money, copyText } from './core.js';
 import { setTitle } from './app.js';
+import { LOGO_SRC } from './brand.js';
 
 const DOC_PRESETS = {
   general: [
@@ -871,10 +872,16 @@ export async function renderDealDetail(el, id) {
       <div class="card-h">
         <h2>${icon('check')} مركز أيقونات المستندات والفحص الذكي</h2>
         <div class="row wrap" style="gap:6px">
+          <button type="button" class="btn outline sm" id="dd-add-custom-doc">➕ إضافة أيقونة مستند</button>
+          <button type="button" class="btn sm" id="dd-guest-invite" style="background:#0f344d;color:#fff">🔐 كود رفع للوسيط / العميل</button>
           <button type="button" class="btn outline sm" id="dd-copy-missing">${icon('copy', 'sm')} نسخ الناقص للعميل</button>
           <a class="btn outline sm" id="dd-zip-dl" href="/api/deals/${d.id}/zip" target="_blank" rel="noopener" style="${data.files.length ? '' : 'display:none'}">📦 تحميل ZIP (${data.files.length})</a>
         </div>
       </div>
+      ${d.details?.guest_portal?.active ? `<div class="banner" style="background:#eff6ff;border:1.5px solid #3b82f6;color:#1e3a8a;flex-wrap:wrap;gap:8px">
+        <span class="grow">🔐 <b>بوابة الوسيط / العميل مفتوحة حالياً</b>${d.details.guest_portal.guest_name ? ` (${esc(d.details.guest_portal.guest_name)})` : ''}${d.details.guest_portal.submitted_at ? ` · ✅ أنهى الرفع ${fmtDT(d.details.guest_portal.submitted_at)}` : ' · بانتظار رفع المستندات'}</span>
+        <button type="button" class="btn danger sm" id="dd-guest-revoke">🔒 إغلاق وحرق الجلسة الآن</button>
+      </div>` : ''}
       <div class="form-grid two">
         <div class="field"><label>نوع القائمة حسب الجهة المرشحة</label>
           <select class="input" id="dd-doc-preset">
@@ -1049,18 +1056,27 @@ export async function renderDealDetail(el, id) {
     bindAdminFundingStageBar(el, d, () => renderDealDetail(el, id));
   }
 
-  // مركز أيقونات المستندات + قاعدة الجاهزية 70%–75% للمستندات الأساسية + الفحص الذكي والضغط ZIP
+  // مركز أيقونات المستندات + قاعدة الجاهزية 70%–75% للمستندات الأساسية + الفحص الذكي والضغط ZIP + الأيقونات الإضافية وبوابة الوسيط
   const docDetails = { ...(d.details || {}) };
   let checkedDocs = new Set(Array.isArray(docDetails.docs_checked) ? docDetails.docs_checked : []);
   let slotFiles = docDetails.slot_files && typeof docDetails.slot_files === 'object' ? { ...docDetails.slot_files } : {};
   let inspectedDocs = Array.isArray(docDetails.inspected_docs) ? [...docDetails.inspected_docs] : [];
+  let customDocs = Array.isArray(docDetails.custom_docs) ? [...docDetails.custom_docs] : [];
 
   const currentDocsList = () => {
     const preset = $('#dd-doc-preset', el).value;
     const list = [...(DOC_PRESETS[preset] || DOC_PRESETS.general)];
     if ($('#dd-foreign', el).checked) list.push('شهادة الترخيص الاستثماري (شركة أجنبية)');
     if ($('#dd-contract', el).checked && preset === 'general') list.push('عقد المشروع (نشاط مقاولات)');
+    for (const cd of customDocs) {
+      if (cd?.name && !list.includes(cd.name)) list.push(cd.name);
+    }
     return list;
+  };
+  const resolveDocMeta = (name) => {
+    const cd = customDocs.find((x) => x?.name === name);
+    if (cd) return { icon: cd.icon || '📄', core: !!cd.core, docType: 'other', short: cd.name };
+    return getDocMeta(name);
   };
   const saveDocMeta = async () => {
     docDetails.doc_preset = $('#dd-doc-preset', el).value;
@@ -1068,11 +1084,12 @@ export async function renderDealDetail(el, id) {
     docDetails.is_contracting = $('#dd-contract', el).checked;
     docDetails.docs_checked = [...checkedDocs];
     docDetails.slot_files = slotFiles;
+    docDetails.custom_docs = customDocs;
     try { await api(`/deals/${d.id}`, { method: 'PUT', body: { details: docDetails } }); } catch { /* ignore */ }
   };
   const computeReadiness = (list) => {
     const items = list.map((name) => {
-      const meta = getDocMeta(name);
+      const meta = resolveDocMeta(name);
       const uploaded = Array.isArray(slotFiles[name]) ? slotFiles[name] : [];
       const done = checkedDocs.has(name) || uploaded.length > 0;
       return { name, meta, uploaded, done };
@@ -1088,6 +1105,113 @@ export async function renderDealDetail(el, id) {
     const canSubmit = missingCore.length === 0 && (corePct >= 70 || overallPct >= 75);
     return { items, total, doneCount, overallPct, coreTotal, coreDone, corePct, missingCore, canSubmit };
   };
+
+  if ($('#dd-add-custom-doc', el)) {
+    $('#dd-add-custom-doc', el).onclick = () => {
+      const presets = [
+        { name: 'فواتير مبيعات / مشتريات', icon: '🧾', core: false },
+        { name: 'خطاب تعريف / عرض تمويل', icon: '✉️', core: false },
+        { name: 'عقد تأسيس / ملحق تعديل', icon: '📜', core: false },
+        { name: 'عقود مشاريع / أوامر شراء (PO)', icon: '🏗️', core: false },
+        { name: 'هوية شريك إضافي', icon: '🪪', core: true },
+      ];
+      sheet({
+        title: '➕ إضافة أيقونة مستند إضافي لهذه المعاملة',
+        body: `<form class="stack" id="cd-form" style="gap:10px">
+          <div class="xs muted">اختر من القوالب السريعة أو اكتب اسم أي مستند جديد (تظهر فوراً في الشبكة وتظهر أيضاً للوسيط/العميل):</div>
+          <div class="row wrap" style="gap:6px">
+            ${presets.map((p, i) => `<button type="button" class="btn outline sm" data-cd-pre="${i}">${p.icon} ${esc(p.name)}</button>`).join('')}
+          </div>
+          <div class="form-grid two">
+            <div class="field"><label>اسم المستند الإضافي *</label><input class="input" id="cd-name" required placeholder="مثلاً: فواتير الربع الأول، خطاب الضمان…"></div>
+            <div class="field"><label>الأيقونة</label>
+              <select class="input" id="cd-icon">
+                <option value="🧾">🧾 فاتورة / سند</option>
+                <option value="✉️">✉️ خطاب رسمي</option>
+                <option value="📜">📜 عقد / اتفاقية</option>
+                <option value="🏗️">🏗️ عقد مشروع / PO</option>
+                <option value="🪪">🪪 هوية شريك</option>
+                <option value="📄">📄 مستند عام</option>
+              </select>
+            </div>
+          </div>
+          <label class="row small" style="cursor:pointer;gap:6px"><input type="checkbox" id="cd-core"><span>اعتباره مستنداً أساسياً مطلوباً قبل الرفع</span></label>
+          <button type="submit" class="btn ok lg block">✓ إضافة الأيقونة الآن</button>
+        </form>`,
+        onMount: (sEl, close) => {
+          $$('[data-cd-pre]', sEl).forEach((b) => {
+            b.onclick = () => {
+              const p = presets[Number(b.dataset.cdPre)];
+              $('#cd-name', sEl).value = p.name;
+              $('#cd-icon', sEl).value = p.icon;
+              $('#cd-core', sEl).checked = p.core;
+            };
+          });
+          $('#cd-form', sEl).onsubmit = async (e) => {
+            e.preventDefault();
+            const nm = $('#cd-name', sEl).value.trim();
+            if (!nm) return;
+            if (!customDocs.some((x) => x.name === nm)) {
+              customDocs.push({ name: nm, icon: $('#cd-icon', sEl).value || '📄', core: $('#cd-core', sEl).checked });
+              await saveDocMeta();
+              paintDocs();
+              toast(`تمت إضافة أيقونة «${nm}» بنجاح ✓`);
+            }
+            close();
+          };
+        },
+      });
+    };
+  }
+
+  if ($('#dd-guest-invite', el)) {
+    $('#dd-guest-invite', el).onclick = () => {
+      sheet({
+        title: '🔐 توليد رابط وكود رفع مؤقت للوسيط / العميل',
+        body: `<form class="stack" id="gi-form" style="gap:10px">
+          <div class="banner info"><span>سيرى الوسيط أو العميل <b>شعار جنان برو وأيقونات مستندات هذه المعاملة فقط</b> لرفع الملفات بأمان — وتُغلق الجلسة وتُحرق تلقائياً فور استلامك ورفعك للملف أو عند ضغطك «إغلاق الجلسة».</span></div>
+          <div class="field"><label>اسم الوسيط أو العميل (اختياري)</label><input class="input" id="gi-name" placeholder="مثلاً: الوسيط أبو عبدالله" value="${esc(d.client_name || '')}"></div>
+          <button type="submit" class="btn ok lg block" id="gi-gen">🔐 توليد الرابط وكود الدخول (6 أرقام)</button>
+          <div id="gi-out"></div>
+        </form>`,
+        onMount: (sEl) => {
+          $('#gi-form', sEl).onsubmit = async (e) => {
+            e.preventDefault();
+            const btn = $('#gi-gen', sEl); btn.disabled = true;
+            try {
+              const res = await api(`/deals/${d.id}/guest-invite`, { method: 'POST', body: { guest_name: $('#gi-name', sEl).value.trim() } });
+              const fullUrl = `${location.origin}${res.url_path}`;
+              const msg = `مرحباً، إليك بوابة رفع المستندات الآمنة الخاصة بمنشأة «${d.company || d.client_name || ''}» عبر منصة جنان برو:\n\n🔗 الرابط: ${fullUrl}\n🔑 كود الدخول السري (6 أرقام): ${res.pin}\n\nيرجى رفع كل مستند في أيقونته المخصّصة والضغط على «إرسال المستندات»، وستُغلق الجلسة تلقائياً بعد الاستلام حفاظاً على سرية بياناتكم.`;
+              $('#gi-out', sEl).innerHTML = `<div class="card flat stack" style="gap:10px;background:#f0fdf4;border:1.5px solid #22c55e;margin-top:8px">
+                <div style="text-align:center">
+                  <div class="xs muted">كود الدخول السري (يُعرض مرة واحدة فقط)</div>
+                  <div class="num" style="font-size:2rem;font-weight:900;letter-spacing:6px;color:#0f344d">${esc(res.pin)}</div>
+                  <div class="xs ltr muted" style="word-break:break-all;margin-top:4px">${esc(fullUrl)}</div>
+                </div>
+                <div class="row wrap" style="gap:8px">
+                  <button type="button" class="btn outline sm grow" id="gi-copy">📋 نسخ الرابط والكود</button>
+                  <a class="btn ok sm grow" target="_blank" rel="noopener" href="${waLink(d.phone || '', msg)}" style="justify-content:center">💬 إرسال عبر واتساب</a>
+                </div>
+              </div>`;
+              $('#gi-copy', sEl).onclick = () => copyText(msg);
+              toast('تم توليد الرابط وكود الرفع المؤقت بنجاح ✓');
+            } catch (err) { fail(err); btn.disabled = false; }
+          };
+        },
+      });
+    };
+  }
+
+  if ($('#dd-guest-revoke', el)) {
+    $('#dd-guest-revoke', el).onclick = async () => {
+      if (!(await confirmBox('هل تريد إغلاق وحرق جلسة الوسيط/العميل الآن؟ لن يستطيع الدخول مجدداً إلا بكود جديد.', 'إغلاق الجلسة', true))) return;
+      try {
+        await api(`/deals/${d.id}/guest-revoke`, { method: 'POST', body: {} });
+        toast('🔒 تم إغلاق وحرق جلسة الوسيط/العميل بأمان ✓');
+        renderDealDetail(el, id);
+      } catch (err) { fail(err); }
+    };
+  }
   const fileToDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
 
   const paintDocs = () => {
@@ -1462,4 +1586,176 @@ export async function renderDealDetail(el, id) {
       try { await api(`/admin/deals/${d.id}`, { method: 'DELETE' }); toast('تم الحذف'); go('#/admin/deals'); } catch (err) { fail(err); }
     };
   }
+}
+
+// ===== بوابة رفع المستندات المعزولة للوسيط / العميل (Zero-Trust One-Time Portal) =====
+export function renderGuestUploadPortal(rootEl, token) {
+  let verifiedPin = '';
+  let portal = null;
+  let finished = false;
+
+  const postGuest = async (path, body) => {
+    const r = await fetch(`/api${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const e = new Error(j.error || 'تعذر تنفيذ الطلب');
+      e.closed = !!j.closed;
+      throw e;
+    }
+    return j;
+  };
+
+  const fileToDataUrl = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+
+  const paintPinGate = (errMsg = '', isClosed = false) => {
+    rootEl.innerHTML = `
+    <main class="auth" style="padding:20px;max-width:460px;margin:0 auto;width:100%">
+      <div class="card stack" style="gap:14px;background:linear-gradient(160deg,#0b2538,#071826);color:#fff;border:1.5px solid rgba(47,214,236,.35);border-radius:22px;padding:24px;text-align:center">
+        <img src="${LOGO_SRC}" alt="جنان برو" style="height:44px;width:auto;margin:0 auto">
+        <h2 style="margin:0;color:#fff;font-size:1.25rem">🔐 بوابة رفع المستندات الآمنة</h2>
+        <p class="small" style="color:#cbd5e1;margin:0;line-height:1.7">أدخل كود الدخول السري المكوّن من <b>6 أرقام</b> المرسل إليك من مستشار التمويل في <b>جنان برو</b> لرفع مستندات طلبك بأمان وسرية تامة.</p>
+        ${errMsg ? `<div class="banner" style="background:rgba(239,68,68,.18);border:1.5px solid #ef4444;color:#fecaca;text-align:right">${esc(errMsg)}</div>` : ''}
+        ${!isClosed ? `<form class="stack" id="gp-pin-form" style="gap:10px">
+          <input class="input ltr" id="gp-pin" inputmode="numeric" maxlength="6" pattern="\\d{6}" required placeholder="• • • • • •" style="text-align:center;font-size:1.8rem;letter-spacing:8px;font-weight:900;background:#fff;color:#0f172a">
+          <button type="submit" class="btn ok lg block" id="gp-enter">✓ فتح بوابة رفع المستندات</button>
+        </form>` : ''}
+        <div class="xs" style="color:#94a3b8">🔒 جلسة مؤقتة مشفّرة لمعاملة واحدة فقط — تُغلق تلقائياً فور استلام الموظف للملفات.</div>
+      </div>
+    </main>`;
+    const form = $('#gp-pin-form', rootEl);
+    if (form) {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const pin = $('#gp-pin', rootEl).value.trim();
+        const btn = $('#gp-enter', rootEl); btn.disabled = true;
+        try {
+          const res = await postGuest('/guest/verify', { token, pin });
+          verifiedPin = pin;
+          portal = res.portal;
+          paintPortal();
+        } catch (err) {
+          paintPinGate(err.message, !!err.closed);
+        }
+      };
+    }
+  };
+
+  const paintPortal = () => {
+    const customDocs = Array.isArray(portal.custom_docs) ? portal.custom_docs : [];
+    const list = [...(DOC_PRESETS[portal.doc_preset] || DOC_PRESETS.general)];
+    if (portal.is_foreign) list.push('شهادة الترخيص الاستثماري (شركة أجنبية)');
+    if (portal.is_contracting && portal.doc_preset === 'general') list.push('عقد المشروع (نشاط مقاولات)');
+    for (const cd of customDocs) { if (cd?.name && !list.includes(cd.name)) list.push(cd.name); }
+
+    const resolveMeta = (name) => {
+      const cd = customDocs.find((x) => x?.name === name);
+      if (cd) return { icon: cd.icon || '📄', core: !!cd.core, docType: 'other', short: cd.name };
+      return getDocMeta(name);
+    };
+
+    const slotFiles = portal.slot_files || {};
+    const inspected = portal.inspected_docs || [];
+    const uploadedCount = list.filter((nm) => (slotFiles[nm] || []).length > 0 || (portal.docs_checked || []).includes(nm)).length;
+    const pct = Math.round((uploadedCount / (list.length || 1)) * 100);
+
+    rootEl.innerHTML = `
+    <main style="max-width:960px;margin:0 auto;padding:18px" class="stack">
+      <section class="card stack" style="gap:10px;background:linear-gradient(145deg,#0b2538,#0f344d);color:#fff;border-radius:18px;padding:18px">
+        <div class="spread wrap" style="gap:10px">
+          <div class="row" style="gap:10px;align-items:center">
+            <img src="${LOGO_SRC}" alt="جنان برو" style="height:36px;width:auto">
+            <div>
+              <div class="xs" style="color:#67e8f9">بوابة رفع المستندات الآمنة — جنان برو</div>
+              <h2 style="margin:0;color:#fff;font-size:1.2rem">${esc(portal.company)}${portal.client_name ? ` · ${esc(portal.client_name)}` : ''}</h2>
+            </div>
+          </div>
+          <span class="badge" style="background:rgba(16,185,129,.22);color:#a7f3d0;border:1px solid #34d399;font-weight:800">اكتمال الملف: ${uploadedCount}/${list.length} (${pct}%)</span>
+        </div>
+        <div class="bar" style="background:rgba(255,255,255,.15)"><i style="width:${pct}%;background:#22c55e"></i></div>
+        ${finished ? `<div class="banner" style="background:#dcfce7;color:#14532d;border:1.5px solid #22c55e">✅ <b>تم إرسال مستنداتك بنجاح إلى الموظف المختص في جنان برو!</b> سيقوم الموظف بمراجعتها وإغلاق هذه الجلسة المؤقتة تلقائياً حفاظاً على سرية بياناتك.</div>` : ''}
+      </section>
+
+      <section class="card stack" style="gap:12px">
+        <div class="xs muted">ارفع كل مستند داخل أيقونته الصحيحة (PDF أو صورة أو Excel) وسيتم فحصه تلقائياً فور الرفع:</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px">
+          ${list.map((name, idx) => {
+            const meta = resolveMeta(name);
+            const up = Array.isArray(slotFiles[name]) ? slotFiles[name] : [];
+            const done = up.length > 0 || (portal.docs_checked || []).includes(name);
+            const warns = inspected.filter((x) => x.slot_key === name || x.doc_label === name).flatMap((x) => x.warnings || []);
+            const hasWarn = warns.length > 0;
+            return `<div class="card flat stack" style="gap:8px;padding:12px;border-radius:14px;border:1.5px solid ${hasWarn ? '#ef4444' : done ? '#22c55e' : '#cbd5e1'};background:${hasWarn ? '#fef2f2' : done ? '#f0fdf4' : '#fff'}">
+              <div class="row" style="gap:8px;align-items:center">
+                <span style="font-size:1.5rem">${meta.icon}</span>
+                <div>
+                  <div class="small" style="font-weight:800;color:var(--navy-900)">${esc(name)}</div>
+                  <div class="row wrap" style="gap:4px;margin-top:3px">
+                    <span class="badge ${meta.core ? 'navy' : ''}" style="font-size:.66rem;padding:1px 6px">${meta.core ? 'أساسي' : 'مكمّل'}</span>
+                    ${hasWarn ? `<span class="badge danger" style="font-size:.66rem;padding:1px 6px">⚠️ تنبيه</span>` : done ? `<span class="badge ok" style="font-size:.66rem;padding:1px 6px">✓ تم الرفع</span>` : `<span class="badge" style="font-size:.66rem;padding:1px 6px">مطلوب</span>`}
+                  </div>
+                </div>
+              </div>
+              ${up.length ? `<div class="xs muted">${up.map((u) => `📎 ${esc(u.file_name)}`).join('<br>')}</div>` : ''}
+              ${hasWarn ? `<div class="xs" style="color:#b91c1c">⚠️ ${esc(warns[0])}</div>` : ''}
+              <label class="btn ${done ? 'outline' : ''} sm block" style="cursor:pointer;justify-content:center;margin-top:auto">
+                📤 ${up.length ? 'إضافة ملف آخر' : 'رفع المستند هنا'}
+                <input type="file" class="hidden" multiple data-gp-up="${idx}" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.txt,.zip">
+              </label>
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="stack" style="gap:8px;padding-top:10px;border-top:1px solid var(--border)">
+          <input class="input" id="gp-note" placeholder="ملاحظة اختيارية للموظف المختص (إن وجدت)…">
+          <button type="button" class="btn ok lg block" id="gp-finish">📤 إنهاء الرفع وإرسال إشعار فوري للموظف المختص</button>
+        </div>
+      </section>
+    </main>`;
+
+    $$('[data-gp-up]', rootEl).forEach((inp) => {
+      inp.onchange = async (e) => {
+        const idx = Number(inp.dataset.gpUp);
+        const name = list[idx];
+        const meta = resolveMeta(name);
+        for (const f of [...(e.target.files || [])]) {
+          if (f.size > 10 * 1024 * 1024) { toast(`"${f.name}" أكبر من 10 ميجابايت`, 'err'); continue; }
+          try {
+            toast(`جاري رفع وفحص «${meta.short}»…`);
+            const dataUrl = await fileToDataUrl(f);
+            const res = await postGuest('/guest/upload', {
+              token, pin: verifiedPin, name: f.name, mime: f.type, data: dataUrl,
+              doc_type: meta.docType, doc_label: name, slot_key: name,
+            });
+            portal = res.portal;
+            if (res.inspection?.warnings?.length) toast(`⚠️ تنبيه: ${res.inspection.warnings[0]}`, 'err');
+            else toast(`✓ تم رفع «${meta.short}» بنجاح`);
+          } catch (err) {
+            if (err.closed) return paintPinGate(err.message, true);
+            toast(err.message, 'err');
+          }
+        }
+        e.target.value = '';
+        paintPortal();
+      };
+    });
+
+    $('#gp-finish', rootEl).onclick = async () => {
+      const btn = $('#gp-finish', rootEl); btn.disabled = true;
+      try {
+        await postGuest('/guest/finish', { token, pin: verifiedPin, note: $('#gp-note', rootEl).value.trim() });
+        finished = true;
+        toast('✅ تم إرسال مستنداتك وإشعار الموظف المختص بنجاح!');
+        paintPortal();
+      } catch (err) {
+        if (err.closed) return paintPinGate(err.message, true);
+        toast(err.message, 'err');
+        btn.disabled = false;
+      }
+    };
+  };
+
+  paintPinGate();
 }

@@ -161,6 +161,11 @@ if ('serviceWorker' in navigator) {
 }
 
 async function boot() {
+  const gm = String(location.hash || '').match(/^#\/guest\/([a-f0-9]{16,40})$/i);
+  if (gm) {
+    const m = await VIEWS.deals();
+    return m.renderGuestUploadPortal(root, gm[1]);
+  }
   try {
     const me = await api('/me');
     Object.assign(state, { me: me.user, settings: me.settings, attendance: me.attendance, today: me.today });
