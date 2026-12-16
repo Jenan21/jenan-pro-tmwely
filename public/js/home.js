@@ -18,10 +18,11 @@ const ROBOT_SVG = `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
 
 export async function renderHome(el) {
   setTitle('المرشد الذكي', state.attendance?.check_in_at ? `حضورك اليوم ${fmtTime(state.attendance.check_in_at)}` : 'جاهز للإنجاز');
-  const [d, dealsData, rankData] = await Promise.all([
+  const [d, dealsData, rankData, dedData] = await Promise.all([
     api('/assistant'),
     api('/deals'),
     api('/me/rank').catch(() => null),
+    api('/me/deductions').catch(() => ({ currentMonthPending: 0, pendingCount: 0, latest: null, monthKey: '' })),
   ]);
   const myDeals = (dealsData.rows || []).filter((x) => x.status === 'pending_accept' || x.status === 'in_progress');
   const urgent = d.alerts.filter((a) => a.level === 'danger' || a.level === 'warn');
@@ -38,39 +39,70 @@ export async function renderHome(el) {
   const allMyDeals = dealsData.rows || [];
   const pendingDealsCount = allMyDeals.filter((x) => x.status === 'pending_accept').length;
   const doneDealsCount = allMyDeals.filter((x) => x.status === 'completed').length;
+  const dedAmt = Number(dedData?.currentMonthPending || 0);
+  const dedLatest = dedData?.latest || null;
   setTitle('لوحة تحكم مستشار التمويل | الرئيسية', state.attendance?.check_in_at ? `أهلاً بك، ${br.first} 👋 • حضورك اليوم ${fmtTime(state.attendance.check_in_at)}` : `أهلاً بك، ${br.first} 👋 • جاهز للإنجاز`);
 
   const mt = d.monthlyTarget || null;
   el.innerHTML = `<div class="stack adm-exec">
-    ${mt ? (() => {
-      const isRisk = mt.riskLevel === 'termination_risk';
-      const isWarn = mt.riskLevel === 'warning_2m';
-      const isOk = mt.riskLevel === 'achieved';
-      const bg = isRisk ? '#fef2f2' : isWarn ? '#fffbeb' : isOk ? '#f0fdf4' : '#eff6ff';
-      const bd = isRisk ? '#ef4444' : isWarn ? '#f59e0b' : isOk ? '#22c55e' : '#3b82f6';
-      const fg = isRisk ? '#991b1b' : isWarn ? '#92400e' : isOk ? '#166534' : '#1e3a8a';
-      const targetPct = Math.min(100, Math.round((mt.currentCount / (mt.goal || 3)) * 100));
-      return `<section class="card stack" style="gap:8px;background:${bg};border:2px solid ${bd};color:${fg}">
-        <div class="spread wrap" style="gap:8px">
-          <div style="font-weight:800;font-size:.98rem">${esc(mt.alertTitle)}</div>
-          <span class="badge" style="background:${bd};color:#fff;font-weight:800">هدف الشهر: ${mt.currentCount} / ${mt.goal} طلبات</span>
+    ${dedAmt > 0 ? `<a href="#/deductions" class="card" style="background:#fef2f2;border:2px solid #ef4444;color:#991b1b;text-decoration:none;display:block">
+      <div class="spread wrap" style="gap:10px;align-items:center">
+        <div>
+          <div style="font-weight:900;font-size:1rem">💸 تنبيه خصم مسجّل لشهر ${esc(dedData.monthKey || '')}: <span class="num">${dedAmt.toLocaleString('en-US')}</span> ريال</div>
+          ${dedLatest ? `<div class="small" style="margin-top:4px;color:#7f1d1d"><b>السبب:</b> ${esc(dedLatest.reason)}</div>` : ''}
         </div>
-        <div class="small" style="line-height:1.7;font-weight:${isRisk ? '700' : '500'}">${esc(mt.alertBody)}</div>
-        <div class="bar" style="background:rgba(15,23,42,.1)"><i style="width:${targetPct}%;background:${bd}"></i></div>
-        <div class="row wrap xs" style="gap:10px;opacity:.9">
-          ${(mt.pastMonths || []).map((p) => `<span>شهر ${esc(p.month)}: <b>${p.eligible ? `${p.count}/${mt.goal} ${p.met ? '✓' : '✗'}` : 'قبل الانضمام'}</b></span>`).join(' · ')}
-        </div>
-      </section>`;
-    })() : ''}
+        <span class="badge danger" style="font-weight:800;padding:7px 12px">عرض التفاصيل ←</span>
+      </div>
+    </a>` : ''}
+
     <section class="adm-hero-banner">
-      <div class="usr-kpi-grid">
-        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">معاملاتي النشطة</div><div class="adm-kpi-v"><b class="num">${myDeals.length}</b> معاملة جارية</div><div class="adm-kpi-s">مسندة ومتابعة مع البنوك</div></div></a>
-        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('check')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">تم التقديم والموافقة</div><div class="adm-kpi-v"><b class="num">${doneDealsCount}</b> معاملة</div><div class="adm-kpi-s">معاملات مكتملة</div></div></a>
-        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-att">${icon('alert')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">بانتظار إجراء / استلام</div><div class="adm-kpi-v"><b class="num" style="color:${pendingDealsCount ? 'var(--danger)' : 'var(--ok)'}">${pendingDealsCount}</b> معاملة</div><div class="adm-kpi-s">${pendingDealsCount ? 'تحتاج استلام فوري' : 'كل المعاملات مستلمة'}</div></div></a>
-        <div class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('target')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">الإنجاز اليومي</div><div class="adm-kpi-v"><b class="num">${s.score}%</b> ${esc(ev?.grade || '')}</div><div class="adm-kpi-s">تواصل: ${s.touches}/${s.target}</div></div></div>
-        <a href="#/daily" class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('calendar')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">الحضور والتقرير اليومي</div><div class="adm-kpi-v"><b>${state.attendance?.check_in_at ? `حاضر ${fmtTime(state.attendance.check_in_at)}` : 'جاهز للعمل'}</b></div><div class="adm-kpi-s">اضغط لرفع التقرير اليومي</div></div></a>
+      <div class="usr-kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+        <a href="#/deals" class="adm-kpi"><div class="adm-kpi-ic kpi-deals">${icon('briefcase')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">معاملاتي</div><div class="adm-kpi-v"><b class="num">${myDeals.length}</b> جارية · <b class="num">${doneDealsCount}</b> مكتملة</div><div class="adm-kpi-s">${pendingDealsCount ? `⚠️ ${pendingDealsCount} بانتظار الاستلام` : 'كل المعاملات مستلمة'}</div></div></a>
+        <div class="adm-kpi"><div class="adm-kpi-ic kpi-banks">${icon('target')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">الإنجاز اليومي</div><div class="adm-kpi-v"><b class="num">${s.score}%</b> ${esc(ev?.grade || '')}</div><div class="adm-kpi-s">تواصل: ${s.touches}/${s.target} · مهام: ${s.tasksDone}/${s.tasksTotal}</div></div></div>
+        <a href="#/deductions" class="adm-kpi" style="${dedAmt > 0 ? 'border-color:#fca5a5;background:#fff5f5' : ''}"><div class="adm-kpi-ic" style="background:${dedAmt > 0 ? '#fee2e2' : '#ecfdf5'};color:${dedAmt > 0 ? '#dc2626' : '#059669'};font-size:1.35rem;display:grid;place-items:center">💸</div><div class="adm-kpi-body"><div class="adm-kpi-l">الخصميات (${esc(dedData.monthKey || 'الشهر')})</div><div class="adm-kpi-v"><b class="num" style="color:${dedAmt > 0 ? '#dc2626' : '#059669'}">${dedAmt.toLocaleString('en-US')}</b> ريال</div><div class="adm-kpi-s">${dedLatest && dedAmt > 0 ? esc(String(dedLatest.reason || '').slice(0, 40)) : 'سجلّك نظيف بدون خصميات'}</div></div></a>
+        <a href="#/daily" class="adm-kpi"><div class="adm-kpi-ic kpi-est">${icon('calendar')}</div><div class="adm-kpi-body"><div class="adm-kpi-l">الحضور والتقرير</div><div class="adm-kpi-v"><b>${state.attendance?.check_in_at ? `حاضر ${fmtTime(state.attendance.check_in_at)}` : 'جاهز للعمل'}</b></div><div class="adm-kpi-s">${mt ? `هدف الشهر: ${mt.currentCount}/${mt.goal} طلبات` : 'اضغط لرفع التقرير اليومي'}</div></div></a>
       </div>
     </section>
+
+    ${br ? `<section class="robot-card">
+      <div class="robot-head">
+        <div class="robot-avatar">${ROBOT_SVG}</div>
+        <div class="grow" style="min-width:0">
+          <div class="robot-status"><i></i><span>المرشد الذكي · ${esc(br.timeNow)}</span></div>
+          <h1 style="color:#fff;font-size:1.2rem;margin-top:2px">${esc(br.greet)} يا ${esc(br.first)}</h1>
+          <div class="xs" style="color:var(--silver-300)">${rankData ? `الترتيب #${rankData.rank} من ${rankData.total_emps} · تقييم 15 يوم: ${rankData.score_15d}/100` : 'متابعة معاملاتك ومهامك اليومية'}</div>
+        </div>
+        <div class="ring" style="--p:${s.score}"><span>${s.score}</span><small>${esc(ev?.grade || 'الإنتاجية')}</small></div>
+      </div>
+
+      ${(br.messages || []).length ? `<div class="robot-feed">
+        ${(br.messages || []).slice(0, 3).map((m, i) => `
+          <div class="robot-msg ${m.tone || 'info'}" style="animation-delay:${i * 0.06}s">
+            <div class="rm-ic">${icon(m.icon || 'spark', 'sm')}</div>
+            <div class="grow">
+              <div>${esc(m.text)}</div>
+              ${m.action ? `<div style="margin-top:6px"><a class="btn sm" href="${m.action.href}" style="background:rgba(255,255,255,.16);box-shadow:none">${esc(m.action.label)}</a></div>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>` : ''}
+
+      <div class="row wrap" style="margin-top:14px;gap:8px">
+        <button class="btn ok sm" id="hm-next-leads">🎯 التواصل السريع</button>
+        <button class="btn sm" id="hm-guest-session" style="background:#0f344d;color:#fff;border:1px solid rgba(47,214,236,.55)">🔐 جلسة رفع لعميل</button>
+        <button class="btn chrome sm" id="hm-ask">${icon('spark', 'sm')} اسأل المرشد</button>
+        <button class="btn sm" id="hm-add" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('plus', 'sm')} إضافة عميل</button>
+        <button class="btn sm" id="hm-rec" style="background:rgba(47,214,236,.18);border:1px solid rgba(47,214,236,.35);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة</button>
+        <button class="btn sm" id="hm-calc" style="background:rgba(255,255,255,.1);box-shadow:none">${icon('calc', 'sm')} الحاسبة</button>
+        <button class="btn sm" id="hm-focus-sprint" style="background:rgba(255,255,255,.1);box-shadow:none">🔥 تركيز 25د</button>
+        <button class="btn sm" id="hm-daily" style="background:rgba(255,255,255,.1);box-shadow:none">${icon('calendar', 'sm')} تقرير اليوم</button>
+      </div>
+      <div id="hm-focus-bar" class="hidden" style="margin-top:12px;background:rgba(255,255,255,.12);padding:10px 14px;border-radius:12px">
+        <div class="spread wrap" style="gap:8px">
+          <div><b>🔥 جلسة تركيز نشطة (تحدي 5 مكالمات)</b> · متبقي: <b class="num" id="hm-focus-tm" style="color:#86efac;font-size:1.05rem">25:00</b></div>
+          <button type="button" class="btn danger sm" id="hm-focus-stop">إيقاف الجلسة</button>
+        </div>
+      </div>
+    </section>` : ''}
 
     ${d.dealBreakdown ? (() => {
       const db = d.dealBreakdown;
@@ -84,80 +116,23 @@ export async function renderHome(el) {
         ['💵 استلم التمويل', st.disbursed || 0, '#d1fae5', '#047857'],
         ['💸 تم التحويل', st.transferred || 0, '#dcfce7', '#166534'],
         ['🔴 مرفوض', st.rejected || 0, '#fee2e2', '#b91c1c'],
-        ['⚫ كنسل', st.cancelled || 0, '#e2e8f0', '#334155'],
       ];
-      return `<section class="card stack" style="gap:10px;border:1.5px solid rgba(14,165,233,.28)">
-        <div class="spread wrap" style="gap:8px">
-          <h3 style="margin:0;color:var(--navy-900)">📊 ملخص طلباتي وحالاتها وعمولاتي</h3>
-          <div class="row wrap" style="gap:8px">
-            <span class="badge ok" style="font-size:.82rem;font-weight:800">🏦 إجمالي التمويل: ${Number(db.total_funded_amount || 0).toLocaleString('en-US')} ر.س</span>
-            <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-size:.82rem;font-weight:800">💰 عمولاتي: ${Number(db.total_commission || 0).toLocaleString('en-US')} ر.س</span>
+      return `<details class="card">
+        <summary class="spread wrap" style="list-style:none;cursor:pointer;gap:8px;align-items:center">
+          <span style="font-weight:800;color:var(--navy-900)">📊 ملخص حالات طلباتي وعمولاتي</span>
+          <div class="row wrap" style="gap:6px">
+            <span class="badge ok">🏦 التمويل: ${Number(db.total_funded_amount || 0).toLocaleString('en-US')} ر.س</span>
+            <span class="badge" style="background:#fef3c7;color:#92400e">💰 العمولات: ${Number(db.total_commission || 0).toLocaleString('en-US')} ر.س</span>
+            <span class="badge">عرض الحالات ▾</span>
           </div>
-        </div>
-        <div class="row wrap" style="gap:7px">
+        </summary>
+        <div class="row wrap" style="gap:7px;margin-top:12px">
           ${pills.map(([lbl, cnt, bg, fg]) => `<a href="#/deals" class="badge" style="background:${bg};color:${fg};font-weight:800;padding:6px 10px;font-size:.8rem;text-decoration:none">${lbl}: <b class="num">${cnt}</b></a>`).join('')}
         </div>
-      </section>`;
+      </details>`;
     })() : ''}
 
-    ${br ? `<section class="robot-card">
-      <div class="robot-head">
-        <div class="robot-avatar">${ROBOT_SVG}</div>
-        <div class="grow" style="min-width:0">
-          <div class="robot-status"><i></i><span>المرشد الآلي المباشر · ${esc(br.timeNow)}</span></div>
-          <h1 style="color:#fff;font-size:1.25rem;margin-top:2px">${esc(br.greet)} يا ${esc(br.first)}</h1>
-          <div class="xs" style="color:var(--silver-300)">معلمك ومشرفك ومراجع معاملاتك لحظة بلحظة</div>
-        </div>
-        <div class="ring" style="--p:${s.score}"><span>${s.score}</span><small>${esc(ev?.grade || 'الإنتاجية')}</small></div>
-      </div>
-
-      <div class="robot-feed">
-        ${(br.messages || []).map((m, i) => `
-          <div class="robot-msg ${m.tone || 'info'}" style="animation-delay:${i * 0.06}s">
-            <div class="rm-ic">${icon(m.icon || 'spark', 'sm')}</div>
-            <div class="grow">
-              <div>${esc(m.text)}</div>
-              ${m.action ? `<div style="margin-top:6px"><a class="btn sm" href="${m.action.href}" style="background:rgba(255,255,255,.16);box-shadow:none">${esc(m.action.label)}</a></div>` : ''}
-            </div>
-          </div>`).join('')}
-      </div>
-
-      <div class="kpis" style="margin-top:14px">
-        <div class="kpi"><div class="l">تواصل اليوم</div><div class="v num">${s.touches}<small> / ${s.target}</small></div><div class="bar"><i style="width:${pct(s.touches, s.target)}%"></i></div></div>
-        <div class="kpi"><div class="l">عروض مرسلة</div><div class="v num">${s.offers}</div><div class="bar"><i style="width:${pct(s.offers, 3)}%"></i></div></div>
-        <div class="kpi"><div class="l">جهات جديدة</div><div class="v num">${s.newContacts}<small> / ${s.newContactsTarget}</small></div><div class="bar"><i style="width:${pct(s.newContacts, s.newContactsTarget)}%"></i></div></div>
-        <div class="kpi"><div class="l">مهام منجزة</div><div class="v num">${s.tasksDone}<small> / ${s.tasksTotal}</small></div><div class="bar"><i style="width:${pct(s.tasksDone, s.tasksTotal)}%"></i></div></div>
-      </div>
-      <div class="row wrap" style="margin-top:14px">
-        <button class="btn ok sm" id="hm-next-leads">🎯 ابدأ جلسة التواصل السريع</button>
-        <button class="btn sm" id="hm-guest-session" style="background:#0f344d;color:#fff;border:1px solid rgba(47,214,236,.55)">🔐 فتح جلسة رفع لوسيط / عميل</button>
-        <button class="btn chrome sm" id="hm-focus-sprint">🔥 جلسة تركيز 25د</button>
-        <button class="btn chrome sm" id="hm-ask">${icon('spark', 'sm')} اسأل المرشد (تسويق ومبيعات)</button>
-        <button class="btn sm" id="hm-rec" style="background:rgba(47,214,236,.2);border:1px solid rgba(47,214,236,.38);box-shadow:none">${icon('compass', 'sm')} ترشيح جهة لعميل</button>
-        <button class="btn sm" id="hm-calc" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('calc', 'sm')} حاسبة التمويل</button>
-        <button class="btn sm" id="hm-add" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('plus', 'sm')} إضافة عميل / وسيط</button>
-        <button class="btn sm" id="hm-daily" style="background:rgba(255,255,255,.12);box-shadow:none">${icon('calendar', 'sm')} خطة وتقرير اليوم</button>
-      </div>
-      <div id="hm-focus-bar" class="hidden" style="margin-top:12px;background:rgba(255,255,255,.12);padding:10px 14px;border-radius:12px">
-        <div class="spread wrap" style="gap:8px">
-          <div><b>🔥 جلسة تركيز نشطة (تحدي 5 مكالمات)</b> · متبقي: <b class="num" id="hm-focus-tm" style="color:#86efac;font-size:1.05rem">25:00</b></div>
-          <button type="button" class="btn danger sm" id="hm-focus-stop">إيقاف الجلسة</button>
-        </div>
-      </div>
-    </section>` : ''}
-
-    ${rankData ? `<section class="card" style="background:linear-gradient(135deg,rgba(14,165,233,.08),rgba(16,185,129,.08));border:1px solid var(--aqua-200)">
-      <div class="spread wrap" style="gap:10px">
-        <div class="row" style="gap:10px;align-items:center">
-          <span class="badge ok" style="font-size:.9rem;padding:6px 12px">${esc(rankData.tier)}</span>
-          <div>
-            <div style="font-weight:800;color:var(--navy-900)">ترتيبك بين الفريق: المركز #${rankData.rank} من ${rankData.total_emps} · تقييم 15 يوم: ${rankData.score_15d}/100</div>
-            <div class="xs muted">${rankData.points_to_first === 0 ? '🏆 أنت المتصدر حالياً ولك أولوية توزيع المعاملات الجديدة!' : `تحتاج فقط <b>${rankData.points_to_first}</b> نقطة لتتصدر الفريق وتحصل على أولوية توزيع المعاملات!`} · ${esc(rankData.distribution?.label || '')}</div>
-          </div>
-        </div>
-        <button type="button" class="btn ok sm" id="hm-next-leads-2">🎯 ارفع نقاطك الآن</button>
-      </div>
-    </section>` : ''}
+    ${rankData ? `<button type="button" class="hidden" id="hm-next-leads-2"></button>` : ''}
 
     ${ev ? `<section class="card stack" style="gap:12px">
       <div class="card-h">

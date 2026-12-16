@@ -1128,23 +1128,19 @@ const NAV_EMP = [
   ['#/home', 'home', 'الرئيسية / المتابعة'],
   ['#/deals', 'briefcase', 'معاملاتي النشطة'],
   ['#/contacts', 'users', 'المنشآت والعملاء'],
-  ['#/recommend', 'compass', 'أداة الترشيح الذكي'],
-  ['#/calculator', 'calc', 'الحاسبة ومولّد الخطابات'],
-  ['#/daily', 'calendar', 'رفع التقرير اليومي'],
+  ['#/deductions', 'alert', 'الخصميات'],
   ['#/announcements', 'bell', 'التعاميم والرسائل'],
-  ['#/attendance', 'pin', 'سجل الحضور والدوام'],
-  ['#/more', 'grid', 'أدوات إضافية (المزيد)'],
+  ['#/daily', 'calendar', 'التقرير اليومي'],
+  ['#/more', 'grid', 'الأدوات والمزيد'],
 ];
 const NAV_ADMIN = [
-  ['#/admin', 'chart', 'المتابعة'],
-  ['#/admin/deals', 'spark', 'توزيع المعاملات'],
-  ['#/admin/leads', 'phone', 'تزويد عملاء ووسطاء'],
-  ['#/admin/establishments', 'briefcase', 'المنشآت المسجلة'],
-  ['#/admin/users', 'users', 'الموظفون والتقارير'],
-  ['#/guide', 'compass', 'جهات التمويل والشروط'],
+  ['#/admin', 'home', 'الرئيسية والموظفون'],
+  ['#/admin/deals', 'briefcase', 'طلبات الجهات التمويلية'],
+  ['#/admin/establishments', 'compass', 'المنشآت المسجلة'],
+  ['#/admin/deductions', 'alert', 'الخصميات والرواتب'],
   ['#/admin/announcements', 'bell', 'التعاميم والرسائل'],
-  ['#/more', 'grid', 'أدوات إضافية (المزيد)'],
-  ['#/admin/settings', 'settings', 'إعدادات النظام والدوام'],
+  ['#/admin/users', 'users', 'إدارة الفريق والصلاحيات'],
+  ['#/more', 'grid', 'المزيد والإعدادات'],
 ];
 function isStandalone() {
   return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -1653,6 +1649,7 @@ async function route(silent = false) {
       case 'tips': mod = 'more'; fn = 'renderTips'; break;
       case 'attendance': mod = 'more'; fn = 'renderMyAttendance'; break;
       case 'announcements': mod = 'more'; fn = 'renderMyAnnouncements'; break;
+      case 'deductions': mod = 'more'; fn = 'renderMyDeductions'; break;
       case 'password': mod = 'more'; fn = 'renderPassword'; break;
       case 'install': mod = 'more'; fn = 'renderInstall'; break;
       case 'admin': {
@@ -1660,7 +1657,7 @@ async function route(silent = false) {
         const permMap = { deals: p.manage_deals, leads: p.manage_deals, users: p.manage_users, establishments: p.manage_establishments, announcements: p.send_announcements, attendance: p.view_attendance, reports: p.view_attendance };
         if (!isAdmin && !permMap[parts[1]]) { go('#/home'); return; }
         if (parts[1] === 'deals') { mod = 'deals'; fn = 'renderAdminDeals'; break; }
-        mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', leads: 'renderAdminLeads', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
+        mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', leads: 'renderAdminLeads', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', deductions: 'renderDeductions', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
         break;
       }
       default: go(isAdmin ? '#/admin' : '#/home'); return;
