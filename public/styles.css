@@ -1953,5 +1953,36 @@ html[data-theme="dark"] .md-step.done { color: #7dd3fc; }
 
 [data-stage-bar] .form-grid.two { grid-template-columns: 1fr !important; }
 [data-stage-bar] .input { min-width: 0; }
+.ring span { color: #ffffff !important; }
+
+/* ---------------- Dark Mode Contrast Polish ---------------- */
+html[data-theme="dark"] .btn.outline {
+  background: rgba(255, 255, 255, .07) !important;
+  color: #e2e8f0 !important;
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, .32) !important;
+}
+html[data-theme="dark"] .btn.outline:hover {
+  background: rgba(56, 189, 248, .15) !important;
+  color: #ffffff !important;
+}
+html[data-theme="dark"] .bottomnav a { color: #cbd5e1 !important; }
+html[data-theme="dark"] .bottomnav a.active { color: #38bdf8 !important; }
+html[data-theme="dark"] [data-stage-bar],
+html[data-theme="dark"] #es-stage-box {
+  background: #132036 !important;
+  border-color: rgba(56, 189, 248, .28) !important;
+  color: #f1f5f9 !important;
+}
+html[data-theme="dark"] [data-stage-bar] strong,
+html[data-theme="dark"] #es-stage-box strong,
+html[data-theme="dark"] #ad-guest-sessions h3,
+html[data-theme="dark"] #ad-lr-body b {
+  color: #f1f5f9 !important;
+}
+html[data-theme="dark"] .adm-kpi-ic {
+  background: rgba(56, 189, 248, .16) !important;
+  color: #7dd3fc !important;
+}
+
 
 
