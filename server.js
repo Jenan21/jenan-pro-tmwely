@@ -3112,10 +3112,11 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
   logActivity(req.user.id, 'deal_stage', `تحديث حالة #TRX-${d.id} إلى ${meta.label}${amtTxt}`);
 
   if (d.assigned_to) {
+    const dealName = d.company || d.client_name || d.phone;
     Deals.notifyEmployee(
       d.assigned_to,
-      `${meta.emoji} تحديث فوري لطلب ${d.company || d.client_name || d.phone}: ${meta.label}`,
-      `تم تحديث حالة معاملة #TRX-${d.id} إلى «${meta.label}»${amtTxt}.${note ? `\nملاحظة الإدارة: ${note}` : ''}`,
+      `${meta.emoji} تحديث وتعليمات طلب «${dealName}» (#TRX-${d.id}): ${meta.label}`,
+      `📌 اسم الطلب: «${dealName}» (#TRX-${d.id})\nتم تحديث حالة الطلب إلى «${meta.label}»${amtTxt}.${note ? `\n📣 تعليمات الإدارة حول طلب «${dealName}»: ${note}` : ''}`,
       stage === 'missing_docs' || stage === 'disbursed' ? 'urgent' : 'normal',
       pushAnnouncement,
       req.user.id,
@@ -3277,8 +3278,8 @@ app.post('/api/admin/deals', requirePerm('manage_deals'), wrap((req, res) => {
   const filesCount = Number(b.files_count) || 0;
   Deals.notifyEmployee(
     chosen.id,
-    `معاملة جديدة مسندة إليك`,
-    `تم اختيارك لاستلام معاملة جديدة:\n• ${label}${phone ? `\n• الجوال: ${phone}` : ''}${filesCount ? `\n• المرفقات المرفوعة مع الطلب: ${filesCount} ملف` : ''}${b.admin_notes ? `\n• ملاحظة: ${b.admin_notes}` : ''}\n\nادخل على قسم "المعاملات" واضغط "تم الاستلام" ليبدأ العد التنازلي (10 أيام) — وتذكّر: يجب عليك الرد خلال ساعة واحدة من الاستلام هل المنشأة مناسبة ومؤهلة أم لا!`,
+    `📋 طلب جديد مسند إليك — ${label} (#TRX-${deal.id})`,
+    `📌 اسم الطلب: «${label}» (#TRX-${deal.id})\nتم اختيارك لاستلام هذا الطلب:${phone ? `\n• الجوال: ${phone}` : ''}${filesCount ? `\n• المرفقات المرفوعة مع الطلب: ${filesCount} ملف` : ''}${b.admin_notes ? `\n• تعليمات الإدارة: ${b.admin_notes}` : ''}\n\nادخل على قسم "المعاملات" واضغط "تم الاستلام" ليبدأ العد التنازلي (10 أيام) — وتذكّر: يجب عليك الرد خلال ساعة واحدة من الاستلام هل المنشأة مناسبة ومؤهلة أم لا!`,
     'urgent',
     pushAnnouncement,
     req.user.id,
