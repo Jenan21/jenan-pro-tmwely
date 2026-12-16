@@ -6,6 +6,7 @@ const VIEWS = {
   home: () => import('./home.js'), contacts: () => import('./contacts.js'), recommend: () => import('./recommend.js'),
   calculator: () => import('./calculator.js'),
   daily: () => import('./daily.js'), more: () => import('./more.js'), admin: () => import('./admin.js'), deals: () => import('./deals.js'),
+  'pdf-tools': () => import('./pdf-tools.js'),
 };
 const root = document.getElementById('root');
 export let deferredInstall = null;
@@ -1660,7 +1661,7 @@ async function route(silent = false) {
         const permMap = { deals: p.manage_deals, leads: p.manage_deals, users: p.manage_users, establishments: p.manage_establishments, announcements: p.send_announcements, attendance: p.view_attendance, reports: p.view_attendance };
         if (!isAdmin && !permMap[parts[1]]) { go('#/home'); return; }
         if (parts[1] === 'deals') { mod = 'deals'; fn = 'renderAdminDeals'; break; }
-        mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', leads: 'renderAdminLeads', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
+        mod = 'admin'; fn = { undefined: 'renderOverview', emp: 'renderEmployee', employee: 'renderEmployee', leads: 'renderAdminLeads', users: 'renderUsers', establishments: 'renderEstablishments', announcements: 'renderAnnouncements', attendance: 'renderAttendance', reports: 'renderReports', activity: 'renderActivity', settings: 'renderSettings' }[parts[1]] || 'renderOverview'; arg = parts[2];
         break;
       }
       default: go(isAdmin ? '#/admin' : '#/home'); return;
