@@ -2089,8 +2089,8 @@ app.post('/api/deals/:id/files', auth, express.json({ limit: '15mb' }), wrap((re
   if (!name || !data) return bad(res, 'اختر ملفاً للرفع');
   const cleanName = path.basename(String(name)).slice(0, 180);
   const ext = path.extname(cleanName).toLowerCase();
-  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt'].includes(ext)) {
-    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel)');
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.zip'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel، ZIP)');
   }
   const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
   const buf = Buffer.from(b64, 'base64');
@@ -2105,27 +2105,124 @@ app.post('/api/deals/:id/files', auth, express.json({ limit: '15mb' }), wrap((re
   res.json({ file: q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid) });
 }));
 
-function inspectDocumentBuffer(buf, ext, docType, explicitExpiry) {
+function normalizeArText(s) {
+  return String(s || '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function hijriToApproxGregorianIso(hYear, hMonth, hDay) {
+  // Approximate Kuwaiti algorithm (accurate within ~1 day for 1400-1500H)
+  const jd = Math.floor((11 * hYear + 3) / 30) + 354 * hYear + 30 * hMonth - Math.floor((hMonth - 1) / 2) + hDay + 1948440 - 385;
+  const l = jd + 68569;
+  const n = Math.floor((4 * l) / 146097);
+  const l2 = l - Math.floor((146097 * n + 3) / 4);
+  const i = Math.floor((4000 * (l2 + 1)) / 1461001);
+  const l3 = l2 - Math.floor((1461 * i) / 4) + 31;
+  const j = Math.floor((80 * l3) / 2447);
+  const day = l3 - Math.floor((2447 * j) / 80);
+  const l4 = Math.floor(j / 11);
+  const month = j + 2 - 12 * l4;
+  const year = 100 * (n - 49) + i + l4;
+  if (year < 2000 || year > 2100) return null;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function inspectDocumentBuffer(buf, ext, docType, explicitExpiry, ctx = {}) {
   const checks = [];
   const warnings = [];
+  const sha256 = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24);
   let text = '';
+
+  // 1. Duplicate file check across other slots
+  if (ctx.existingHashes && ctx.existingHashes.has(sha256)) {
+    const dupLabel = ctx.existingHashes.get(sha256);
+    if (dupLabel && dupLabel !== ctx.docLabel) {
+      const msg = `تكرار ملف: هذا الملف مطابق تماماً لمستند مرفوع مسبقاً في خانة «${dupLabel}» — تأكد من عدم الرفع بالخطأ!`;
+      warnings.push(msg);
+      checks.push({ label: 'عدم تكرار الملف', ok: false, detail: msg });
+    }
+  } else {
+    checks.push({ label: 'عدم تكرار الملف', ok: true, detail: 'ملف فريد غير مكرر في خانة أخرى' });
+  }
+
   if (ext === '.txt') {
     text = buf.toString('utf8');
   } else if (ext === '.pdf') {
     const isPdf = buf.slice(0, 5).toString('ascii') === '%PDF-';
     checks.push({ label: 'سلامة ملف PDF', ok: isPdf, detail: isPdf ? 'ملف PDF سليم' : 'ترويسة PDF غير صالحة' });
-    // استخراج النص الظاهر والصفحات من PDF
     const raw = buf.toString('latin1');
+    if (/\/Encrypt\b/.test(raw)) {
+      warnings.push('ملف PDF محمي بكلمة مرور — قد ترفضه الجهة التمويلية، يُنصح برفع نسخة غير محمية.');
+    }
     const pages = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
     if (pages > 0) checks.push({ label: 'عدد الصفحات', ok: true, detail: `${pages} صفحة` });
     text = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s/\-.:]/g, ' ');
   } else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
     checks.push({ label: 'صورة مرفقة', ok: buf.length > 5000, detail: buf.length > 5000 ? 'دقة مناسبة للفحص البصري' : 'حجم الصورة صغير جداً — تأكد من وضوحها' });
+    if (buf.length <= 5000) warnings.push('حجم الصورة صغير جداً وقد تكون غير واضحة للجهة التمويلية.');
   } else {
     text = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s/\-.:]/g, ' ');
   }
 
-  // فحص نموذج الطلب
+  const normText = normalizeArText(text);
+  const hasRichText = normText.length > 60;
+
+  // 2. Wrong-slot conflict detection (when text is extractable)
+  if (hasRichText) {
+    const SLOT_SIGNATURES = [
+      { type: 'cr', label: 'السجل التجاري', rx: /السجل التجاري|وزاره التجاره|سجل تجاري/ },
+      { type: 'bank_statement', label: 'كشف الحساب البنكي', rx: /كشف حساب|الرصيد الافتتاحي|iban|رصيد الحساب|كشف الحساب/ },
+      { type: 'zakat', label: 'شهادة الزكاة والضريبة', rx: /هيئه الزكاه|شهاده الزكاه|الزكاه والضريبه والجمارك/ },
+      { type: 'gosi', label: 'شهادة التأمينات الاجتماعية', rx: /التامينات الاجتماعيه|المؤسسه العامه للتامينات/ },
+      { type: 'national_address', label: 'العنوان الوطني', rx: /العنوان الوطني|سبل|البريد السعودي|المختصر/ },
+      { type: 'id', label: 'الهوية الوطنية / الإقامة', rx: /الهويه الوطنيه|بطاقه الاحوال|هويه مقيم/ },
+    ];
+    const ownSig = SLOT_SIGNATURES.find((s) => s.type === docType);
+    if (ownSig && !ownSig.rx.test(normText)) {
+      const otherHit = SLOT_SIGNATURES.find((s) => s.type !== docType && s.rx.test(normText));
+      if (otherHit) {
+        const msg = `تعارض خانة المستند: النص داخل الملف يخص «${otherHit.label}» وليس «${ownSig.label}» — تأكد من وضعه في أيقونته الصحيحة!`;
+        warnings.push(msg);
+        checks.push({ label: 'تطابق نوع المستند', ok: false, detail: msg });
+      }
+    } else if (ownSig && ownSig.rx.test(normText)) {
+      checks.push({ label: 'تطابق نوع المستند', ok: true, detail: `تم التحقق من محتوى ${ownSig.label} ✓` });
+    }
+
+    // 3. Facility / Owner name consistency check
+    const stopWords = new Set(['مؤسسه', 'شركه', 'المحدوده', 'للتجاره', 'للمقاولات', 'التجاريه', 'ذات', 'مسؤوليه', 'محدوده', 'بن', 'بنت', 'عبد', 'ال']);
+    const companyTokens = normalizeArText(ctx.company || '').split(' ').filter((w) => w.length >= 3 && !stopWords.has(w));
+    const ownerTokens = normalizeArText(ctx.clientName || '').split(' ').filter((w) => w.length >= 3 && !stopWords.has(w));
+    if (companyTokens.length && ['cr', 'zakat', 'vat', 'gosi', 'bank_statement', 'saudization', 'baladi', 'tax_returns'].includes(docType)) {
+      const matched = companyTokens.some((t) => normText.includes(t));
+      if (!matched) {
+        const msg = `تعارض محتمل في اسم المنشأة: لم يُعثر على «${ctx.company}» داخل نص المستند — راجع تطابق الاسم قبل الرفع.`;
+        warnings.push(msg);
+        checks.push({ label: 'تطابق اسم المنشأة', ok: false, detail: msg });
+      } else {
+        checks.push({ label: 'تطابق اسم المنشأة', ok: true, detail: `متطابق مع «${ctx.company}» ✓` });
+      }
+    }
+    if (ownerTokens.length && ['id', 'application_form'].includes(docType)) {
+      const matched = ownerTokens.some((t) => normText.includes(t));
+      if (!matched) {
+        const msg = `تعارض محتمل في اسم المالك: لم يُعثر على «${ctx.clientName}» داخل نص المستند — راجع تطابق الاسم.`;
+        warnings.push(msg);
+        checks.push({ label: 'تطابق اسم المالك', ok: false, detail: msg });
+      } else {
+        checks.push({ label: 'تطابق اسم المالك', ok: true, detail: `متطابق مع «${ctx.clientName}» ✓` });
+      }
+    }
+  }
+
+  // 4. فحص نموذج الطلب
   if (docType === 'application_form') {
     const hasCR = /\b[147]\d{9}\b/.test(text) || /السجل التجاري|سجل تجاري/.test(text);
     const hasId = /\b[12]\d{9}\b/.test(text) || /الهوية|الإقامة/.test(text);
@@ -2143,50 +2240,95 @@ function inspectDocumentBuffer(buf, ext, docType, explicitExpiry) {
     }
   }
 
-  // فحص تاريخ الانتهاء (سواء أدخله الموظف أو تم استخراجه من النص)
+  // 5. فحص تاريخ الانتهاء (ميلادي + هجري 144x)
   let detectedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(explicitExpiry || '').trim()) ? String(explicitExpiry).trim() : null;
+  let hijriSource = null;
   if (!detectedDate && text) {
     const isoM = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
-    if (isoM) detectedDate = `${isoM[1]}-${String(isoM[2]).padStart(2, '0')}-${String(isoM[3]).padStart(2, '0')}`;
-    else {
+    if (isoM) {
+      detectedDate = `${isoM[1]}-${String(isoM[2]).padStart(2, '0')}-${String(isoM[3]).padStart(2, '0')}`;
+    } else {
       const dmyM = text.match(/\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
-      if (dmyM) detectedDate = `${dmyM[3]}-${String(dmyM[2]).padStart(2, '0')}-${String(dmyM[1]).padStart(2, '0')}`;
+      if (dmyM) {
+        detectedDate = `${dmyM[3]}-${String(dmyM[2]).padStart(2, '0')}-${String(dmyM[1]).padStart(2, '0')}`;
+      } else {
+        const hYmd = text.match(/\b(14[45]\d)[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|30)\b/);
+        const hDmy = !hYmd ? text.match(/\b(0?[1-9]|[12]\d|30)[-/](0?[1-9]|1[0-2])[-/](14[45]\d)\b/) : null;
+        if (hYmd) {
+          hijriSource = `${hYmd[1]}/${hYmd[2]}/${hYmd[3]} هـ`;
+          detectedDate = hijriToApproxGregorianIso(Number(hYmd[1]), Number(hYmd[2]), Number(hYmd[3]));
+        } else if (hDmy) {
+          hijriSource = `${hDmy[3]}/${hDmy[2]}/${hDmy[1]} هـ`;
+          detectedDate = hijriToApproxGregorianIso(Number(hDmy[3]), Number(hDmy[2]), Number(hDmy[1]));
+        }
+      }
     }
   }
 
   let expiryStatus = 'unknown';
   let daysRemaining = null;
-  let expiryMessage = 'لم يُحدد تاريخ انتهاء — أدخل تاريخ الانتهاء الظاهر على المستند للتحقق من صلاحيته.';
+  let expiryMessage = 'لم يُحدد تاريخ انتهاء — أدخل تاريخ الانتهاء إن كان المستند له صلاحية محددة.';
   if (detectedDate) {
     const diff = Math.ceil((new Date(detectedDate + 'T23:59:59Z') - Date.now()) / 86400000);
     daysRemaining = diff;
+    const dateLabel = hijriSource ? `${hijriSource} (≈ ${detectedDate})` : detectedDate;
     if (diff < 0) {
       expiryStatus = 'expired';
-      expiryMessage = `منتهي الصلاحية منذ ${Math.abs(diff)} يوم (${detectedDate}) — يجب تجديد المستند قبل رفع الطلب!`;
+      expiryMessage = `منتهي الصلاحية منذ ${Math.abs(diff)} يوم (${dateLabel}) — يجب تجديد المستند قبل رفع الطلب!`;
       warnings.push(expiryMessage);
     } else if (diff <= 30) {
       expiryStatus = 'expiring_soon';
-      expiryMessage = `قارب على الانتهاء — متبقي ${diff} يوم فقط (${detectedDate}).`;
+      expiryMessage = `قارب على الانتهاء — متبقي ${diff} يوم فقط (${dateLabel}).`;
       warnings.push(expiryMessage);
     } else {
       expiryStatus = 'valid';
-      expiryMessage = `ساري المفعول (متبقي ${diff} يوم حتى ${detectedDate}).`;
+      expiryMessage = `ساري المفعول (متبقي ${diff} يوم حتى ${dateLabel}).`;
     }
     checks.push({ label: 'صلاحية المستند', ok: expiryStatus !== 'expired', detail: expiryMessage });
   }
 
-  return { checks, warnings, expiryDate: detectedDate, expiryStatus, daysRemaining, expiryMessage };
+  return { checks, warnings, expiryDate: detectedDate, expiryStatus, daysRemaining, expiryMessage, sha256 };
+}
+
+function buildZipFromBuffers(entries) {
+  const parts = [];
+  const centrals = [];
+  let offset = 0;
+  for (const ent of entries) {
+    const raw = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(String(ent.data || ''), 'utf8');
+    const comp = zlib.deflateRawSync(raw, { level: 6 });
+    const nameBuf = Buffer.from(ent.name, 'utf8');
+    const crc = crc32(raw);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6);
+    lh.writeUInt16LE(8, 8); lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nameBuf.length, 26);
+    parts.push(lh, nameBuf, comp);
+
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8);
+    ch.writeUInt16LE(8, 10); ch.writeUInt32LE(crc, 16);
+    ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cBuf, eocd]);
 }
 
 app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
   if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
-  const { name, mime, data, doc_type = 'other', doc_label = 'مستند', expiry_date = '' } = req.body || {};
+  const { name, mime, data, doc_type = 'other', doc_label = 'مستند', expiry_date = '', slot_key = '' } = req.body || {};
   if (!name || !data) return bad(res, 'اختر ملفاً للفحص');
   const cleanName = path.basename(String(name)).slice(0, 180);
   const ext = path.extname(cleanName).toLowerCase();
-  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt'].includes(ext)) {
-    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel)');
+  if (!['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.zip'].includes(ext)) {
+    return bad(res, 'نوع الملف غير مدعوم (المدعوم: PDF، صور، Word، Excel، ZIP)');
   }
   const b64 = String(data).includes(',') ? String(data).split(',')[1] : String(data);
   const buf = Buffer.from(b64, 'base64');
@@ -2198,15 +2340,29 @@ app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), w
     d.id, req.user.id, cleanName, stored, String(mime || 'application/octet-stream').slice(0, 100), buf.length);
   const fileRow = q.get('SELECT * FROM deal_files WHERE id = ?', r.lastInsertRowid);
 
-  const report = inspectDocumentBuffer(buf, ext, doc_type, expiry_date);
   let details = {};
   try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
   const inspected = Array.isArray(details.inspected_docs) ? details.inspected_docs : [];
+  const existingHashes = new Map();
+  for (const prev of inspected) {
+    if (prev.sha256) existingHashes.set(prev.sha256, prev.doc_label || prev.file_name);
+  }
+
+  const report = inspectDocumentBuffer(buf, ext, doc_type, expiry_date, {
+    company: d.company,
+    clientName: d.client_name,
+    phone: d.phone,
+    docLabel: String(doc_label || cleanName),
+    existingHashes,
+  });
+
   const entry = {
     file_id: fileRow.id,
     file_name: cleanName,
     doc_type,
+    slot_key: String(slot_key || doc_label || ''),
     doc_label: String(doc_label || cleanName),
+    sha256: report.sha256,
     expiry_date: report.expiryDate,
     expiry_status: report.expiryStatus,
     days_remaining: report.daysRemaining,
@@ -2216,12 +2372,213 @@ app.post('/api/deals/:id/inspect-file', auth, express.json({ limit: '15mb' }), w
     inspected_at: nowIso(),
   };
   inspected.unshift(entry);
-  details.inspected_docs = inspected.slice(0, 40);
+  details.inspected_docs = inspected.slice(0, 80);
+
+  // ربط الملف تلقائياً بخانة المستند وتحديث قائمة التحقق
+  if (slot_key) {
+    const slotMap = details.slot_files && typeof details.slot_files === 'object' ? { ...details.slot_files } : {};
+    const curList = Array.isArray(slotMap[slot_key]) ? slotMap[slot_key] : [];
+    curList.push({ file_id: fileRow.id, file_name: cleanName, warnings_count: report.warnings.length, expiry_status: report.expiryStatus });
+    slotMap[slot_key] = curList;
+    details.slot_files = slotMap;
+    const checked = new Set(Array.isArray(details.docs_checked) ? details.docs_checked : []);
+    checked.add(slot_key);
+    details.docs_checked = [...checked];
+  }
+
   q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
   q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
-    d.id, req.user.id, 'doc_inspect', `فحص ${entry.doc_label} (${cleanName}): ${report.expiryStatus === 'expired' ? 'منتهي الصلاحية ⚠️' : report.expiryStatus === 'valid' ? 'ساري ✓' : 'تم الفحص'}`);
-  res.json({ file: fileRow, inspection: entry });
+    d.id, req.user.id, 'doc_inspect', `رفع وفحص ${entry.doc_label} (${cleanName}): ${report.warnings.length ? `يوجد ${report.warnings.length} تنبيه ⚠️` : 'سليم ✓'}`);
+  res.json({ file: fileRow, inspection: entry, details });
 }));
+
+// توليد وتحميل حزمة ZIP منظمة لجميع مستندات المعاملة
+app.get('/api/deals/:id/zip', auth, wrap((req, res) => {
+  const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير مصرح', 403);
+  const files = q.all('SELECT * FROM deal_files WHERE deal_id = ? ORDER BY id ASC', d.id);
+  if (!files.length) return bad(res, 'لا توجد مستندات مرفوعة لضغطها بعد', 400);
+
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  const inspectedByFile = new Map();
+  for (const x of (Array.isArray(details.inspected_docs) ? details.inspected_docs : [])) {
+    if (x.file_id && !inspectedByFile.has(x.file_id)) inspectedByFile.set(x.file_id, x);
+  }
+
+  const entries = [];
+  const usedNames = new Set();
+  const summaryLines = [
+    `=== حزمة مستندات معاملة #TRX-${d.id} ===`,
+    `اسم المنشأة: ${d.company || '—'}`,
+    `اسم المالك / المسؤول: ${d.client_name || '—'}`,
+    `رقم الجوال: ${d.phone || '—'}`,
+    `نوع التمويل / الجهة: ${d.financing_type || '—'}`,
+    `الموظف المسؤول: ${d.assigned_name || '—'}`,
+    `تاريخ تجهيز الحزمة: ${nowIso()}`,
+    `عدد الملفات المرفقة: ${files.length}`,
+    '',
+    '--- ملخص المستندات وتنبيهات الفحص الذكي ---',
+  ];
+
+  files.forEach((f, idx) => {
+    const full = path.join(UPLOAD_DIR, path.basename(f.stored_name));
+    if (!fs.existsSync(full)) return;
+    const insp = inspectedByFile.get(f.id);
+    const prefix = String(idx + 1).padStart(2, '0');
+    const slotTag = insp?.doc_label ? String(insp.doc_label).replace(/[\\/:*?"<>|]/g, '_').slice(0, 48) + '_' : '';
+    let entryName = `${prefix}_${slotTag}${path.basename(f.original_name).replace(/[\\/:*?"<>|]/g, '_')}`;
+    let counter = 1;
+    while (usedNames.has(entryName)) {
+      const ext = path.extname(entryName);
+      entryName = `${entryName.slice(0, -ext.length)}_${counter++}${ext}`;
+    }
+    usedNames.add(entryName);
+    entries.push({ name: entryName, data: fs.readFileSync(full) });
+    const warnText = insp?.warnings?.length ? `⚠️ تنبيهات: ${insp.warnings.join(' | ')}` : '✓ سليم';
+    summaryLines.push(`${prefix}. ${insp?.doc_label || f.original_name} (${f.original_name}) -> ${warnText}`);
+  });
+
+  if (!entries.length) return bad(res, 'الملفات غير متوفرة على القرص حالياً', 404);
+  entries.unshift({ name: '00_ملخص_المعاملة_والفحص.txt', data: Buffer.from('\uFEFF' + summaryLines.join('\r\n'), 'utf8') });
+
+  const zipBuf = buildZipFromBuffers(entries);
+  const safeBase = String(d.company || d.client_name || `deal_${d.id}`).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="TRX_${d.id}.zip"; filename*=UTF-8''${encodeURIComponent(`ملف_${safeBase}_TRX${d.id}.zip`)}`);
+  res.send(zipBuf);
+}));
+
+// ضغط ورفع المعاملة للإدارة كطلب مرفوع للجهات التمويلية (حالة ابتدائية: تم التقديم)
+app.post('/api/deals/:id/submit-package', auth, wrap((req, res) => {
+  const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
+  if (!canAccessDeal(req, d)) return bad(res, 'غير موجود', 404);
+  const filesCount = q.get('SELECT COUNT(*) AS c FROM deal_files WHERE deal_id = ?', d.id)?.c || 0;
+  if (!filesCount) return bad(res, 'ارفع المستندات الأساسية أولاً قبل إرسال الحزمة للإدارة', 400);
+
+  const at = nowIso();
+  const note = String(req.body?.note || '').trim();
+  const readiness = req.body?.readiness && typeof req.body.readiness === 'object' ? req.body.readiness : null;
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+
+  details.funding_stage = 'submitted';
+  details.funding_stage_updated_at = at;
+  details.funding_stage_updated_by = req.user.full_name;
+  details.package_submitted_at = at;
+  details.package_files_count = filesCount;
+  if (readiness) details.package_readiness = readiness;
+  delete details.admin_missing_docs;
+
+  q.run(
+    "UPDATE deals SET status = 'completed', completed_at = COALESCE(completed_at, ?), details_json = ?, employee_notes = CASE WHEN ? != '' THEN COALESCE(employee_notes || char(10), '') || ? ELSE employee_notes END WHERE id = ?",
+    at, JSON.stringify(details), note, note, d.id,
+  );
+  if (d.contact_id) q.run("UPDATE contacts SET status = 'submitted', updated_at = ? WHERE id = ?", at, d.contact_id);
+
+  const pctStr = readiness?.overallPct != null ? ` (جاهزية ${readiness.overallPct}% · ${filesCount} ملف)` : ` (${filesCount} ملف)`;
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, 'package_submitted', `تم ضغط ورفع حزمة المعاملة للإدارة (تم التقديم 🔵)${pctStr} بواسطة ${req.user.full_name}${note ? ': ' + note : ''}`);
+  logActivity(req.user.id, 'deal_package_submit', `رفع حزمة ZIP لمعاملة ${Deals.dealLabel(d)}${pctStr}`);
+
+  // إشعار فوري لكل المدراء (الأدمن)
+  const admins = q.all("SELECT id FROM users WHERE role = 'admin' AND active = 1");
+  for (const adm of admins) {
+    Deals.notifyEmployee(
+      adm.id,
+      `📦 طلب تمويل جديد مرفوع (ZIP) — ${d.company || d.client_name || d.phone}`,
+      `رفع الموظف ${req.user.full_name} حزمة مستندات معاملة #TRX-${d.id}${pctStr}.\nافتح لوحة المعاملات لتحميل الملف المضغوط ZIP وتحديث حالة الطلب بضغطة زر.`,
+      'urgent',
+      pushAnnouncement,
+      req.user.id,
+    );
+  }
+
+  res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)), zip_url: `/api/deals/${d.id}/zip` });
+}));
+
+// تحديث حالة الطلب المرفوع بضغطة زر من الأدمن (تحديث فوري للموظف بأيقونات الألوان ومبلغ التمويل)
+const FUNDING_STAGE_META = {
+  submitted: { label: 'تم التقديم', emoji: '🔵' },
+  received: { label: 'تم الاستلام', emoji: '🟣' },
+  missing_docs: { label: 'نواقص', emoji: '🟡' },
+  approved: { label: 'مكتمل / موافقة', emoji: '🟢' },
+  disbursed: { label: 'استلم التمويل', emoji: '💵' },
+  rejected: { label: 'مرفوض', emoji: '🔴' },
+};
+
+app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap((req, res) => {
+  const d = q.get(`${DEAL_SELECT} WHERE d.id = ?`, Number(req.params.id));
+  if (!d) return bad(res, 'المعاملة غير موجودة', 404);
+  const stage = String(req.body?.stage || '').trim();
+  const meta = FUNDING_STAGE_META[stage];
+  if (!meta) return bad(res, 'حالة غير صالحة');
+
+  const at = nowIso();
+  const note = String(req.body?.note || '').trim().slice(0, 500);
+  const rawAmt = req.body?.amount;
+  const amount = rawAmt !== undefined && rawAmt !== null && String(rawAmt).trim() !== '' ? Number(rawAmt) : null;
+
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+
+  details.funding_stage = stage;
+  details.funding_stage_updated_at = at;
+  details.funding_stage_updated_by = req.user.full_name;
+  details.funding_stage_note = note || '';
+  if (amount !== null && Number.isFinite(amount) && amount >= 0) {
+    details.approved_amount = amount;
+  }
+
+  // عند التغيير من «نواقص» لأي حالة أخرى تختفي «نواقص» تماماً وتظهر الحالة الجديدة
+  if (stage === 'missing_docs') {
+    details.admin_missing_docs = {
+      docs: note ? note.split(/[،,\n]+/).map((s) => s.trim()).filter(Boolean) : [],
+      note: note || 'يرجى استكمال المستندات الناقصة وإعادة الرفع',
+      at,
+      by: req.user.full_name,
+    };
+  } else {
+    delete details.admin_missing_docs;
+  }
+
+  const nextDealStatus = stage === 'missing_docs' && d.status === 'completed' ? 'in_progress'
+    : (['submitted', 'received', 'approved', 'disbursed'].includes(stage) ? 'completed' : d.status);
+
+  q.run(
+    'UPDATE deals SET status = ?, completed_at = CASE WHEN ? = \'completed\' AND completed_at IS NULL THEN ? ELSE completed_at END, details_json = ?, admin_notes = CASE WHEN ? != \'\' THEN ? ELSE admin_notes END WHERE id = ?',
+    nextDealStatus, nextDealStatus, at, JSON.stringify(details), note, note, d.id,
+  );
+
+  if (d.contact_id) {
+    if (stage === 'disbursed') {
+      q.run("UPDATE contacts SET status = 'funded', funded_at = COALESCE(funded_at, ?), updated_at = ? WHERE id = ?", at, at, d.contact_id);
+    } else if (stage === 'approved') {
+      q.run("UPDATE contacts SET status = 'approved', updated_at = ? WHERE id = ?", at, d.contact_id);
+    } else if (stage === 'rejected') {
+      q.run("UPDATE contacts SET status = 'rejected', updated_at = ? WHERE id = ?", at, d.contact_id);
+    }
+  }
+
+  const amtTxt = details.approved_amount ? ` · مبلغ التمويل: ${Number(details.approved_amount).toLocaleString('en-US')} ر.س` : '';
+  q.run('INSERT INTO deal_history(deal_id, user_id, action, details) VALUES(?, ?, ?, ?)',
+    d.id, req.user.id, `stage_${stage}`, `تحديث حالة الطلب: ${meta.emoji} ${meta.label}${amtTxt}${note ? ` — ${note}` : ''}`);
+  logActivity(req.user.id, 'deal_stage', `تحديث حالة #TRX-${d.id} إلى ${meta.label}${amtTxt}`);
+
+  if (d.assigned_to) {
+    Deals.notifyEmployee(
+      d.assigned_to,
+      `${meta.emoji} تحديث فوري لطلب ${d.company || d.client_name || d.phone}: ${meta.label}`,
+      `تم تحديث حالة معاملة #TRX-${d.id} إلى «${meta.label}»${amtTxt}.${note ? `\nملاحظة الإدارة: ${note}` : ''}`,
+      stage === 'missing_docs' || stage === 'disbursed' ? 'urgent' : 'normal',
+      pushAnnouncement,
+      req.user.id,
+    );
+  }
+
+  res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
+}));
+
 app.get('/api/deals/:id/files/:fid', auth, wrap((req, res) => {
   const d = q.get('SELECT * FROM deals WHERE id = ?', Number(req.params.id));
   if (!canAccessDeal(req, d)) return bad(res, 'غير مصرح', 403);
@@ -2240,6 +2597,24 @@ app.delete('/api/deals/:id/files/:fid', auth, wrap((req, res) => {
   if (!f) return bad(res, 'غير موجود', 404);
   try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(f.stored_name))); } catch { /* ignore */ }
   q.run('DELETE FROM deal_files WHERE id = ?', f.id);
+  // تنظيف ارتباط الملف من تفاصيل الأيقونات إن وجد
+  let details = {};
+  try { details = d.details_json ? JSON.parse(d.details_json) : {}; } catch { details = {}; }
+  if (details.slot_files && typeof details.slot_files === 'object') {
+    for (const [k, arr] of Object.entries(details.slot_files)) {
+      if (!Array.isArray(arr)) continue;
+      const filtered = arr.filter((x) => Number(x.file_id) !== f.id);
+      if (filtered.length) details.slot_files[k] = filtered;
+      else {
+        delete details.slot_files[k];
+        if (Array.isArray(details.docs_checked)) details.docs_checked = details.docs_checked.filter((c) => c !== k);
+      }
+    }
+  }
+  if (Array.isArray(details.inspected_docs)) {
+    details.inspected_docs = details.inspected_docs.filter((x) => Number(x.file_id) !== f.id);
+  }
+  q.run('UPDATE deals SET details_json = ? WHERE id = ?', JSON.stringify(details), d.id);
   res.json({ ok: true });
 }));
 
