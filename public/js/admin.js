@@ -214,6 +214,13 @@ export async function renderOverview(el) {
             <p>نصائح لرفع الإنتاجية + قوالب جاهزة</p>
           </div>
         </button>
+        <button type="button" class="adm-tool-card" data-pop="doc-templates">
+          <div class="adm-tool-ic op-spark">${icon('shield')}</div>
+          <div>
+            <h3>🧠 مكتبة تعريف المستندات (تدريب الفاحص)</h3>
+            <p>ارفع نماذج المستندات ليتعرف عليها النظام ويفرّق بينها تلقائياً</p>
+          </div>
+        </button>
         <button type="button" class="adm-tool-card" data-pop="settings">
           <div class="adm-tool-ic op-set">${icon('settings')}</div>
           <div>
@@ -690,6 +697,91 @@ export async function renderOverview(el) {
           );
           ov.querySelectorAll('[data-pe]').forEach((tr) => { tr.onclick = () => { closePop(); go(`#/admin/emp/${tr.dataset.pe}`); }; });
           $('#pop-go-deals-p', ov).onclick = () => { closePop(); go('#/admin/deals'); };
+        } else if (kind === 'doc-templates') {
+          const tRes = await api('/admin/doc-templates').catch(() => ({ rows: [] }));
+          let tplRows = tRes.rows || [];
+          const renderTplModal = () => {
+            buildModal(
+              '🧠 مكتبة تعريف المستندات (تدريب الفاحص الذكي)',
+              'ارفع نماذج حقيقية للمستندات ليتعلّم النظام بصمتها ويفرّق تلقائياً بين الإقرار الضريبي وإشعار الاستلام وإشعار السداد وغيرها',
+              'op-spark', 'shield',
+              `<div class="stack" style="gap:12px">
+                <form class="card flat stack" id="dt-form" style="gap:10px;background:var(--aqua-50);border:1px solid var(--aqua-200)">
+                  <div class="form-grid two">
+                    <div class="field"><label>اسم النموذج *</label><input class="input" id="dt-name" required placeholder="مثلاً: إقرار ضريبي تفصيلي ZATCA"></div>
+                    <div class="field"><label>تصنيف المستند *</label>
+                      <select class="input" id="dt-type">
+                        <option value="tax_return">📊 إقرار ضريبي تفصيلي</option>
+                        <option value="tax_payment">💳 إشعار / إيصال سداد ضريبي</option>
+                        <option value="tax_ack_receipt">⚠️ إشعار استلام إقرار (للتنبيه عند رفعه بالخطأ)</option>
+                        <option value="cr">🏛️ السجل التجاري / مستخرج</option>
+                        <option value="bank_statement">🏦 كشف حساب بنكي</option>
+                        <option value="zakat">🧾 شهادة الزكاة والدخل</option>
+                        <option value="gosi">🛡️ شهادة التأمينات الاجتماعية</option>
+                        <option value="national_address">📍 العنوان الوطني</option>
+                        <option value="id">🪪 الهوية الوطنية / الإقامة</option>
+                        <option value="application_form">📝 نموذج / خطاب طلب تمويل</option>
+                        <option value="other">📄 مستند آخر</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field"><label>كلمات مميزة إضافية (اختياري — مفصولة بفاصلة)</label>
+                    <input class="input" id="dt-kw" placeholder="مثلاً: المبيعات الخاضعة للنسبة الأساسية، إجمالي المبيعات، صافي الضريبة">
+                  </div>
+                  <div class="field"><label>ارفع ملفاً نموذجياً ليقرأ النظام بصمته تلقائياً (PDF / نص / Word)</label>
+                    <input class="input" type="file" id="dt-file" accept=".pdf,.txt,.doc,.docx">
+                  </div>
+                  <button type="submit" class="btn ok lg block" id="dt-save">🧠 حفظ وتعريف المستند في الفاحص الذكي</button>
+                </form>
+                <div class="stack" style="gap:8px">
+                  <strong class="small">النماذج المعرّفة حالياً (${tplRows.length})</strong>
+                  ${tplRows.length ? tplRows.map((t) => `<div class="card flat spread wrap" style="gap:8px;background:#f8fafc">
+                    <div>
+                      <b>${esc(t.name)}</b> <span class="badge aqua">${esc(t.doc_type)}</span>
+                      ${t.sample_name ? `<div class="xs muted">📎 ${esc(t.sample_name)}</div>` : ''}
+                      <div class="xs muted" style="margin-top:3px">الكلمات المميزة: ${esc((t.keywords || []).slice(0, 8).join(' · '))}</div>
+                    </div>
+                    <button type="button" class="btn danger sm" data-dt-del="${esc(t.id)}">حذف</button>
+                  </div>`).join('') : '<div class="xs muted">لم تُضف نماذج مرجعية بعد — ارفع أول نموذج ليبدأ الفاحص بالتعرف عليه فوراً.</div>'}
+                </div>
+              </div>`,
+            );
+            $('#dt-form', ov).onsubmit = async (e) => {
+              e.preventDefault();
+              const btn = $('#dt-save', ov); btn.disabled = true;
+              try {
+                const file = $('#dt-file', ov).files?.[0] || null;
+                let sampleData = '';
+                if (file) {
+                  sampleData = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+                }
+                const res = await api('/admin/doc-templates', {
+                  method: 'POST',
+                  body: {
+                    name: $('#dt-name', ov).value.trim(),
+                    doc_type: $('#dt-type', ov).value,
+                    keywords: $('#dt-kw', ov).value.trim(),
+                    sample_name: file?.name || '',
+                    sample_data: sampleData,
+                  },
+                });
+                tplRows = res.rows || [];
+                toast('تم تدريب الفاحص الذكي على النموذج بنجاح ✓');
+                renderTplModal();
+              } catch (err) { fail(err); btn.disabled = false; }
+            };
+            ov.querySelectorAll('[data-dt-del]').forEach((b) => {
+              b.onclick = async () => {
+                try {
+                  const res = await api(`/admin/doc-templates/${b.dataset.dtDel}`, { method: 'DELETE' });
+                  tplRows = res.rows || [];
+                  toast('تم حذف النموذج');
+                  renderTplModal();
+                } catch (err) { fail(err); }
+              };
+            });
+          };
+          renderTplModal();
         } else if (kind === 'settings') {
           const sRes = await api('/admin/settings').catch(() => ({ settings: {} }));
           const st = sRes.settings || {};

@@ -2320,16 +2320,48 @@ function inspectDocumentBuffer(buf, ext, docType, explicitExpiry, ctx = {}) {
   const normText = normalizeArText(text);
   const hasRichText = normText.length > 60;
 
-  // 2. Wrong-slot conflict detection (when text is extractable)
+  // 2. Wrong-slot conflict detection + ZATCA VAT Return vs Filing Acknowledgement vs Payment Receipt
   if (hasRichText) {
     const SLOT_SIGNATURES = [
       { type: 'cr', label: 'السجل التجاري', rx: /السجل التجاري|وزاره التجاره|سجل تجاري/ },
       { type: 'bank_statement', label: 'كشف الحساب البنكي', rx: /كشف حساب|الرصيد الافتتاحي|iban|رصيد الحساب|كشف الحساب/ },
-      { type: 'zakat', label: 'شهادة الزكاة والضريبة', rx: /هيئه الزكاه|شهاده الزكاه|الزكاه والضريبه والجمارك/ },
+      { type: 'zakat', label: 'شهادة الزكاة والضريبة', rx: /شهاده الزكاه|شهاده تسجيل/ },
       { type: 'gosi', label: 'شهادة التأمينات الاجتماعية', rx: /التامينات الاجتماعيه|المؤسسه العامه للتامينات/ },
       { type: 'national_address', label: 'العنوان الوطني', rx: /العنوان الوطني|سبل|البريد السعودي|المختصر/ },
       { type: 'id', label: 'الهوية الوطنية / الإقامة', rx: /الهويه الوطنيه|بطاقه الاحوال|هويه مقيم/ },
     ];
+
+    // تفريق دقيق لمستندات ضريبة القيمة المضافة (ZATCA): إقرار ضريبي تفصيلي vs إشعار استلام إقرار vs إشعار سداد
+    const isVatAckReceipt = /اشعار استلام|تم استلام الاقرار|استلام اقرار ضريبي|acknowledgement|receipt of filing|تاكيد استلام الاقرار/.test(normText);
+    const isVatReturnDetail = /المبيعات الخاضعه|اجمالي المبيعات|المشتريات الخاضعه|ضريبه المخرجات|صافي الضريبه المستحقه|نموذج الاقرار الضريبي|standard rated sales|total vat due/.test(normText);
+    const isVatPaymentReceipt = /ايصال سداد|اشعار سداد|تم السداد|رقم الفاتوره|فاتوره سداد|المبلغ المسدد|سداد المدفوعات|sadad|payment receipt/.test(normText);
+
+    if (docType === 'tax_return' || docType === 'tax_returns') {
+      if (isVatAckReceipt && !isVatReturnDetail) {
+        const msg = 'تنبيه هام: هذا الملف «إشعار استلام إقرار ضريبي» وليس «الإقرار الضريبي التفصيلي»! المطلوب للتمويل هو نموذج الإقرار الضريبي الذي يوضح المبيعات والمشتريات.';
+        warnings.push(msg);
+        checks.push({ label: 'تفريق الإقرار عن إشعار الاستلام', ok: false, detail: msg });
+      } else if (isVatPaymentReceipt && !isVatReturnDetail) {
+        const msg = 'تنبيه تعارض خانة: هذا الملف «إشعار سداد ضريبي» وليس «إقراراً ضريبياً» — يرجى وضعه في أيقونة إشعار السداد!';
+        warnings.push(msg);
+        checks.push({ label: 'تطابق نوع المستند', ok: false, detail: msg });
+      } else if (isVatReturnDetail) {
+        checks.push({ label: 'التحقق من الإقرار الضريبي', ok: true, detail: 'تم التحقق: إقرار ضريبي تفصيلي (يحتوي بيانات المبيعات والضريبة) ✓' });
+      }
+    } else if (docType === 'tax_payment') {
+      if (isVatReturnDetail && !isVatPaymentReceipt) {
+        const msg = 'تنبيه تعارض خانة: هذا الملف «إقرار ضريبي» وليس «إشعار سداد» — يرجى وضعه في أيقونة الإقرار الضريبي!';
+        warnings.push(msg);
+        checks.push({ label: 'تطابق نوع المستند', ok: false, detail: msg });
+      } else if (isVatAckReceipt && !isVatPaymentReceipt) {
+        const msg = 'تنبيه هام: هذا «إشعار استلام إقرار» وليس «إشعار سداد الضريبة» — المطلوب إيصال/إشعار السداد الفعلي!';
+        warnings.push(msg);
+        checks.push({ label: 'تطابق إشعار السداد', ok: false, detail: msg });
+      } else if (isVatPaymentReceipt) {
+        checks.push({ label: 'التحقق من إشعار السداد', ok: true, detail: 'تم التحقق: إشعار/إيصال سداد ضريبي ✓' });
+      }
+    }
+
     const ownSig = SLOT_SIGNATURES.find((s) => s.type === docType);
     if (ownSig && !ownSig.rx.test(normText)) {
       const otherHit = SLOT_SIGNATURES.find((s) => s.type !== docType && s.rx.test(normText));
@@ -2342,11 +2374,37 @@ function inspectDocumentBuffer(buf, ext, docType, explicitExpiry, ctx = {}) {
       checks.push({ label: 'تطابق نوع المستند', ok: true, detail: `تم التحقق من محتوى ${ownSig.label} ✓` });
     }
 
+    // مطابقة النماذج المرجعية المدرّبة من قِبل الأدمن (مكتبة تعريف المستندات)
+    try {
+      const s = getSettings();
+      const templates = Array.isArray(s.doc_reference_templates) ? s.doc_reference_templates : [];
+      if (templates.length) {
+        const scoreTpl = (tpl) => {
+          const kws = Array.isArray(tpl.keywords) ? tpl.keywords : [];
+          if (!kws.length) return 0;
+          const hits = kws.filter((k) => normText.includes(normalizeArText(k))).length;
+          return hits / kws.length;
+        };
+        const scored = templates.map((t) => ({ tpl: t, score: scoreTpl(t) })).sort((a, b) => b.score - a.score);
+        const best = scored[0];
+        if (best && best.score >= 0.45) {
+          const expectedMatch = scored.find((x) => x.tpl.doc_type === docType);
+          if (best.tpl.doc_type !== docType && (!expectedMatch || best.score - expectedMatch.score >= 0.25)) {
+            const msg = `تعارض حسب مكتبة المستندات المدرّبة: هذا الملف يطابق نموذج «${best.tpl.name}» (${Math.round(best.score * 100)}%) وليس الخانة المطلوبة!`;
+            warnings.push(msg);
+            checks.push({ label: 'مطابقة النماذج المدرّبة', ok: false, detail: msg });
+          } else if (best.tpl.doc_type === docType) {
+            checks.push({ label: 'مطابقة النماذج المدرّبة', ok: true, detail: `يطابق النموذج المرجعي «${best.tpl.name}» (${Math.round(best.score * 100)}%) ✓` });
+          }
+        }
+      }
+    } catch { /* ignore */ }
+
     // 3. Facility / Owner name consistency check
     const stopWords = new Set(['مؤسسه', 'شركه', 'المحدوده', 'للتجاره', 'للمقاولات', 'التجاريه', 'ذات', 'مسؤوليه', 'محدوده', 'بن', 'بنت', 'عبد', 'ال']);
     const companyTokens = normalizeArText(ctx.company || '').split(' ').filter((w) => w.length >= 3 && !stopWords.has(w));
     const ownerTokens = normalizeArText(ctx.clientName || '').split(' ').filter((w) => w.length >= 3 && !stopWords.has(w));
-    if (companyTokens.length && ['cr', 'zakat', 'vat', 'gosi', 'bank_statement', 'saudization', 'baladi', 'tax_returns'].includes(docType)) {
+    if (companyTokens.length && ['cr', 'zakat', 'vat', 'gosi', 'bank_statement', 'saudization', 'baladi', 'tax_returns', 'tax_return', 'tax_payment'].includes(docType)) {
       const matched = companyTokens.some((t) => normText.includes(t));
       if (!matched) {
         const msg = `تعارض محتمل في اسم المنشأة: لم يُعثر على «${ctx.company}» داخل نص المستند — راجع تطابق الاسم قبل الرفع.`;
@@ -2933,6 +2991,61 @@ app.post('/api/admin/deals/:id/funding-stage', requirePerm('manage_deals'), wrap
   }
 
   res.json({ deal: Deals.enrichDeal(q.get(`${DEAL_SELECT} WHERE d.id = ?`, d.id)) });
+}));
+
+// مكتبة تعريف المستندات المرجعية (تدريب الفاحص الذكي من قِبل الأدمن)
+app.get('/api/admin/doc-templates', admin, wrap((req, res) => {
+  const s = getSettings();
+  res.json({ rows: Array.isArray(s.doc_reference_templates) ? s.doc_reference_templates : [] });
+}));
+app.post('/api/admin/doc-templates', admin, express.json({ limit: '15mb' }), wrap((req, res) => {
+  const { name, doc_type = 'other', keywords = '', sample_name = '', sample_data = '' } = req.body || {};
+  const cleanName = String(name || '').trim().slice(0, 80);
+  if (!cleanName) return bad(res, 'أدخل اسم نموذج المستند');
+
+  const kwSet = new Set(
+    String(keywords || '').split(/[،,\n]+/).map((k) => normalizeArText(k)).filter((k) => k.length >= 3),
+  );
+  // استخراج الكلمات المفتاحية المميزة تلقائياً من الملف النموذجي المرفوع إن وُجد
+  let sampleSize = 0;
+  if (sample_data) {
+    const b64 = String(sample_data).includes(',') ? String(sample_data).split(',')[1] : String(sample_data);
+    const buf = Buffer.from(b64, 'base64');
+    sampleSize = buf.length;
+    const rawText = buf.toString('utf8').replace(/[^\u0600-\u06FF0-9a-zA-Z\s]/g, ' ');
+    const stop = new Set(['من', 'في', 'على', 'الى', 'عن', 'مع', 'هذا', 'هذه', 'التي', 'الذي', 'المملكة', 'العربية', 'السعودية', 'تاريخ', 'رقم', 'اسم', 'the', 'and', 'for', 'pdf', 'obj', 'endobj', 'stream', 'endstream']);
+    const freq = new Map();
+    for (const w of normalizeArText(rawText).split(' ')) {
+      if (w.length < 4 || /^\d+$/.test(w) || stop.has(w)) continue;
+      freq.set(w, (freq.get(w) || 0) + 1);
+    }
+    const topWords = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([w]) => w);
+    topWords.forEach((w) => kwSet.add(w));
+  }
+  if (!kwSet.size) return bad(res, 'ارفع ملفاً نموذجياً يحتوي نصاً أو أضف 3 كلمات مميزة على الأقل لتعريف المستند');
+
+  const s = getSettings();
+  const list = Array.isArray(s.doc_reference_templates) ? [...s.doc_reference_templates] : [];
+  const item = {
+    id: crypto.randomBytes(6).toString('hex'),
+    name: cleanName,
+    doc_type: String(doc_type || 'other').slice(0, 40),
+    keywords: [...kwSet].slice(0, 25),
+    sample_name: String(sample_name || '').slice(0, 120),
+    sample_size: sampleSize,
+    created_at: nowIso(),
+    created_by: req.user.full_name,
+  };
+  list.unshift(item);
+  saveSettings({ doc_reference_templates: list.slice(0, 60) });
+  logActivity(req.user.id, 'doc_template_add', `تدريب الفاحص على نموذج: ${cleanName} (${item.keywords.length} كلمة مميزة)`);
+  res.json({ template: item, rows: list.slice(0, 60) });
+}));
+app.delete('/api/admin/doc-templates/:id', admin, wrap((req, res) => {
+  const s = getSettings();
+  const list = (Array.isArray(s.doc_reference_templates) ? s.doc_reference_templates : []).filter((x) => x.id !== req.params.id);
+  saveSettings({ doc_reference_templates: list });
+  res.json({ ok: true, rows: list });
 }));
 
 app.get('/api/deals/:id/files/:fid', auth, wrap((req, res) => {

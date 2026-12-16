@@ -338,6 +338,7 @@ const DEFAULT_SETTINGS = {
   grace_minutes: 0,
   auto_approve_employees: false,
   require_contact_proof: true,
+  doc_reference_templates: [],
 };
 function getSettings() {
   const rows = q.all('SELECT key, value FROM settings');

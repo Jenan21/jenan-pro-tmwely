@@ -3,6 +3,27 @@ import { state, api, icon, esc, toast, fail, $, $$, sheet, confirmBox, fmtDT, fm
 import { setTitle } from './app.js';
 import { LOGO_SRC } from './brand.js';
 
+function buildLastTwoYearsTaxSlots() {
+  const now = new Date();
+  const qNames = ['الأول', 'الثاني', 'الثالث', 'الرابع'];
+  // آخر 8 أرباع مكتملة (سنتان كاملتان) من الأقدم للأحدث
+  let yr = now.getUTCFullYear();
+  let qIdx = Math.floor(now.getUTCMonth() / 3) - 1; // آخر ربع مكتمل
+  if (qIdx < 0) { qIdx = 3; yr -= 1; }
+  const quarters = [];
+  for (let i = 0; i < 8; i++) {
+    quarters.unshift({ label: `الربع ${qNames[qIdx]} ${yr}` });
+    qIdx -= 1;
+    if (qIdx < 0) { qIdx = 3; yr -= 1; }
+  }
+  const slots = [];
+  for (const qt of quarters) {
+    slots.push(`الإقرار الضريبي — ${qt.label}`);
+    slots.push(`إشعار سداد الضريبة — ${qt.label}`);
+  }
+  return slots;
+}
+
 const DOC_PRESETS = {
   general: [
     'صورة السجل التجاري',
@@ -35,9 +56,8 @@ const DOC_PRESETS = {
   rajhi_tax: [
     'السجل التجاري',
     'صورة الهوية الوطنية (المالك / الملاك إذا شركاء)',
-    'الإقرارات الضريبية لآخر 24 شهراً',
-    'إشعارات السداد الضريبي لآخر 24 شهراً',
     'شهادة ضريبة القيمة المضافة',
+    ...buildLastTwoYearsTaxSlots(),
     'شهادة التوطين',
     'رخصة البلدية (بلدي)',
     'العنوان الوطني للمنشأة والشخصي',
@@ -56,8 +76,8 @@ function getDocMeta(name) {
   if (/الزكاة/.test(s)) return { icon: '🧾', core: true, docType: 'zakat', short: 'شهادة الزكاة' };
   if (/التأمينات/.test(s)) return { icon: '🛡️', core: true, docType: 'gosi', short: 'التأمينات الاجتماعية' };
   if (/العنوان الوطني/.test(s)) return { icon: '📍', core: true, docType: 'national_address', short: 'العنوان الوطني' };
-  if (/إقرارات|الإقرارات/.test(s)) return { icon: '📊', core: true, docType: 'tax_returns', short: 'الإقرارات الضريبية' };
-  if (/إشعارات السداد/.test(s)) return { icon: '💳', core: true, docType: 'tax_returns', short: 'إشعارات السداد الضريبي' };
+  if (/إشعار سداد|إشعارات السداد/.test(s)) return { icon: '💳', core: true, docType: 'tax_payment', short: s };
+  if (/الإقرار الضريبي|إقرارات|الإقرارات/.test(s)) return { icon: '📊', core: true, docType: 'tax_return', short: s };
   if (/القيمة المضافة/.test(s)) return { icon: '📑', core: false, docType: 'vat', short: 'شهادة الضريبة VAT' };
   if (/التوطين/.test(s)) return { icon: '🇸🇦', core: false, docType: 'saudization', short: 'شهادة التوطين' };
   if (/الإيجار/.test(s)) return { icon: '🏢', core: false, docType: 'lease', short: 'عقد الإيجار' };
@@ -884,11 +904,15 @@ export async function renderDealDetail(el, id) {
       </div>` : ''}
       <div class="form-grid two">
         <div class="field"><label>نوع القائمة حسب الجهة المرشحة</label>
-          <select class="input" id="dd-doc-preset">
-            <option value="general" ${(d.details?.doc_preset || 'general') === 'general' ? 'selected' : ''}>شركات التمويل (التنمية / الأولى / تأجير / عام)</option>
-            <option value="rajhi_pos" ${d.details?.doc_preset === 'rajhi_pos' ? 'selected' : ''}>الراجحي أو إمكان — تمويل نقاط بيع (POS)</option>
-            <option value="rajhi_tax" ${d.details?.doc_preset === 'rajhi_tax' ? 'selected' : ''}>الراجحي أو إمكان — تمويل إقرارات ضريبية</option>
-          </select>
+          ${(() => {
+            const ft = String(d.financing_type || '');
+            const inferredPreset = d.details?.doc_preset || (/إقرار|اقرار|ضريب|إمكان|امكان/.test(ft) ? 'rajhi_tax' : /نقاط بيع|pos/i.test(ft) ? 'rajhi_pos' : 'general');
+            return `<select class="input" id="dd-doc-preset">
+              <option value="general" ${inferredPreset === 'general' ? 'selected' : ''}>شركات التمويل (التنمية / الأولى / تأجير / عام)</option>
+              <option value="rajhi_pos" ${inferredPreset === 'rajhi_pos' ? 'selected' : ''}>الراجحي أو إمكان — تمويل نقاط بيع (POS)</option>
+              <option value="rajhi_tax" ${inferredPreset === 'rajhi_tax' ? 'selected' : ''}>الراجحي أو إمكان — تمويل إقرارات ضريبية (آخر سنتين ربع سنوي + إشعارات السداد)</option>
+            </select>`;
+          })()}
         </div>
         <div class="row wrap" style="align-self:end;gap:12px">
           <label class="row small" style="cursor:pointer;gap:6px"><input type="checkbox" id="dd-foreign" ${d.details?.is_foreign ? 'checked' : ''}><span>شركة أجنبية (ترخيص استثماري)</span></label>
