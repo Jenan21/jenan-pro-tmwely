@@ -442,7 +442,7 @@ table.t tr.clickable:hover td { background: var(--silver-50); }
 @keyframes pulse { 0% { transform: scale(.7); opacity: 1; } 100% { transform: scale(1.35); opacity: 0; } }
 @keyframes blink { 50% { opacity: 0; } }
 @keyframes shimmer { to { background-position: -200% 0; } }
-.page { animation: rise .35s both; }
+.page { animation: rise .35s backwards; }
 /* ---------------- Announcement Popup ---------------- */
 .ann-overlay { position: fixed; inset: 0; z-index: 120; background: rgba(4, 15, 24, .72); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 18px; animation: fade .22s both; }
 .ann-modal { width: 100%; max-width: 480px; background: #fff; border-radius: 22px; overflow: hidden; box-shadow: var(--shadow-3); animation: drop .35s cubic-bezier(.2, .9, .3, 1.1) both; }
@@ -1937,8 +1937,6 @@ html[data-theme="dark"] .md-step.done { color: #7dd3fc; }
   .topbar .top-search { display: none !important; }
 }
 
-[data-stage-bar] .form-grid.two { grid-template-columns: 1fr; }
-@media (min-width: 1200px) {
-  [data-stage-bar] .form-grid.two { grid-template-columns: minmax(190px, 1fr) minmax(220px, 1.25fr); }
-}
+[data-stage-bar] .form-grid.two { grid-template-columns: 1fr !important; }
+[data-stage-bar] .input { min-width: 0; }
 
