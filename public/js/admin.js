@@ -1250,7 +1250,7 @@ export async function renderUsers(el) {
       wide: true,
       body: `<form class="stack" id="uf-form">
         <div class="field"><label>الاسم الكامل *</label><input class="input" id="uf-name" required value="${esc(u?.full_name || '')}" placeholder="مثلاً: أحمد العتيبي"></div>
-        ${!u ? `<div class="field"><label>اسم المستخدم (إنجليزي بدون مسافات) *</label><input class="input ltr" id="uf-user" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="ahmed"></div>` : ''}
+        ${!u ? `<div class="field"><label>اسم المستخدم (إنجليزي بدون مسافات) *</label><input class="input ltr" id="uf-user" required pattern="[a-zA-Z0-9._\\-]{3,32}" placeholder="ahmed"></div>` : ''}
         <div class="form-grid two">
           <div class="field"><label>رقم الجوال</label><input class="input ltr" id="uf-phone" value="${esc(u?.phone || '')}" placeholder="05xxxxxxxx"></div>
           <div class="field"><label>الدور الرئيسي</label>

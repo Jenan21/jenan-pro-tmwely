@@ -424,7 +424,7 @@ function renderLogin(mode = 'login', openModal = false) {
                 <div class="pl-field">
                   <div class="pl-inp-wrap">
                     <span class="pl-inp-ic">${icon('briefcase', 'sm')}</span>
-                    <input class="pl-inp ltr" id="rg-user" name="username" autocomplete="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,32}" placeholder="اسم المستخدم / الرقم الوظيفي *">
+                    <input class="pl-inp ltr" id="rg-user" name="username" autocomplete="username" autocapitalize="none" required pattern="[a-zA-Z0-9._\\-]{3,32}" placeholder="اسم المستخدم / الرقم الوظيفي *">
                   </div>
                 </div>
                 <div class="pl-field">
@@ -688,7 +688,7 @@ async function renderWelcome(first) {
       <p style="color:var(--silver-200);max-width:440px;min-height:3.6em;font-size:1rem" id="wl-p"></p>
       <div class="row wrap" style="justify-content:center;gap:10px;margin-top:10px">
         <button class="btn chrome lg" id="wl-go" style="min-width:190px">متابعة ${icon('left')}</button>
-        <button class="btn outline lg" id="wl-replay" style="color:#fff;border-color:rgba(255,255,255,.35)">🎬 مشاهدة الفيديو التعريفي</button>
+        <button class="btn outline lg" id="wl-replay" style="background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45)">🎬 مشاهدة الفيديو التعريفي</button>
       </div>
     </main>`;
     let auto;
@@ -696,7 +696,7 @@ async function renderWelcome(first) {
     await typeText($('#wl-p'), 'جاهز ليوم جديد من الإنجاز؟ تابع معاملاتك وتارجت الشهر من هنا.', 18);
     $('#wl-go').onclick = () => { clearTimeout(auto); continueFlow(); };
     $('#wl-replay').onclick = () => { clearTimeout(auto); renderWelcome(true); };
-    auto = setTimeout(() => { $('#wl-go')?.click(); }, 2800);
+    auto = setTimeout(() => { $('#wl-go')?.click(); }, 5500);
     return;
   }
 
@@ -732,8 +732,8 @@ async function renderWelcome(first) {
             <span class="badge" style="background:rgba(47,214,236,.16);color:#67e8f9;border:1px solid rgba(47,214,236,.4)">🎬 جولة مرئية · أهلاً يا ${esc(name)}</span>
           </div>
           <div class="row" style="gap:6px">
-            <button type="button" class="btn sm outline" id="ov-voice" style="color:#fff;border-color:rgba(255,255,255,.25)">${voiceOn ? '🔊 الصوت مفعّل' : '🔇 تشغيل الصوت'}</button>
-            <button type="button" class="btn sm outline" id="ov-play" style="color:#fff;border-color:rgba(255,255,255,.25)">${playing ? '⏸ إيقاف مؤقت' : '▶ تشغيل'}</button>
+            <button type="button" class="btn sm outline" id="ov-voice" style="background:rgba(255,255,255,.12);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)">${voiceOn ? '🔊 الصوت مفعّل' : '🔇 تشغيل الصوت'}</button>
+            <button type="button" class="btn sm outline" id="ov-play" style="background:rgba(255,255,255,.12);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)">${playing ? '⏸ إيقاف مؤقت' : '▶ تشغيل'}</button>
           </div>
         </div>
 
